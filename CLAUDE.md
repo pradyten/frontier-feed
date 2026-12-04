@@ -47,7 +47,7 @@ If unsure whether something is personal: don't commit it, ask.
 
 ```
 android/     Kotlin + Jetpack Compose app
-backend/     Python: ingestion, extraction, triage, cards, ranking, API, scheduler
+backend/     Python nightly job: ingestion, extraction, triage, context, cards, checks, budget
 prompts/     versioned LLM prompts (prompts are code)
 eval/        card-quality eval: paper set, scripts; outputs gitignored
 config/      example config; *.local.* files are gitignored
@@ -64,6 +64,9 @@ scripts/     repo tooling (bootstrap_github.sh)
   built (or a `needs-decision` issue explains why not), and an entry in `docs/DECISIONS.md`
   if the change touches the plan.
 - Review your own diff before opening a PR. The owner merges.
+- **You build everything (backend and Android).** The owner supervises and learns through PR
+  review, so every PR description ends with a short **"What's new here"** note explaining any
+  unfamiliar concept in the diff (Kotlin, Compose, Android, infra, an algorithm) in plain terms.
 
 ## Testing
 
@@ -71,21 +74,26 @@ scripts/     repo tooling (bootstrap_github.sh)
   matches the card JSON schema.
 - Android: unit tests for feed logic (rotation, no-backlog expiry); a few UI tests for gestures.
 - **Prompts are code.** Any PR that changes a file in `prompts/` must run the card eval on the
-  fixed paper set and summarise results in the PR (faithfulness pass rate plus LLM-grader
-  scores; the owner skims ~10 cards only when a prompt changes).
+  dev set and summarise results in the PR (citation/span-check pass rate, limit checks and judge
+  results; see `requirements.md` §12). Held-out set only for lock decisions.
 
 ## Milestones
 
-- **M0 Card check:** run the locked v4 prompt through Sonnet on the eval set; confirm or flag.
-- **M1 Pipeline + bare feed:** ingestion → extraction → triage → cards → Postgres → API, plus a
-  minimal Android feed so real cards are on the phone early. Simple ranking.
-- **M2 Full app:** carousel, Saved, Explore, offline cache, prefetch.
+- **M0 Card check:** done for v4/v5 (#1, #10, #13). Card quality continues via tests T1/T2 and
+  prompt v7 (see `docs/architecture-brief.md`).
+- **M1 Pipeline + bare feed:** nightly job (ingestion → extraction → triage → context → cards →
+  checks) → private storage, plus a minimal Android feed so real cards are on the phone early.
+  Simple ranking.
+- **M2 Full app:** carousel, Saved, Explore, offline cache, prefetch, concept tracker.
 - **M3 Ranking:** affinity model, rotation of field/type/source, exploration slots, decay, driven
-  by real usage.
+  by real usage; knowledge map; live card-quality comparisons.
 - **M4 Polish:** gesture tuning, figure handling, maths rendering, faithfulness edge cases.
 
-Before M1 work starts: run the spikes listed in `docs/architecture-brief.md` and write
+Before M1 work starts: run the spikes and tests listed in `docs/architecture-brief.md` and write
 `docs/implementation-plan.md`. The product channel reviews it against the requirements.
+
+**Privacy for the nightly job:** it runs from a private repository; never print card text,
+gestures, the reader profile or any personal data to logs, even there.
 
 ## First-time setup
 

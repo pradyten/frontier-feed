@@ -5,6 +5,76 @@ anywhere else in the repo.
 
 ---
 
+## 2026-12-03: Design review outcome (owner + product channel)
+A full review of goal, components and architecture (research in `docs/research/`). Decisions:
+
+**Architecture**
+- **Two candidate lanes** (curated + firehose); curation nominates, never approves; every item
+  passes the same checks. Source tiers, exclusions and the hype safeguards are in
+  `requirements.md` §4 and `docs/research/architecture.md`.
+- **Context gathering before card writing:** paper key sections (including results), expert
+  commentary when it exists, and concept background (2–3 key concepts per card, Haiku-picked,
+  short encyclopedia-style texts, cached). Expert commentary is adopted on the evidence of #13.
+  Concept background is designed and still to be tested.
+- **No LLM calls at runtime; no API key on the phone.** All writing happens in the nightly batch;
+  the feed only shows fully written cards. An on-demand fallback via a small key-holding proxy is
+  added only if usage shows the reader runs out of prepared cards (an on-demand card takes ~9 s).
+- **Infrastructure:** the nightly job runs on GitHub Actions from a **private** repository (so logs
+  stay private), with private object storage for cards and synced gestures. A VPS only if a live
+  endpoint becomes necessary.
+- **Phone:** ranking, concept tracking and the knowledge map run locally. Gestures sync to private
+  storage so the nightly job can update the interest profile and choose cards. (Supersedes "gesture
+  data never leaves the phone", which was never a requirement.)
+
+**Truth and citations**
+- Every card sentence traces to a passage in its input. Card writing uses the **Citations API**
+  with labelled-line output (Citations and structured outputs can't be combined). Haiku checks each
+  sentence against its own cited passage, and uncited factual sentences are flagged. One rewrite,
+  then drop.
+- Letting the model explain "background" from memory is rejected: in #13 it was barely used and
+  can't be verified. Background comes from supplied text instead.
+
+**Cards and learning**
+- Five slides stay. Numbers only when they carry the result and the reader can interpret them
+  (no fixed count).
+- Concepts: explained in full ~3 times, then a short reminder ~3 times, then assumed known;
+  refreshed after a ~2–3 month gap. Optional long-press "explain this again".
+- Knowledge map per field: concepts met and familiar by teaching level (high school,
+  undergraduate, graduate, frontier), plus OpenAlex topics met. Exposure only, never mastery;
+  never a score.
+- Criticism is classified (caveat / contested / disputed / retracted) with the actions in
+  `requirements.md` §3.
+
+**Budget**
+- **Hard cap $25/month**, paced nightly; Anthropic console limit set to the same amount as a
+  backstop. When reading demand exceeds the cap: a quiet feed line, a status-screen note and a
+  `needs-decision` issue; the owner decides whether to raise it.
+- Sonnet effort stays `medium` (`high` didn't improve compliance in #10 and roughly doubled card
+  cost).
+
+**Evaluation**
+- Opus judge with yes/no criteria, both-order comparisons, trusted after ≥ ~80% agreement with
+  50–60 owner single-card labels. Dev / held-out / retired paper sets.
+- Live: per-paper randomised prompt versions, measured by completion and drop-off inside entered
+  carousels. Dwell time is never a target.
+- Rating by the owner is fine during development, never once the app is in use.
+
+**Prompt**
+- v5 and v6 are not adopted (PR #11 closed). v4 stays the locked prompt on `main` until v7, which
+  is designed after the extraction spike, concept background and citations, and is locked on the
+  held-out set.
+
+**Building**
+- Claude Code builds everything, backend and Android; the owner supervises through PR review and
+  learns from it. PR descriptions include a short "what's new here" note explaining unfamiliar
+  concepts (Kotlin, Compose, Android, infra) for the owner.
+
+**Why:** the M0 runs (#1, #10, #13) showed principles alone don't make Sonnet teach. Context and
+grounding were the missing pieces, and the original plan carried avoidable cost, ops and
+rating-chore risks.
+**Replaces:** the 2026-12-03 entries for the ranker location, hooks for the top 100, the VPS stack
+and the budget lines, where they conflict.
+
 ## 2026-12-03: PR review and merge from the product channel
 **Decision:** The owner reviews PR diffs with the product channel (usually on a phone); the product
 channel squash-merges only after the owner explicitly approves in chat. `main` is protected by the
