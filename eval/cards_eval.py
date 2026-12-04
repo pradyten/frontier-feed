@@ -210,7 +210,12 @@ def key_sections(text: str) -> tuple[str, str]:
 
     intro = [m for m in body_heads(INTRO_H) if m.start() < len(text) // 2]
     # main text stops at the first references / acknowledgements / methods heading after the intro
-    ends = body_heads(END_H, (intro[0].start() if intro else 0) + 1500)
+    # (acknowledgements followed closely by a numbered section that isn't end matter, as after
+    # some maths papers' introductions, are not the end)
+    def mid_paper_thanks(m):
+        nxt = NEXT_H.search(text, m.end(), m.end() + 3000)
+        return "acknowledg" in m.group(0).lower() and nxt and not END_H.match(nxt.group(0))
+    ends = [m for m in body_heads(END_H, (intro[0].start() if intro else 0) + 1500) if not mid_paper_thanks(m)]
     main_end = ends[0].start() if ends else len(text)
 
     parts, how = [], []

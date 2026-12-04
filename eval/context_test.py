@@ -70,7 +70,11 @@ PAPERS = [
     {"id": "c05", "field": "Particle physics / geoscience", "source": "arxiv:2511.11856",
      "commentary": {"outlet": "Quanta Magazine", "date": "2026-08-07",
                     "url": "https://www.quantamagazine.org/neutrinos-from-deep-inside-earth-provide-a-new-picture-of-the-mantle-20260807/"}},
-    # n01-n05 (no coverage) are added once the product channel approves them on #13
+    {"id": "n01", "field": "Condensed matter", "source": "arxiv:2502.10018"},
+    {"id": "n02", "field": "Pure maths", "source": "arxiv:2505.16910"},
+    {"id": "n03", "field": "Astrophysics", "source": "arxiv:2511.19620"},
+    {"id": "n04", "field": "Particle physics", "source": "arxiv:2503.22382"},
+    {"id": "n05", "field": "CS (control)", "source": "arxiv:2502.11089"},
 ]
 
 BACKGROUND_FORMAT = ('\n"background" lists, word for word, every sentence of the card that comes from '
