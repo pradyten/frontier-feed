@@ -1,0 +1,81 @@
+# Eval paper sets (requirements §12). Paper ids only; texts and cards are gitignored.
+#   dev       ~20 papers for prompt iteration and owner labels
+#   held_out  ~20 papers, used only for lock decisions; never for iteration or labels
+#   retired   overused or already read by the owner; may be reused as dev material, never held-out
+# Sets cover all fields, weighted to fields far from the reader profile, and mix frontier, classic
+# and review papers, with and without expert coverage. Only papers the owner hasn't read.
+# source: "arxiv:<id>" or "pdf:<url>" (as in cards_eval.py)
+
+retired:
+  # M0 set (#1, #10)
+  - {id: p01, field: AI and ML, source: "arxiv:2501.12948"}
+  - {id: p02, field: Robotics, source: "arxiv:2410.24164"}
+  - {id: p03, field: Theory of computation, source: "arxiv:2502.17779"}
+  - {id: p04, field: Pure maths, source: "arxiv:2502.17655"}
+  - {id: p05, field: Applied maths, source: "arxiv:2210.07191"}
+  - {id: p06, field: Quantum, source: "arxiv:2408.13687"}
+  - {id: p07, field: Condensed matter, source: "arxiv:2308.02657"}
+  - {id: p08, field: Astrophysics, source: "arxiv:2503.14738"}
+  - {id: p09, field: High-energy physics, source: "arxiv:2506.03069"}
+  - {id: p10, field: Chips, source: "arxiv:2409.19315"}
+  - {id: p11, field: Space and aerospace, source: "pdf:https://www.nature.com/articles/s41586-023-05878-z.pdf"}
+  - {id: p12, field: Interfaces, source: "pdf:https://www.biorxiv.org/content/10.1101/2024.07.01.600583.full.pdf"}
+  - {id: p13, field: Physics, source: "arxiv:2606.04997"}
+  - {id: p14, field: AI and ML, source: "arxiv:2601.01828"}
+  - {id: p15, field: Theory of computation, source: "arxiv:2508.03961"}
+  # context test (#13)
+  - {id: c01, field: Pure maths, source: "arxiv:2110.06335"}
+  - {id: c02, field: Physics (quantum chemistry), source: "arxiv:2601.04621"}
+  - {id: c03, field: Chips, source: "arxiv:2312.04836"}
+  - {id: c04, field: Astrophysics, source: "arxiv:2607.15352"}
+  - {id: c05, field: Quantum computing, source: "arxiv:2603.28627"}
+  - {id: n01, field: Condensed matter, source: "arxiv:2502.10018"}
+  - {id: n02, field: Pure maths, source: "arxiv:2505.16910"}
+  - {id: n03, field: Astrophysics, source: "arxiv:2511.19620"}
+  - {id: n04, field: High-energy physics, source: "arxiv:2503.22382"}
+  - {id: n05, field: AI and ML, source: "arxiv:2502.11089"}
+
+# PROPOSED on #17, not yet approved by the product channel. coverage: expert commentary URL.
+dev:
+  - {id: d01, field: AI and ML, type: frontier experiment, source: "arxiv:2502.17424", coverage: "https://www.quantamagazine.org/the-ai-was-fed-sloppy-code-it-turned-into-something-evil-20250813/"}
+  - {id: d02, field: Robotics, type: frontier engineering, source: "arxiv:2502.01143"}
+  - {id: d03, field: Theory of computation, type: frontier theory, source: "arxiv:2504.17033", coverage: "https://www.quantamagazine.org/new-method-is-the-fastest-way-to-find-the-best-routes-20250806/"}
+  - {id: d04, field: Applied maths, type: frontier method, source: "arxiv:2505.16932"}
+  - {id: d05, field: Chips, type: frontier engineering, source: "arxiv:2603.08716", coverage: "https://spectrum.ieee.org/ai-chip-design"}
+  - {id: d06, field: Chips, type: classic engineering, source: "arxiv:1704.04760"}
+  - {id: d07, field: Pure maths, type: frontier theory, source: "arxiv:2512.20392"}
+  - {id: d08, field: Pure maths, type: classic theory, source: "arxiv:math/0211159"}
+  - {id: d09, field: Quantum, type: frontier experiment, source: "arxiv:2506.10191", coverage: "https://spectrum.ieee.org/quantum-echoes"}
+  - {id: d10, field: Quantum, type: review, source: "arxiv:1302.3428"}
+  - {id: d11, field: Condensed matter, type: frontier experiment, source: "arxiv:2504.05129"}
+  - {id: d12, field: Condensed matter, type: classic theory, source: "arxiv:cond-mat/0506438"}
+  - {id: d13, field: Interfaces, type: frontier theory, source: "arxiv:2501.14335", coverage: "https://www.quantamagazine.org/the-hidden-mathematical-dance-inside-plant-cells-20260504/"}
+  - {id: d14, field: Interfaces, type: review, source: "arxiv:1207.2929"}
+  - {id: d15, field: Astrophysics, type: frontier experiment, source: "arxiv:2509.08054", coverage: "https://physics.aps.org/articles/v18/160"}
+  - {id: d16, field: Astrophysics, type: classic experiment, source: "arxiv:astro-ph/9805201"}
+  - {id: d17, field: High-energy physics, type: frontier theory, source: "arxiv:2601.09791"}
+  - {id: d18, field: High-energy physics, type: review, source: "arxiv:hep-ph/0404175"}
+  - {id: d19, field: Space and aerospace, type: frontier engineering, source: "arxiv:2505.13752"}
+  - {id: d20, field: Space and aerospace, type: classic experiment, source: "arxiv:1105.3456"}
+
+held_out:   # PROPOSED on #17, not yet approved
+  - {id: h01, field: AI and ML, type: frontier experiment, source: "arxiv:2507.14805"}
+  - {id: h02, field: Robotics, type: frontier engineering, source: "arxiv:2506.00305", coverage: "https://spectrum.ieee.org/ironcub-jet-powered-flying-robot"}
+  - {id: h03, field: Theory of computation, type: frontier theory, source: "arxiv:2504.15087"}
+  - {id: h04, field: Applied maths, type: frontier method, source: "arxiv:2509.14185", coverage: "https://www.quantamagazine.org/using-ai-mathematicians-find-hidden-glitches-in-fluid-equations-20260109/"}
+  - {id: h05, field: Chips, type: frontier engineering, source: "arxiv:2505.09343"}
+  - {id: h06, field: Chips, type: classic engineering, source: "arxiv:1602.01528"}
+  - {id: h07, field: Pure maths, type: frontier theory, source: "arxiv:2504.05042", coverage: "https://www.quantamagazine.org/new-sphere-packing-record-stems-from-an-unexpected-source-20250707/"}
+  - {id: h08, field: Pure maths, type: classic theory, source: "arxiv:math/0404188"}
+  - {id: h09, field: Quantum, type: frontier experiment, source: "arxiv:2509.09033"}
+  - {id: h10, field: Quantum, type: review, source: "arxiv:1904.06560"}
+  - {id: h11, field: Condensed matter, type: frontier experiment, source: "arxiv:2509.16321", coverage: "https://www.quantamagazine.org/physicists-make-electrons-flow-like-water-20260211/"}
+  - {id: h12, field: Condensed matter, type: classic theory, source: "arxiv:cond-mat/0411737"}
+  - {id: h13, field: Interfaces, type: frontier method, source: "arxiv:2506.14665"}
+  - {id: h14, field: Interfaces, type: review, source: "arxiv:2010.07067"}
+  - {id: h15, field: Astrophysics, type: frontier experiment, source: "arxiv:2506.20707"}
+  - {id: h16, field: Astrophysics, type: classic experiment, source: "arxiv:astro-ph/9812133"}
+  - {id: h17, field: High-energy physics, type: frontier theory, source: "arxiv:2503.19227", coverage: "https://www.quantamagazine.org/monster-neutrino-could-be-a-messenger-of-ancient-black-holes-20260123/"}
+  - {id: h18, field: High-energy physics, type: review, source: "arxiv:1902.04097"}
+  - {id: h19, field: Space and aerospace, type: frontier engineering, source: "arxiv:2512.09643", coverage: "https://spectrum.ieee.org/kessler-syndrome-crash-clock"}
+  - {id: h20, field: Space and aerospace, type: classic engineering, source: "arxiv:1204.2507"}
