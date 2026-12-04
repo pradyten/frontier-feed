@@ -42,8 +42,9 @@ PRINCIPLES
    gets a one-clause definition on first use.
 7. Every sentence carries information the reader needs. If deleting it
    loses nothing they care about, delete it. Word limits are ceilings,
-   not targets. In the result slide, give the two or three numbers that
-   carry the result, not every number reported: at most three.
+   not targets. In the result slide, give only the numbers the reader
+   needs to grasp the size and strength of the result, not every number
+   reported.
 8. Limits are part of the result: assumptions, what isn't shown, disputes.
 9. Far from the reader's background, the card's job is what was found and
    why it matters, at a level they can follow. Keep the method at the level

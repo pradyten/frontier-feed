@@ -11,12 +11,11 @@ cards + small rule fixes. v5 (`card_v5.txt`) was an intermediate step and never 
 - From v5: headlines readable before the card (no symbols, units or undefined terms); "explain why,
   not only what"; "mechanism, not apparatus"; 80-word slide caps treated as ceilings.
 - New in v6: two example cards from the pilot, both in fields far from the reader's background and
-  rated good by the owner, as density calibration (not templates); at most three numbers in the
-  result slide; far from the reader's background the card covers what was found and why it matters
+  rated good by the owner, as density calibration (not templates); far from the reader's background the card covers what was found and why it matters
   and leaves field detail to the deep dive; no meta-commentary about the model or its input.
 - Effort `medium` (adaptive thinking): `high` did not improve compliance or the owner's ratings and
   costs ~$21/month vs ~$12 for carousels (#9, #10).
-- Word caps, concept count and number count are enforced in code by the pipeline (check, one
+- Word caps and concept count are enforced in code by the pipeline (check, one
   rewrite), not by the prompt alone.
 v6 locks once its eval run passes the owner's skim.
 **Why:** v4 on Sonnet 5.5 was accurate but too technical. v5 fixed headlines and the why (owner:
