@@ -95,6 +95,11 @@ Before M1 work starts: run the spikes listed in `docs/architecture-brief.md` and
 
 ## What the product channel can and can't do on GitHub
 
-It can push to branches, create and comment on issues, and open or review pull requests. It
+It can push to branches, create and comment on issues, open, review and merge pull requests. It
 cannot change repository settings, rulesets or Actions configuration; those go through the owner
 (or you, on the owner's machine, when asked).
+
+**Review and merge flow:** you open a PR → the owner reviews the diff with the product channel
+(usually from a phone) → the product channel merges only after the owner explicitly approves in
+that chat. Write PR descriptions for that reader: what changed, why, how it was tested, anything
+the owner should look at closely.
