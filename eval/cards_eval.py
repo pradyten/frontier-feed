@@ -40,7 +40,7 @@ import requests
 from pypdf import PdfReader
 
 MODEL = "claude-sonnet-5-5"
-MAX_TOKENS = 2500
+MAX_TOKENS = 16000    # Sonnet 5.5 thinks by default and thinking counts against this cap
 HEAD_CHARS = 70_000   # beginning of the paper: abstract, intro, method
 TAIL_CHARS = 20_000   # end of the paper: results, discussion, conclusion
 HERE = Path(__file__).resolve().parent
@@ -225,12 +225,23 @@ def parse_card(raw: str) -> dict:
     return json.loads(raw[start:end + 1])
 
 
+def card_text(pid: str, msg) -> str:
+    u = msg.usage
+    d = getattr(u, "output_tokens_details", None)
+    thinking = d.get("thinking_tokens", "?") if isinstance(d, dict) else getattr(d, "thinking_tokens", "?")
+    print(f"  {pid} stop={msg.stop_reason} in={u.input_tokens} out={u.output_tokens} "
+          f"(thinking {thinking})", flush=True)
+    if msg.stop_reason != "end_turn":
+        print(f"  {pid} WARNING: stopped on {msg.stop_reason}; the card is likely incomplete")
+    return "".join(b.text for b in msg.content if b.type == "text")
+
+
 def run_sync(client, papers, loaded) -> dict:
     out = {}
     for p in papers:
         print(f"  {p['id']} -> {MODEL} ...", flush=True)
         msg = client.messages.create(**params_for(p, loaded[p["id"]]))
-        out[p["id"]] = "".join(b.text for b in msg.content if b.type == "text")
+        out[p["id"]] = card_text(p["id"], msg)
     return out
 
 
@@ -259,7 +270,7 @@ def run_batch(client, papers, loaded, resume: bool) -> dict:
     out = {}
     for r in client.messages.batches.results(batch_id):
         if r.result.type == "succeeded":
-            out[r.custom_id] = "".join(b.text for b in r.result.message.content if b.type == "text")
+            out[r.custom_id] = card_text(r.custom_id, r.result.message)
         else:
             print(f"  {r.custom_id} failed: {r.result.type}")
     return out
