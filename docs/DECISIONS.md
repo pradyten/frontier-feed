@@ -5,6 +5,18 @@ anywhere else in the repo.
 
 ---
 
+## 2026-12-03: Card prompt v5 replaces v4 (pending eval)
+**Decision:** `prompts/card_v5.txt` replaces v4. Changes: headlines must be readable before the card
+(no symbols, units or undefined terms); new principles "explain why, not only what" and "mechanism,
+not apparatus"; word caps cut to 80 per slide (line 35) and treated as ceilings; the result slide
+keeps only the numbers that carry the result. v5 locks once the eval run at production settings
+(issue linked in the PR) passes the owner's skim.
+**Why:** The M0 run of v4 on Sonnet 5.5 (#1) was accurate but too technical. Sonnet reported lab and
+implementation detail instead of explaining why the work matters and why it works, wrote to the
+word caps, and led headlines with the paper's key metric. The owner rated the pilot cards, which
+explained the "why", clearly better.
+**Replaces:** v4 as the locked card prompt.
+
 ## 2026-12-03: PR review and merge from the product channel
 **Decision:** The owner reviews PR diffs with the product channel (usually on a phone); the product
 channel squash-merges only after the owner explicitly approves in chat. `main` is protected by the
