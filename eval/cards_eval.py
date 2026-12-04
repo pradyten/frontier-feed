@@ -28,9 +28,10 @@ Output (eval/out/, gitignored: paper text and cards are copyrighted or derived)
     cards_<prompt>_<effort>.json   raw cards, for comparing prompt versions and effort levels
     texts/                full extracted paper text, so re-runs don't re-download
 
-Input: title, metadata, abstract, introduction and conclusion/discussion, found by heading,
-falling back to the start and end of the main text (see key_sections). 4.5k-10.4k input
-tokens per paper, mean ~7.7k, system prompt included.
+Input: title, metadata, abstract, introduction, results and conclusion/discussion, found by
+heading, falling back to the start, the text after the introduction and the end of the main
+text (see key_sections). With v5: 6.5k-9.9k input tokens per paper, mean ~8.1k, system
+prompt included.
 
 Cost (measured, v5, effort medium, 14 papers): 108k input + 15k output tokens, about $0.37 at
 list price ($2 / M input, $10 / M output), about half with the Batch API. At effort medium
@@ -58,10 +59,11 @@ MAX_TOKENS = 16000    # Sonnet 5.5 thinks by default and thinking counts against
 DEFAULT_EFFORT = "medium"
 # Input selection, a stand-in for spike S1's extraction (~8k input tokens in total)
 # (sized so the whole request, system prompt included, lands near 8k tokens)
-INTRO_MAX = 12_000    # chars of the introduction
-CONCL_MAX = 6_000     # chars of the conclusion / discussion
-FALLBACK_HEAD = 14_000  # used when no introduction heading is found
-FALLBACK_TAIL = 6_000   # used when no conclusion heading is found (references cut first)
+INTRO_MAX = 7_000     # chars of the introduction
+RESULTS_MAX = 5_500   # chars of the results (or the main text right after the introduction)
+CONCL_MAX = 4_500     # chars of the conclusion / discussion
+FALLBACK_HEAD = 9_000  # used when no introduction heading is found
+FALLBACK_TAIL = 4_500   # used when no conclusion heading is found (references cut first)
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 OUT = HERE / "out"
@@ -186,6 +188,7 @@ def _heading(names: str) -> re.Pattern:
 
 
 INTRO_H = _heading("introduction")
+RESULTS_H = _heading("results?|main results|experimental results|experiments?|evaluation|findings")
 CONCL_H = _heading("conclusions?|discussion|concluding remarks|summary and outlook|outlook")
 # Where the main text stops: a bare end-matter heading, or the first entry of an unheaded
 # reference list ("[1] A. Author, ..." or "1. Author, A. ...").
@@ -196,7 +199,7 @@ NEXT_H = re.compile(r"^[ \t]*(?:\d{1,2}\.?|[IVX]{1,4}\.)[ \t]+[A-Z][^\n]{2,60}$"
 
 
 def key_sections(text: str) -> tuple[str, str]:
-    """Introduction and conclusion/discussion from extracted PDF text.
+    """Introduction, results and conclusion/discussion from extracted PDF text.
 
     Stand-in for spike S1. Returns (text, how) where `how` says which parts were found by
     heading and which fell back to the head or tail of the paper.
@@ -225,15 +228,28 @@ def key_sections(text: str) -> tuple[str, str]:
 
     concl = [m for m in body_heads(CONCL_H, head_end) if m.start() < main_end]
     if concl:
-        s = concl[-1].start()
-        e = min(s + CONCL_MAX, main_end)
-        parts.append(("CONCLUSION / DISCUSSION", text[s:e]))
-        how.append(f"conclusion {e - s}")
+        cs = concl[-1].start()
+        ce = min(cs + CONCL_MAX, main_end)
+        end_part = ("CONCLUSION / DISCUSSION", text[cs:ce])
+        end_how = f"conclusion {ce - cs}"
     else:
-        s = max(main_end - FALLBACK_TAIL, head_end)
-        if main_end - s > 500:
-            parts.append(("END OF MAIN TEXT (no conclusion heading found)", text[s:main_end]))
-        how.append(f"tail fallback {main_end - s}")
+        cs = max(main_end - FALLBACK_TAIL, head_end)
+        ce = main_end
+        end_part = ("END OF MAIN TEXT (no conclusion heading found)", text[cs:ce]) if ce - cs > 500 else None
+        end_how = f"tail fallback {ce - cs}"
+
+    # Results: from a results heading after the introduction, else the main text right after it
+    # (Nature-style papers have no headings, and a results heading inside the head is already in it).
+    res = [m for m in body_heads(RESULTS_H, head_end) if m.start() < cs]
+    s = res[0].start() if res else head_end
+    e = min(s + RESULTS_MAX, cs)
+    if e - s > 500:
+        parts.append(("RESULTS" if res else "MAIN TEXT AFTER THE INTRODUCTION",
+                      text[s:e]))
+        how.append(f"{'results' if res else 'after-intro'} {e - s}")
+    if end_part:
+        parts.append(end_part)
+    how.append(end_how)
 
     return "\n\n".join(f"[{name}]\n{body.strip()}" for name, body in parts), ", ".join(how)
 
