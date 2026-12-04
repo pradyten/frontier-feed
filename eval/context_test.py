@@ -55,7 +55,22 @@ RUNS = {
 
 # Fresh papers: none in the M0 set or the pilot. c = has expert coverage, n = has none.
 PAPERS = [
-    # filled in once the paper set is confirmed on #13
+    {"id": "c01", "field": "Pure maths", "source": "arxiv:2110.06335",
+     "commentary": {"outlet": "Quanta Magazine", "date": "2026-01-20",
+                    "url": "https://www.quantamagazine.org/two-twisty-shapes-resolve-a-centuries-old-topology-puzzle-20260120/"}},
+    {"id": "c02", "field": "Physics (fluids)", "source": "pdf:https://journals.aps.org/prl/pdf/10.1103/t2vy-32wr",
+     "commentary": {"outlet": "Quanta Magazine", "date": "2026-07-10",
+                    "url": "https://www.quantamagazine.org/we-know-simple-fluids-can-flow-turns-out-some-can-fracture-20260710/"}},
+    {"id": "c03", "field": "Chips", "source": "arxiv:2312.04836",
+     "commentary": {"outlet": "IEEE Spectrum", "date": "2025-05-19",
+                    "url": "https://spectrum.ieee.org/thermodynamic-computing-normal-computing"}},
+    {"id": "c04", "field": "Astrophysics", "source": "arxiv:2607.15352",
+     "commentary": {"outlet": "Quanta Magazine", "date": "2026-10-30",
+                    "url": "https://www.quantamagazine.org/a-new-map-of-empty-space-challenges-a-tranquil-picture-of-the-galaxy-20261030/"}},
+    {"id": "c05", "field": "Particle physics / geoscience", "source": "arxiv:2511.11856",
+     "commentary": {"outlet": "Quanta Magazine", "date": "2026-08-07",
+                    "url": "https://www.quantamagazine.org/neutrinos-from-deep-inside-earth-provide-a-new-picture-of-the-mantle-20260807/"}},
+    # n01-n05 (no coverage) are added once the product channel approves them on #13
 ]
 
 BACKGROUND_FORMAT = ('\n"background" lists, word for word, every sentence of the card that comes from '
@@ -76,26 +91,41 @@ def system_for(run: dict) -> str:
 
 
 class _Paragraphs(HTMLParser):
-    """Text of the <p> elements of an article page."""
+    """Text of the <p> elements of an article page, grouped by their enclosing container.
+
+    The article body is the container with the most text; newsletter boxes, footers and
+    reader comments sit in other containers and are dropped.
+    """
+    BOXES = {"div", "article", "section", "main", "aside", "footer", "header"}
+
     def __init__(self):
         super().__init__()
-        self.depth, self.paras, self.buf = 0, [], []
+        self.stack, self.depth, self.buf, self.groups = [], 0, [], {}
 
     def handle_starttag(self, tag, attrs):
-        if tag == "p":
+        if tag in self.BOXES:
+            self.stack.append(f"{tag}.{dict(attrs).get('class', '')}")
+        elif tag == "p":
             self.depth += 1
 
     def handle_endtag(self, tag):
-        if tag == "p" and self.depth:
+        if tag in self.BOXES and self.stack:
+            self.stack.pop()
+        elif tag == "p" and self.depth:
             self.depth -= 1
             text = re.sub(r"\s+", " ", "".join(self.buf)).strip()
             if len(text.split()) >= 8:   # drop captions, bylines and button text
-                self.paras.append(text)
+                # keyed by the innermost container, so a body split around figures stays whole
+                self.groups.setdefault(self.stack[-1] if self.stack else "", []).append(text)
             self.buf = []
 
     def handle_data(self, data):
         if self.depth:
             self.buf.append(data)
+
+    @property
+    def paras(self) -> list[str]:
+        return max(self.groups.values(), key=lambda ps: sum(len(p.split()) for p in ps), default=[])
 
 
 def load_commentary(p: dict) -> str | None:
