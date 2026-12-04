@@ -5,6 +5,15 @@ anywhere else in the repo.
 
 ---
 
+## 2026-12-03: Review and merge from the phone
+**Decision:** Claude Code opens one PR per issue. The owner reviews the diff on the phone through
+the product channel, which checks it against the requirements and merges on the owner's say-so.
+`main` is protected by the `protect-main` ruleset (PR required, 0 approvals, no force pushes, no
+deletion); squash merge only; head branches auto-deleted; secret scanning with push protection on.
+The product channel's own doc changes also go through PRs.
+**Why:** Development continues without the owner at a laptop, while every change still gets the
+owner's review before it lands.
+
 ## 2026-12-03: PR review and merge from the product channel
 **Decision:** The owner reviews PR diffs with the product channel (usually on a phone); the product
 channel squash-merges only after the owner explicitly approves in chat. `main` is protected by the
