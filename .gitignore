@@ -12,6 +12,7 @@ local.properties
 eval/out/
 eval/papers/
 eval/labels/
+eval/commentary/
 texts/
 cards.json
 cards.html
