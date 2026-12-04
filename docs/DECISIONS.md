@@ -5,16 +5,24 @@ anywhere else in the repo.
 
 ---
 
-## 2026-12-03: Card prompt v5 replaces v4 (pending eval)
-**Decision:** `prompts/card_v5.txt` replaces v4. Changes: headlines must be readable before the card
-(no symbols, units or undefined terms); new principles "explain why, not only what" and "mechanism,
-not apparatus"; word caps cut to 80 per slide (line 35) and treated as ceilings; the result slide
-keeps only the numbers that carry the result. v5 locks once the eval run at production settings
-(issue linked in the PR) passes the owner's skim.
-**Why:** The M0 run of v4 on Sonnet 5.5 (#1) was accurate but too technical. Sonnet reported lab and
-implementation detail instead of explaining why the work matters and why it works, wrote to the
-word caps, and led headlines with the paper's key metric. The owner rated the pilot cards, which
-explained the "why", clearly better.
+## 2026-12-03: Card prompt v6 replaces v4 (pending eval)
+**Decision:** `prompts/card_v6.txt` replaces v4, with effort `medium`. v6 = v5 + two example
+cards + small rule fixes. v5 (`card_v5.txt`) was an intermediate step and never locked.
+- From v5: headlines readable before the card (no symbols, units or undefined terms); "explain why,
+  not only what"; "mechanism, not apparatus"; 80-word slide caps treated as ceilings.
+- New in v6: two example cards from the pilot, both in fields far from the reader's background and
+  rated good by the owner, as density calibration (not templates); at most three numbers in the
+  result slide; far from the reader's background the card covers what was found and why it matters
+  and leaves field detail to the deep dive; no meta-commentary about the model or its input.
+- Effort `medium` (adaptive thinking): `high` did not improve compliance or the owner's ratings and
+  costs ~$21/month vs ~$12 for carousels (#9, #10).
+- Word caps, concept count and number count are enforced in code by the pipeline (check, one
+  rewrite), not by the prompt alone.
+v6 locks once its eval run passes the owner's skim.
+**Why:** v4 on Sonnet 5.5 was accurate but too technical. v5 fixed headlines and the why (owner:
+"clearly better") but cards in fields far from the reader still stacked jargon and numbers, at
+both `medium` and `high`. Principles alone did not convey how much to leave out; the owner rated
+the pilot cards (written by the product channel) as the target style, so examples show it.
 **Replaces:** v4 as the locked card prompt.
 
 ## 2026-12-03: PR review and merge from the product channel
