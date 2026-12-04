@@ -5,6 +5,36 @@ anywhere else in the repo.
 
 ---
 
+## 2026-12-03: Architecture direction (provisional until the implementation plan)
+**Decision:** Direction D from `docs/research/architecture.md`:
+- **Two candidate lanes:** a curated lane (expert commentary, awards, community signals) for most
+  of the feed and a firehose lane for unknown work. Curation nominates; it never approves. Every
+  item passes the same triage, substance and faithfulness checks, with the hype safeguards in
+  `architecture.md`.
+- **Context gathering before card writing:** commentary, related work, why it matters. Card claims
+  grounded with the Citations API (or the planned Haiku check if Citations doesn't fit).
+- **Adaptive nightly batch:** full carousels are generated overnight, sized from recent reading,
+  and prefetched, so the reader never waits in normal use. On-demand generation is only an overflow
+  fallback.
+- **Five-slide cards stay.** The owner learns from the full carousel and uses it to know what to
+  ask in the Claude deep dive; shorter cards are rejected.
+- **State on the phone:** gestures, interest profile and ranking live on the phone; the backend
+  produces cards. Serverless (GitHub Actions + private storage) vs a small VPS is settled in the
+  implementation plan.
+- **Quality loop:** a judge calibrated on the owner's development-phase ratings, automatic prompt
+  optimisation against it, and live card-quality signals from normal gestures once the app is in
+  use.
+**Why:** The research in `docs/research/` showed the original plan was one of several coherent
+shapes; D keeps a predictable pipeline while adding the context step that likely made the pilot
+cards better, removes rating chores after launch, and keeps personal data on the device.
+**Replaces:** parts of `requirements.md` §7–§9 and `architecture-brief.md` components 8, 10–16
+where they conflict. Those documents are revised with the implementation plan.
+
+## 2026-12-03: Rating is fine during development, never once the app is live
+**Decision:** The owner rates cards while prompts and the judge are being developed. Once the app
+is in use, the reader is never asked to rate anything; quality comes from the judge and gestures.
+**Refines:** "The reader is never asked to rate papers" (2026-12-03).
+
 ## 2026-12-03: PR review and merge from the product channel
 **Decision:** The owner reviews PR diffs with the product channel (usually on a phone); the product
 channel squash-merges only after the owner explicitly approves in chat. `main` is protected by the

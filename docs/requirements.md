@@ -3,6 +3,10 @@
 Source of truth for what frontier-feed is and why. Changes are logged in `DECISIONS.md`.
 Last updated: 2026-12-03.
 
+> **Under revision.** The architecture direction of 2026-12-03 (`DECISIONS.md`, research in
+> `docs/research/`) changes §7–§9 and §11. Where they conflict, the decision log wins; these
+> sections are rewritten together with `docs/implementation-plan.md`.
+
 ## 1. Goal and principles
 
 A personal Android app that feeds a steady stream of vetted, genuinely interesting papers
