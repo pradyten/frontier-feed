@@ -5,6 +5,12 @@ anywhere else in the repo.
 
 ---
 
+## 2026-12-03: PR review and merge from the product channel
+**Decision:** The owner reviews PR diffs with the product channel (usually on a phone); the product
+channel squash-merges only after the owner explicitly approves in chat. `main` is protected by the
+`protect-main` ruleset (PR required, 0 approvals, no force push, no deletion); squash merge only.
+**Why:** Development continues without the owner at a laptop; no change reaches `main` unreviewed.
+
 ## 2026-12-03: Public repo; personal data stays out
 **Decision:** The repo is public. The reader profile, app data, secrets, paper text and generated
 cards are never committed (see the privacy rule in `CLAUDE.md`).
