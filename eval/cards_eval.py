@@ -431,7 +431,7 @@ def esc(x) -> str:
     return html.escape(str(x or ""))
 
 
-def card_html(p: dict, meta: dict, raw: str) -> str:
+def card_html(p: dict, meta: dict, raw: str, show_limits: bool = True) -> str:
     head = f'<div class="num">{esc(p["id"].upper())} · {esc(p["field"])}</div>'
     try:
         c = parse_card(raw)
@@ -440,7 +440,7 @@ def card_html(p: dict, meta: dict, raw: str) -> str:
                 f'{esc(raw[:3000])}</p></section>')
     t, h, d = c.get("tags", {}), c.get("hook", {}), c.get("doors", {})
     li = lambda xs: "".join(f"<li>{esc(x)}</li>" for x in (xs or []))
-    issues = limit_issues(c)
+    issues = limit_issues(c) if show_limits else []
     if issues:
         head += f'<p class="err">Breaks limits: {esc("; ".join(issues))}</p>'
     return f"""<section class="card">{head}
