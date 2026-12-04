@@ -89,5 +89,12 @@ Before M1 work starts: run the spikes listed in `docs/architecture-brief.md` and
 
 ## First-time setup
 
-- `scripts/bootstrap_github.sh` creates labels, milestones and the initial issues (needs `gh auth login`).
+- Labels, milestones and the initial issues (#1-#5) already exist. `scripts/bootstrap_github.sh`
+  is only for recreating them.
 - Eval: see the header of `eval/cards_eval.py`.
+
+## What the product channel can and can't do on GitHub
+
+It can push to branches, create and comment on issues, and open or review pull requests. It
+cannot change repository settings, rulesets or Actions configuration; those go through the owner
+(or you, on the owner's machine, when asked).
