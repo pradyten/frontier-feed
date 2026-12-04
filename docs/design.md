@@ -1,0 +1,53 @@
+# Design
+
+## Screens
+
+- **Feed:** one item per screen, swipe up for the next. Each item is a 5-slide carousel, swipe
+  sideways for depth. A progress bar of five segments sits at the top of each item.
+- **Explore:** two-column grid of fields; each tile has its field colour band, name and subtopics.
+  Tapping a tile opens a feed limited to that field.
+- **Saved:** collections as chips (All, user-made collections, + New) over a list of saved items.
+- **Long-press sheet:** Not interesting · Junk · Already know this · Cancel.
+- **Daily marker:** a soft divider after today's best frontier items, with a peek at what comes next.
+- Bottom navigation: Feed · Explore · Saved.
+
+Mockups (owner-only link): https://claude.ai/artifact/QgkhXh6nMoqkni5zLh8tNz
+
+## Card slides
+
+1. **Hook:** key figure on a light tint of the field colour (or the typeset key statement), field
+   label, metadata line (venue · year · source), tags (evidence level, type, why-picked), headline,
+   one-line consequence, action row (save, deep dive in Claude, open paper).
+2. **The idea**
+3. **How it works**
+4. **What it shows, and its limits**
+5. **Where it leads:** connects to, open questions, source with expert coverage, buttons.
+
+No slide scrolls internally.
+
+## Visual direction
+
+- Light, daylight reading. Ground `#FAFAF7`, ink `#16181D`, muted `#5A5F6A`, rules `#E4E4DE`,
+  surfaces `#FFFFFF`. No dark-mode-with-blue default.
+- **A colour per field**, used as a tint behind the hook figure and a band on Explore tiles, so the
+  rotation between fields is visible while swiping. Text on tints stays ink; coloured text uses the
+  darker shade of the field colour for contrast.
+- Type: **Bricolage Grotesque** (headlines), **IBM Plex Sans** (body), **IBM Plex Mono**
+  (metadata: citations, tags, slide count).
+- Primary action (Deep dive in Claude) is an ink-filled button; others are outlined.
+- Touch targets ≥ 44 px. Text contrast ≥ 4.5:1.
+
+| Field | Colour |
+|---|---|
+| AI and ML | `#0C8DA0` |
+| Theory of computation | `#4C5BD4` |
+| Quantum | `#6A4CFF` |
+| Condensed matter | `#C2367A` |
+| Astrophysics | `#2A3290` |
+| High-energy physics | `#E0482B` |
+| Pure maths | `#0F9B6E` |
+| Applied maths | `#7A9A0F` |
+| Chips | `#D98E04` |
+| Robotics and self-driving | `#F0601E` |
+| Space and aerospace | `#1A87D9` |
+| Interfaces | `#A35C3D` |

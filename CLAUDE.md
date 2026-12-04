@@ -1,0 +1,93 @@
+# frontier-feed: working guide for Claude Code
+
+A personal Android app: an Instagram-style swipe feed of vetted, genuinely interesting
+papers across tech, physics and maths, built for one reader's curiosity. Not a news
+tracker, not a career tool. One user, phone only.
+
+Read these before doing anything substantial:
+- `docs/requirements.md`: what we're building and why (the source of truth)
+- `docs/DECISIONS.md`: dated log of decisions; newest entries override older text anywhere
+- `docs/architecture-brief.md`: components, settled choices, open choices, spikes
+- `docs/design.md`: screens, card format, visual direction
+
+## Roles and protocol
+
+Product decisions are made in a separate product channel (a Claude chat with the owner)
+and arrive here only through this repo. **You are the engineer.**
+
+At the start of every session:
+1. `git pull`
+2. Read any `docs/DECISIONS.md` entries newer than your last session.
+3. Check open issues labelled `from-product` (work to do) and `needs-decision` (blocked).
+
+Rules:
+- **Don't change product decisions.** If something in the plan is hard, expensive or wrong,
+  open an issue labelled `needs-decision` with the problem, the options and your
+  recommendation, then carry on with other work. Don't silently work around it.
+- Anything marked **provisional** in the docs: build it behind a small interface so it's
+  cheap to swap.
+- Code-level choices (libraries, module structure, schema details) are yours. Record any
+  that matter in `docs/implementation-plan.md`.
+
+## Privacy: hard rule (public repo)
+
+Never commit anything personal about the owner. In particular:
+- The reader profile lives in `config/reader_profile.local.yaml` (gitignored). Only the
+  generic `config/reader_profile.example.yaml` is committed.
+- No app data (gestures, saves, ranker state), no API keys, no tokens, no server
+  addresses. Secrets go in GitHub Secrets or on the server.
+- No extracted paper text, no generated cards, no eval outputs. These are copyrighted or
+  derived from copyrighted text and are gitignored.
+- Docs and prompts refer to "the reader", never to a person, their background, employer,
+  location or interests.
+
+If unsure whether something is personal: don't commit it, ask.
+
+## Repo layout
+
+```
+android/     Kotlin + Jetpack Compose app
+backend/     Python: ingestion, extraction, triage, cards, ranking, API, scheduler
+prompts/     versioned LLM prompts (prompts are code)
+eval/        card-quality eval: paper set, scripts; outputs gitignored
+config/      example config; *.local.* files are gitignored
+docs/        requirements, decisions, architecture brief, design, implementation plan
+scripts/     repo tooling (bootstrap_github.sh)
+```
+
+## Workflow
+
+- `main` is always working. One branch and one PR per issue; small PRs, one concern each.
+- Commit messages: conventional commits (`feat:`, `fix:`, `docs:`, `chore:`, `test:`).
+- Issues are the only task queue. Labels: `from-product`, `needs-decision`, `bug`, `eval`, `spike`.
+- **Definition of done:** tests pass, CI green, `docs/requirements.md` still matches what was
+  built (or a `needs-decision` issue explains why not), and an entry in `docs/DECISIONS.md`
+  if the change touches the plan.
+- Review your own diff before opening a PR. The owner merges.
+
+## Testing
+
+- Backend: unit tests for parsing, merging duplicates, scoring; contract tests that every card
+  matches the card JSON schema.
+- Android: unit tests for feed logic (rotation, no-backlog expiry); a few UI tests for gestures.
+- **Prompts are code.** Any PR that changes a file in `prompts/` must run the card eval on the
+  fixed paper set and summarise results in the PR (faithfulness pass rate plus LLM-grader
+  scores; the owner skims ~10 cards only when a prompt changes).
+
+## Milestones
+
+- **M0 Card check:** run the locked v4 prompt through Sonnet on the eval set; confirm or flag.
+- **M1 Pipeline + bare feed:** ingestion → extraction → triage → cards → Postgres → API, plus a
+  minimal Android feed so real cards are on the phone early. Simple ranking.
+- **M2 Full app:** carousel, Saved, Explore, offline cache, prefetch.
+- **M3 Ranking:** affinity model, rotation of field/type/source, exploration slots, decay, driven
+  by real usage.
+- **M4 Polish:** gesture tuning, figure handling, maths rendering, faithfulness edge cases.
+
+Before M1 work starts: run the spikes listed in `docs/architecture-brief.md` and write
+`docs/implementation-plan.md`. The product channel reviews it against the requirements.
+
+## First-time setup
+
+- `scripts/bootstrap_github.sh` creates labels, milestones and the initial issues (needs `gh auth login`).
+- Eval: see the header of `eval/cards_eval.py`.

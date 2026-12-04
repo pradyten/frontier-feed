@@ -1,0 +1,45 @@
+# Personal / secrets: never commit
+config/*.local.*
+.env
+.env.*
+*.key
+*.pem
+*.jks
+*.keystore
+local.properties
+
+# Paper text, generated cards, eval outputs (copyrighted or derived)
+eval/out/
+texts/
+cards.json
+cards.html
+state.json
+data/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+dist/
+build/
+
+# Android / Gradle
+.gradle/
+android/**/build/
+android/.idea/
+*.apk
+*.aab
+captures/
+.externalNativeBuild/
+.cxx/
+
+# OS / editors
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

@@ -1,0 +1,7 @@
+# Example reader profile. Copy to reader_profile.local.yaml (gitignored) and edit.
+# Describes background knowledge only; the card prompt uses it to decide which
+# concepts need defining. Never commit the .local version.
+strong_in:
+  - programming
+physics: high-school level
+outside_that: general STEM undergraduate level, no field-specific knowledge
