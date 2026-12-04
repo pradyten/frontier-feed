@@ -11,6 +11,7 @@ local.properties
 # Paper text, generated cards, eval outputs (copyrighted or derived)
 eval/out/
 eval/papers/
+eval/labels/
 texts/
 cards.json
 cards.html

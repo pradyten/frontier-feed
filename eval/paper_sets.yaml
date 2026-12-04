@@ -1,0 +1,40 @@
+# Eval paper sets (requirements §12). Paper ids only; texts and cards are gitignored.
+#   dev       ~20 papers for prompt iteration and owner labels
+#   held_out  ~20 papers, used only for lock decisions; never for iteration or labels
+#   retired   overused or already read by the owner; may be reused as dev material, never held-out
+# Sets cover all fields, weighted to fields far from the reader profile, and mix frontier, classic
+# and review papers, with and without expert coverage. Only papers the owner hasn't read.
+# source: "arxiv:<id>" or "pdf:<url>" (as in cards_eval.py)
+
+retired:
+  # M0 set (#1, #10)
+  - {id: p01, field: AI and ML, source: "arxiv:2501.12948"}
+  - {id: p02, field: Robotics, source: "arxiv:2410.24164"}
+  - {id: p03, field: Theory of computation, source: "arxiv:2502.17779"}
+  - {id: p04, field: Pure maths, source: "arxiv:2502.17655"}
+  - {id: p05, field: Applied maths, source: "arxiv:2210.07191"}
+  - {id: p06, field: Quantum, source: "arxiv:2408.13687"}
+  - {id: p07, field: Condensed matter, source: "arxiv:2308.02657"}
+  - {id: p08, field: Astrophysics, source: "arxiv:2503.14738"}
+  - {id: p09, field: High-energy physics, source: "arxiv:2506.03069"}
+  - {id: p10, field: Chips, source: "arxiv:2409.19315"}
+  - {id: p11, field: Space and aerospace, source: "pdf:https://www.nature.com/articles/s41586-023-05878-z.pdf"}
+  - {id: p12, field: Interfaces, source: "pdf:https://www.biorxiv.org/content/10.1101/2024.07.01.600583.full.pdf"}
+  - {id: p13, field: Physics, source: "arxiv:2606.04997"}
+  - {id: p14, field: AI and ML, source: "arxiv:2601.01828"}
+  - {id: p15, field: Theory of computation, source: "arxiv:2508.03961"}
+  # context test (#13)
+  - {id: c01, field: Pure maths, source: "arxiv:2110.06335"}
+  - {id: c02, field: Physics (quantum chemistry), source: "arxiv:2601.04621"}
+  - {id: c03, field: Chips, source: "arxiv:2312.04836"}
+  - {id: c04, field: Astrophysics, source: "arxiv:2607.15352"}
+  - {id: c05, field: Quantum computing, source: "arxiv:2603.28627"}
+  - {id: n01, field: Condensed matter, source: "arxiv:2502.10018"}
+  - {id: n02, field: Pure maths, source: "arxiv:2505.16910"}
+  - {id: n03, field: Astrophysics, source: "arxiv:2511.19620"}
+  - {id: n04, field: High-energy physics, source: "arxiv:2503.22382"}
+  - {id: n05, field: AI and ML, source: "arxiv:2502.11089"}
+
+dev: []        # proposed on #17; filled in once the product channel approves
+
+held_out: []   # proposed on #17; filled in once the product channel approves
