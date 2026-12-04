@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 Paper Feed card-quality check: run a card prompt (--prompt, default the locked v4)
-through Claude Sonnet 5.5 on 15 papers (all 12 fields) at production settings
+through Claude Sonnet 5.5 on a paper set (--set; default the 15-paper M0 set) at production settings
 (key sections only, ~8k input tokens; effort medium) and write the cards to one
 HTML page you can read on your phone. Cards that break the prompt's limits are
 flagged on the page and in the log.
@@ -19,13 +19,14 @@ Run
     python cards_eval.py --only p07   # Run some papers only, comma-separated: --only p04,p07
     python cards_eval.py --effort high   # Thinking effort: low|medium|high|xhigh|max (default medium).
     python cards_eval.py --prompt prompts/card_v6.txt   # Another prompt file (default prompts/card_v4.txt).
+    python cards_eval.py --set dev    # A set from paper_sets.yaml: dev, or held_out (lock decisions only).
 
 Papers a site won't serve to scripts (p12, bioRxiv): download the PDF in a browser and save it as
 eval/papers/<id>.pdf (gitignored); it then overrides the source.
 
 Output (eval/out/, gitignored: paper text and cards are copyrighted or derived)
-    cards_<prompt>_<effort>.html   open on your phone, e.g. cards_v5_medium.html
-    cards_<prompt>_<effort>.json   raw cards, for comparing prompt versions and effort levels
+    cards_<prompt>_<effort>[_<set>].html   open on your phone, e.g. cards_v5_medium.html, cards_v4_medium_dev.html
+    cards_<prompt>_<effort>[_<set>].json   raw cards, for comparing prompt versions and effort levels
     texts/                full extracted paper text, so re-runs don't re-download
 
 Input: title, metadata, abstract, introduction, results and conclusion/discussion, found by
@@ -71,15 +72,18 @@ TEXT_DIR = OUT / "texts"
 LOCAL_PDFS = HERE / "papers"   # eval/papers/<id>.pdf overrides the source (gitignored)
 STATE_FILE = OUT / "state.json"
 PROMPT_FILE = ROOT / "prompts" / "card_v4.txt"   # the locked prompt; --prompt overrides
+SETS_FILE = HERE / "paper_sets.yaml"
+PAPER_SET = "m0"      # --set; m0 is the PAPERS list below, the others come from SETS_FILE
 def out_stem(effort: str) -> str:
-    return f"cards_{PROMPT_FILE.stem.split('_')[-1]}_{effort}"   # cards_v5_medium.html / .json
+    suffix = "" if PAPER_SET == "m0" else f"_{PAPER_SET}"
+    return f"cards_{PROMPT_FILE.stem.split('_')[-1]}_{effort}{suffix}"   # cards_v5_medium.html, cards_v4_medium_dev.json
 PROFILE_LOCAL = ROOT / "config" / "reader_profile.local.yaml"
 PROFILE_EXAMPLE = ROOT / "config" / "reader_profile.example.yaml"
 UA = {"User-Agent": "paperfeed-eval/0.1 (personal research tool)"}
 
 # ---------------------------------------------------------------------------
-# The 15 test papers. p13-p15 were also carded in the pilot, so you can compare
-# Sonnet's version against the pilot version directly.
+# The 15 M0 test papers (retired, see paper_sets.yaml). p13-p15 were also carded in the
+# pilot, so you can compare Sonnet's version against the pilot version directly.
 # source: "arxiv:<id>" or "pdf:<url>"
 # ---------------------------------------------------------------------------
 PAPERS = [
@@ -466,13 +470,14 @@ def card_html(p: dict, meta: dict, raw: str, show_limits: bool = True) -> str:
 def write_html(papers, loaded, raws, effort: str) -> Path:
     cards = "\n".join(card_html(p, loaded[p["id"]]["meta"], raws.get(p["id"], ""))
                       for p in papers if p["id"] in raws)
+    pilot = " P13 to P15 were also carded in the pilot; compare them with the pilot versions."         if PAPER_SET == "m0" else ""
     page = f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Paper Feed · Sonnet card check</title>
 <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@700&family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;600&display=swap" rel="stylesheet">
 <style>{CSS}</style></head><body><main>
 <h1>Sonnet card check</h1>
-<p class="note">Prompt {esc(PROMPT_FILE.stem)} · {esc(MODEL)} · effort {esc(effort)} · key sections only · {len(raws)} cards. P13 to P15 were also carded in the pilot; compare them with the pilot versions.</p>
+<p class="note">Prompt {esc(PROMPT_FILE.stem)} · {esc(MODEL)} · effort {esc(effort)} · key sections only · set {esc(PAPER_SET)} · {len(raws)} cards.{pilot}</p>
 {cards}
 </main></body></html>"""
     path = OUT / f"{out_stem(effort)}.html"
@@ -482,15 +487,24 @@ def write_html(papers, loaded, raws, effort: str) -> Path:
 
 # ---------------------------------------------------------------------------
 def main():
-    global PROMPT_FILE, SYSTEM
-    ap =argparse.ArgumentParser()
+    global PROMPT_FILE, SYSTEM, PAPER_SET, PAPERS
+    ap = argparse.ArgumentParser()
     ap.add_argument("--sync", action="store_true", help="use the normal API instead of the Batch API")
     ap.add_argument("--resume", action="store_true", help="re-attach to the batch saved in state.json")
     ap.add_argument("--only", help="run only these paper ids, comma-separated, e.g. p07 or p04,p07")
     ap.add_argument("--effort", default=DEFAULT_EFFORT,
                     choices=["low", "medium", "high", "xhigh", "max"], help="thinking effort")
     ap.add_argument("--prompt", type=Path, default=PROMPT_FILE, help="card prompt file")
+    ap.add_argument("--set", default="m0", choices=["m0", "dev", "held_out"],
+                    help="paper set: m0 (default), or dev / held_out from paper_sets.yaml")
     args = ap.parse_args()
+
+    PAPER_SET = args.set
+    if PAPER_SET != "m0":
+        import yaml
+        PAPERS = yaml.safe_load(SETS_FILE.read_text(encoding="utf-8"))[PAPER_SET]
+        if PAPER_SET == "held_out":
+            print("NOTE: held_out is for lock decisions only; never iterate on it or label its cards.")
 
     PROMPT_FILE = args.prompt.resolve()
     if not PROMPT_FILE.exists():

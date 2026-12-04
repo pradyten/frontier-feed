@@ -25,6 +25,10 @@ Run (same setup as cards_eval.py)
 Owner labels: yes / partly / no to "did you get what was found and why it matters?", plus an
 optional note. Stored in eval/labels/owner_labels.json (gitignored). A label marked
 "seen": true was shown to the judge (e.g. as a prompt example) and is left out of agreement.
+Each label records its standard: "what-why" (the question above; the default) or
+"v5-understand" (the #10 seed ratings, "did I understand it"). Agreement is reported per
+standard, only "what-why" labels count towards trust, and the judge is never tuned on
+old-standard labels.
 `agree` scores criterion a against the labels; "partly" counts as no, and is also reported
 separately. The judge is trusted at >= 80% agreement on >= 50 unseen labels.
 
@@ -48,6 +52,8 @@ PRICE_IN, PRICE_OUT = 4.0, 20.0
 JUDGE_DIR = ce.OUT / "judge"
 LABELS = ce.HERE / "labels" / "owner_labels.json"
 TRUST_AGREEMENT, TRUST_MIN_LABELS = 0.80, 50
+STANDARD = "what-why"          # the current label question; older labels keep their own standard
+STANDARDS = [STANDARD, "v5-understand"]
 
 CRITERIA = {
     "understood": "After reading only this card, would the reader get what the paper found and "
@@ -207,11 +213,11 @@ def load_labels() -> dict:
     return json.loads(LABELS.read_text(encoding="utf-8")) if LABELS.exists() else {}
 
 
-def agreement(labels: dict, judged: dict) -> dict:
+def agreement(labels: dict, judged: dict, standard: str) -> dict:
     rows = []
     for key, lab in sorted(labels.items()):
         j = judged.get(f"{JUDGE_VERSION}:{key}")
-        if lab.get("seen") or not j:
+        if lab.get("seen") or not j or lab.get("standard", STANDARD) != standard:
             continue
         rows.append((key, lab["label"], j["verdicts"]["understood"]["verdict"],
                      j["verdicts"]["understood"]["reason"], lab.get("note", "")))
@@ -237,6 +243,7 @@ def main():
     l.add_argument("label", choices=["yes", "partly", "no"])
     l.add_argument("--note", default="")
     l.add_argument("--seen", action="store_true", help="the judge has seen this label (prompt example)")
+    l.add_argument("--standard", default=STANDARD, choices=STANDARDS, help="which label question was asked")
     sub.add_parser("agree", help="judge vs owner agreement on unseen labels")
     args = ap.parse_args()
     sys.stdout.reconfigure(encoding="utf-8")
@@ -246,27 +253,39 @@ def main():
         raw_card(args.key)   # fails early on a key that names no card
         labels = load_labels()
         labels[args.key] = {"label": args.label, "note": args.note, "seen": args.seen,
-                            "date": date.today().isoformat()}
+                            "standard": args.standard, "date": date.today().isoformat()}
         LABELS.parent.mkdir(exist_ok=True)
         LABELS.write_text(json.dumps(labels, indent=2), encoding="utf-8")
-        print(f"{args.key}: {args.label} ({len(labels)} labels)")
+        print(f"{args.key}: {args.label} [{args.standard}] ({len(labels)} labels)")
         return
 
     if args.cmd == "agree":
         _, judged = _store("single")
-        a = agreement(load_labels(), judged)
-        if not a["n"]:
+        labels = load_labels()
+        found = False
+        for standard in STANDARDS:
+            a = agreement(labels, judged, standard)
+            if not a["n"]:
+                continue
+            found = True
+            print(f"Judge {JUDGE_VERSION} vs owner, criterion 'understood', standard {standard}: "
+                  f"{a['n']} unseen labels")
+            print(f"  agreement (partly = no):   {a['agree']}/{a['n']} = {a['agree'] / a['n']:.0%}")
+            if a["n_clear"]:
+                print(f"  excluding 'partly':        {a['agree_clear']}/{a['n_clear']} = "
+                      f"{a['agree_clear'] / a['n_clear']:.0%}")
+            if standard == STANDARD:
+                trusted = a["n"] >= TRUST_MIN_LABELS and a["agree"] / a["n"] >= TRUST_AGREEMENT
+                print(f"  trusted: {'yes' if trusted else 'no'} (needs >= {TRUST_AGREEMENT:.0%} "
+                      f"on >= {TRUST_MIN_LABELS} labels)\n")
+            else:
+                print("  (older standard: reported only, never counts towards trust)\n")
+            for key, owner, judge, reason, note in a["rows"]:
+                mark = "  " if (owner == "yes") == (judge == "yes") else "≠ "
+                print(f"{mark}{key}: owner {owner}, judge {judge}. Judge: {reason}" + (f" | Owner: {note}" if note else ""))
+            print()
+        if not found:
             sys.exit(f"no unseen labels with a judgement from judge version {JUDGE_VERSION}; run single first")
-        print(f"Judge {JUDGE_VERSION} vs owner, criterion 'understood', {a['n']} unseen labels")
-        print(f"  agreement (partly = no):   {a['agree']}/{a['n']} = {a['agree'] / a['n']:.0%}")
-        if a["n_clear"]:
-            print(f"  excluding 'partly':        {a['agree_clear']}/{a['n_clear']} = "
-                  f"{a['agree_clear'] / a['n_clear']:.0%}")
-        trusted = a["n"] >= TRUST_MIN_LABELS and a["agree"] / a["n"] >= TRUST_AGREEMENT
-        print(f"  trusted: {'yes' if trusted else 'no'} (needs >= {TRUST_AGREEMENT:.0%} on >= {TRUST_MIN_LABELS} labels)\n")
-        for key, owner, judge, reason, note in a["rows"]:
-            mark = "  " if (owner == "yes") == (judge == "yes") else "≠ "
-            print(f"{mark}{key}: owner {owner}, judge {judge}. Judge: {reason}" + (f" | Owner: {note}" if note else ""))
         return
 
     client = ce.anthropic.Anthropic()
