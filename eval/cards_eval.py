@@ -16,15 +16,15 @@ Run
     python cards_eval.py              # Batch API (50% off). Usually done in minutes, can take longer.
     python cards_eval.py --sync       # Normal API, one call per paper. Faster, full price (still < $1).
     python cards_eval.py --resume     # Re-attach to a batch you already submitted (id saved in state.json).
-    python cards_eval.py --only p07   # Run a single paper (handy for re-tries).
+    python cards_eval.py --only p07   # Run some papers only, comma-separated: --only p04,p07
     python cards_eval.py --effort high   # Thinking effort: low|medium|high|xhigh|max (default medium).
 
 Papers a site won't serve to scripts (p12, bioRxiv): download the PDF in a browser and save it as
 eval/papers/<id>.pdf (gitignored); it then overrides the source.
 
 Output (eval/out/, gitignored: paper text and cards are copyrighted or derived)
-    cards_<prompt>.html   open on your phone, e.g. cards_v5.html
-    cards_<prompt>.json   raw cards, for comparing prompt versions later
+    cards_<prompt>_<effort>.html   open on your phone, e.g. cards_v5_medium.html
+    cards_<prompt>_<effort>.json   raw cards, for comparing prompt versions and effort levels
     texts/                full extracted paper text, so re-runs don't re-download
 
 Input: title, metadata, abstract, introduction and conclusion/discussion, found by heading,
@@ -33,7 +33,8 @@ tokens per paper, mean ~7.7k, system prompt included.
 
 Cost (measured, v5, effort medium, 14 papers): 108k input + 15k output tokens, about $0.37 at
 list price ($2 / M input, $10 / M output), about half with the Batch API. At effort medium
-Sonnet 5.5 did no thinking; at high it averaged ~2.9k thinking tokens per card (v4 run).
+Sonnet 5.5 did no thinking (~1.1k output per card); at high, v5 averaged ~1.9k thinking and
+~3.1k output tokens per card (7 papers), about $0.05 per card at list.
 """
 
 import argparse
@@ -67,7 +68,8 @@ TEXT_DIR = OUT / "texts"
 LOCAL_PDFS = HERE / "papers"   # eval/papers/<id>.pdf overrides the source (gitignored)
 STATE_FILE = OUT / "state.json"
 PROMPT_FILE = ROOT / "prompts" / "card_v5.txt"
-OUT_STEM = "cards_" + PROMPT_FILE.stem.split("_")[-1]   # cards_v5.html / .json
+def out_stem(effort: str) -> str:
+    return f"cards_{PROMPT_FILE.stem.split('_')[-1]}_{effort}"   # cards_v5_medium.html / .json
 PROFILE_LOCAL = ROOT / "config" / "reader_profile.local.yaml"
 PROFILE_EXAMPLE = ROOT / "config" / "reader_profile.example.yaml"
 UA = {"User-Agent": "paperfeed-eval/0.1 (personal research tool)"}
@@ -448,7 +450,7 @@ def write_html(papers, loaded, raws, effort: str) -> Path:
 <p class="note">Prompt {esc(PROMPT_FILE.stem)} · {esc(MODEL)} · effort {esc(effort)} · key sections only · {len(raws)} cards. P13 to P15 were also carded in the pilot; compare them with the pilot versions.</p>
 {cards}
 </main></body></html>"""
-    path = OUT / f"{OUT_STEM}.html"
+    path = OUT / f"{out_stem(effort)}.html"
     path.write_text(page, encoding="utf-8")
     return path
 
@@ -458,14 +460,16 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--sync", action="store_true", help="use the normal API instead of the Batch API")
     ap.add_argument("--resume", action="store_true", help="re-attach to the batch saved in state.json")
-    ap.add_argument("--only", help="run a single paper id, e.g. p07")
+    ap.add_argument("--only", help="run only these paper ids, comma-separated, e.g. p07 or p04,p07")
     ap.add_argument("--effort", default=DEFAULT_EFFORT,
                     choices=["low", "medium", "high", "xhigh", "max"], help="thinking effort")
     args = ap.parse_args()
 
-    papers = [p for p in PAPERS if not args.only or p["id"] == args.only]
-    if not papers:
-        sys.exit(f"no paper with id {args.only}")
+    only = {x.strip() for x in args.only.split(",")} if args.only else None
+    unknown = (only or set()) - {p["id"] for p in PAPERS}
+    if unknown:
+        sys.exit(f"no paper with id {', '.join(sorted(unknown))}")
+    papers = [p for p in PAPERS if not only or p["id"] in only]
 
     print("Fetching papers ...")
     loaded, skipped = {}, []
@@ -489,7 +493,7 @@ def main():
         raws = run_batch(client, papers, loaded, args.resume, args.effort)
 
     OUT.mkdir(exist_ok=True)
-    cards_json = OUT / f"{OUT_STEM}.json"
+    cards_json = OUT / f"{out_stem(args.effort)}.json"
     existing = json.loads(cards_json.read_text()) if cards_json.exists() else {}
     existing.update(raws)
     cards_json.write_text(json.dumps(existing, indent=2))
