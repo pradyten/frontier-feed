@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """
-Paper Feed card-quality check: run the locked v4 card prompt through Claude
-Sonnet 5.5 on 15 papers (all 12 fields) and write the cards to one HTML page
-you can read on your phone.
+Paper Feed card-quality check: run the card prompt (PROMPT_FILE, currently v5)
+through Claude Sonnet 5.5 on 15 papers (all 12 fields) at production settings
+(key sections only, ~8k input tokens; effort medium) and write the cards to one
+HTML page you can read on your phone. Cards that break the prompt's limits are
+flagged on the page and in the log.
 
 Setup
     pip install anthropic requests pypdf pyyaml
@@ -15,14 +17,23 @@ Run
     python cards_eval.py --sync       # Normal API, one call per paper. Faster, full price (still < $1).
     python cards_eval.py --resume     # Re-attach to a batch you already submitted (id saved in state.json).
     python cards_eval.py --only p07   # Run a single paper (handy for re-tries).
+    python cards_eval.py --effort high   # Thinking effort: low|medium|high|xhigh|max (default medium).
+
+Papers a site won't serve to scripts (p12, bioRxiv): download the PDF in a browser and save it as
+eval/papers/<id>.pdf (gitignored); it then overrides the source.
 
 Output (eval/out/, gitignored: paper text and cards are copyrighted or derived)
-    cards.html   open on your phone
-    cards.json   raw cards, for comparing prompt versions later
-    texts/       extracted paper text, so re-runs don't re-download
+    cards_<prompt>.html   open on your phone, e.g. cards_v5.html
+    cards_<prompt>.json   raw cards, for comparing prompt versions later
+    texts/                full extracted paper text, so re-runs don't re-download
 
-Expected cost: about 15 papers x ~25k input tokens on Sonnet 5.5 ($2 / M input,
-$10 / M output) is roughly $0.75 at list price, about half with the Batch API.
+Input: title, metadata, abstract, introduction and conclusion/discussion, found by heading,
+falling back to the start and end of the main text (see key_sections). 4.5k-10.4k input
+tokens per paper, mean ~7.7k, system prompt included.
+
+Cost (measured, v5, effort medium, 14 papers): 108k input + 15k output tokens, about $0.37 at
+list price ($2 / M input, $10 / M output), about half with the Batch API. At effort medium
+Sonnet 5.5 did no thinking; at high it averaged ~2.9k thinking tokens per card (v4 run).
 """
 
 import argparse
@@ -32,6 +43,7 @@ import json
 import re
 import sys
 import time
+import unicodedata
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -41,14 +53,21 @@ from pypdf import PdfReader
 
 MODEL = "claude-sonnet-5-5"
 MAX_TOKENS = 16000    # Sonnet 5.5 thinks by default and thinking counts against this cap
-HEAD_CHARS = 70_000   # beginning of the paper: abstract, intro, method
-TAIL_CHARS = 20_000   # end of the paper: results, discussion, conclusion
+DEFAULT_EFFORT = "medium"
+# Input selection, a stand-in for spike S1's extraction (~8k input tokens in total)
+# (sized so the whole request, system prompt included, lands near 8k tokens)
+INTRO_MAX = 12_000    # chars of the introduction
+CONCL_MAX = 6_000     # chars of the conclusion / discussion
+FALLBACK_HEAD = 14_000  # used when no introduction heading is found
+FALLBACK_TAIL = 6_000   # used when no conclusion heading is found (references cut first)
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 OUT = HERE / "out"
 TEXT_DIR = OUT / "texts"
+LOCAL_PDFS = HERE / "papers"   # eval/papers/<id>.pdf overrides the source (gitignored)
 STATE_FILE = OUT / "state.json"
-PROMPT_FILE = ROOT / "prompts" / "card_v4.txt"
+PROMPT_FILE = ROOT / "prompts" / "card_v5.txt"
+OUT_STEM = "cards_" + PROMPT_FILE.stem.split("_")[-1]   # cards_v5.html / .json
 PROFILE_LOCAL = ROOT / "config" / "reader_profile.local.yaml"
 PROFILE_EXAMPLE = ROOT / "config" / "reader_profile.example.yaml"
 UA = {"User-Agent": "paperfeed-eval/0.1 (personal research tool)"}
@@ -154,19 +173,75 @@ def extract(pdf_bytes: bytes) -> str:
     return text
 
 
-def trim(text: str) -> str:
-    if len(text) <= HEAD_CHARS + TAIL_CHARS:
-        return text
-    return text[:HEAD_CHARS] + "\n\n[... middle of paper omitted ...]\n\n" + text[-TAIL_CHARS:]
+def _heading(names: str) -> re.Pattern:
+    # A heading line, optionally numbered ("1", "2.", "IV."), e.g. "5 Discussion", "I. INTRODUCTION".
+    return re.compile(rf"^[ \t]*(?:\d{{1,2}}\.?|[IVX]{{1,4}}\.)?[ \t]*(?:{names})\b[^\n]{{0,60}}$",
+                      re.I | re.M)
+
+
+INTRO_H = _heading("introduction")
+CONCL_H = _heading("conclusions?|discussion|concluding remarks|summary and outlook|outlook")
+# Where the main text stops: a bare end-matter heading, or the first entry of an unheaded
+# reference list ("[1] A. Author, ..." or "1. Author, A. ...").
+END_H = re.compile(r"^[ \t]*(?:\d{1,2}\.?|[IVX]{1,4}\.)?[ \t]*(?:references|bibliography|"
+                   r"acknowledge?ments?|author contributions|methods|appendix\b[^\n]{0,60})[ \t]*:?[ \t]*$"
+                   r"|^[ \t]*(?:\[1\][ \t]+\S|1\.[ \t]+[A-Z][a-z]+,[ \t]+[A-Z]\.)", re.I | re.M)
+NEXT_H = re.compile(r"^[ \t]*(?:\d{1,2}\.?|[IVX]{1,4}\.)[ \t]+[A-Z][^\n]{2,60}$", re.M)
+
+
+def key_sections(text: str) -> tuple[str, str]:
+    """Introduction and conclusion/discussion from extracted PDF text.
+
+    Stand-in for spike S1. Returns (text, how) where `how` says which parts were found by
+    heading and which fell back to the head or tail of the paper.
+    """
+    def body_heads(rx, start=0):
+        # skip table-of-contents lines, which end in a page number
+        return [m for m in rx.finditer(text, start) if not re.search(r"\s\d{1,3}\s*$", m.group(0))]
+
+    intro = [m for m in body_heads(INTRO_H) if m.start() < len(text) // 2]
+    # main text stops at the first references / acknowledgements / methods heading after the intro
+    ends = body_heads(END_H, (intro[0].start() if intro else 0) + 1500)
+    main_end = ends[0].start() if ends else len(text)
+
+    parts, how = [], []
+    if intro:
+        s = intro[0].start()
+        nxt = [m.start() for m in NEXT_H.finditer(text, intro[0].end()) if m.start() - s > 1500]
+        e = min([s + INTRO_MAX, main_end] + nxt[:1])
+        parts.append(("INTRODUCTION", text[s:e]))
+        how.append(f"intro {e - s}")
+        head_end = e
+    else:
+        head_end = min(FALLBACK_HEAD, main_end)
+        parts.append(("BEGINNING OF PAPER (no introduction heading found)", text[:head_end]))
+        how.append(f"head fallback {head_end}")
+
+    concl = [m for m in body_heads(CONCL_H, head_end) if m.start() < main_end]
+    if concl:
+        s = concl[-1].start()
+        e = min(s + CONCL_MAX, main_end)
+        parts.append(("CONCLUSION / DISCUSSION", text[s:e]))
+        how.append(f"conclusion {e - s}")
+    else:
+        s = max(main_end - FALLBACK_TAIL, head_end)
+        if main_end - s > 500:
+            parts.append(("END OF MAIN TEXT (no conclusion heading found)", text[s:main_end]))
+        how.append(f"tail fallback {main_end - s}")
+
+    return "\n\n".join(f"[{name}]\n{body.strip()}" for name, body in parts), ", ".join(how)
 
 
 def load_paper(p: dict) -> dict:
     TEXT_DIR.mkdir(parents=True, exist_ok=True)
-    cache = TEXT_DIR / f"{p['id']}.json"
+    cache = TEXT_DIR / f"{p['id']}.full.json"   # full text; selection happens per run
     if cache.exists():
         return json.loads(cache.read_text())
 
     kind, _, ref = p["source"].partition(":")
+    local = LOCAL_PDFS / f"{p['id']}.pdf"
+    if local.exists():
+        kind, ref = "file", str(local)
     if kind == "arxiv":
         meta = arxiv_metadata(ref)
         time.sleep(3)  # arXiv asks for a pause between API requests
@@ -182,7 +257,7 @@ def load_paper(p: dict) -> dict:
     else:
         raise ValueError(f"unknown source kind: {p['source']}")
 
-    data = {"meta": meta, "text": trim(body)}
+    data = {"meta": meta, "text": body}
     cache.write_text(json.dumps(data))
     return data
 
@@ -202,19 +277,21 @@ def user_message(p: dict, data: dict) -> str:
     ]
     if m["abstract"]:
         lines += ["ABSTRACT", m["abstract"], ""]
-    lines += ["PAPER TEXT (extracted from PDF; equations may be garbled)", data["text"]]
+    sections, _ = key_sections(data["text"])
+    lines += ["KEY SECTIONS (extracted from PDF; equations may be garbled)", sections]
     return "\n".join(lines)
 
 
 # ---------------------------------------------------------------------------
 # Model calls
 # ---------------------------------------------------------------------------
-def params_for(p: dict, data: dict) -> dict:
+def params_for(p: dict, data: dict, effort: str) -> dict:
     return {
         "model": MODEL,
         "max_tokens": MAX_TOKENS,
         "system": SYSTEM,
         "messages": [{"role": "user", "content": user_message(p, data)}],
+        "output_config": {"effort": effort},   # adaptive thinking stays on (the default)
     }
 
 
@@ -223,6 +300,32 @@ def parse_card(raw: str) -> dict:
     if start == -1 or end == -1:
         raise ValueError("no JSON object in response")
     return json.loads(raw[start:end + 1])
+
+
+# Word caps from the prompt (v5). Checked mechanically and shown on the card page.
+WORD_CAPS = {"headline": 15, "line": 35, "idea": 80, "how": 80, "result": 80}
+MAX_CONCEPTS = 2
+UNIT_RE = re.compile(r"\d\s*(?:[nμmck]m|[nμmp]s|[kMGT]?Hz|[kMGT]?eV|[nmp]?J|[mk]?W|m?K|ppb|ppm|dB|σ)\b")
+
+
+def limit_issues(c: dict) -> list[str]:
+    h = c.get("hook", {})
+    fields = {"headline": h.get("headline"), "line": h.get("line"),
+              "idea": c.get("idea"), "how": c.get("how"), "result": c.get("result")}
+    words = {k: len(str(v or "").split()) for k, v in fields.items()}
+    issues = [f"{k} {words[k]}/{cap} words" for k, cap in WORD_CAPS.items() if words[k] > cap]
+    n = len(c.get("concepts_outside_profile") or [])
+    if n > MAX_CONCEPTS:
+        issues.append(f"{n} flagged concepts (max {MAX_CONCEPTS})")
+    headline = str(fields["headline"] or "")
+    symbols = sorted({ch for ch in headline if ch in "=<>^_$\\*+~|" or (
+        ord(ch) > 127 and not unicodedata.category(ch).startswith("P")
+        and "LATIN" not in unicodedata.name(ch, ""))})
+    if symbols:
+        issues.append("headline symbols: " + " ".join(symbols))
+    if UNIT_RE.search(headline):
+        issues.append("headline unit: " + UNIT_RE.search(headline).group(0))
+    return issues
 
 
 def card_text(pid: str, msg) -> str:
@@ -236,22 +339,25 @@ def card_text(pid: str, msg) -> str:
     return "".join(b.text for b in msg.content if b.type == "text")
 
 
-def run_sync(client, papers, loaded) -> dict:
+def run_sync(client, papers, loaded, effort: str) -> dict:
     out = {}
     for p in papers:
-        print(f"  {p['id']} -> {MODEL} ...", flush=True)
-        msg = client.messages.create(**params_for(p, loaded[p["id"]]))
+        print(f"  {p['id']} -> {MODEL} (effort {effort}) ...", flush=True)
+        params = params_for(p, loaded[p["id"]], effort)
+        # this SDK version has no output_config argument yet, so send it as a raw body field
+        output_config = params.pop("output_config")
+        msg = client.messages.create(**params, extra_body={"output_config": output_config})
         out[p["id"]] = card_text(p["id"], msg)
     return out
 
 
-def run_batch(client, papers, loaded, resume: bool) -> dict:
+def run_batch(client, papers, loaded, resume: bool, effort: str) -> dict:
     if resume:
         batch_id = json.loads(STATE_FILE.read_text())["batch_id"]
         print(f"Resuming batch {batch_id}")
     else:
         batch = client.messages.batches.create(requests=[
-            {"custom_id": p["id"], "params": params_for(p, loaded[p["id"]])} for p in papers
+            {"custom_id": p["id"], "params": params_for(p, loaded[p["id"]], effort)} for p in papers
         ])
         batch_id = batch.id
         OUT.mkdir(exist_ok=True)
@@ -312,6 +418,9 @@ def card_html(p: dict, meta: dict, raw: str) -> str:
                 f'{esc(raw[:3000])}</p></section>')
     t, h, d = c.get("tags", {}), c.get("hook", {}), c.get("doors", {})
     li = lambda xs: "".join(f"<li>{esc(x)}</li>" for x in (xs or []))
+    issues = limit_issues(c)
+    if issues:
+        head += f'<p class="err">Breaks limits: {esc("; ".join(issues))}</p>'
     return f"""<section class="card">{head}
 <div class="tags">{esc(t.get('field'))} · {esc(t.get('year'))} · {esc(t.get('evidence'))}</div>
 <h2 class="headline">{esc(h.get('headline'))}</h2>
@@ -327,7 +436,7 @@ def card_html(p: dict, meta: dict, raw: str) -> str:
 </section>"""
 
 
-def write_html(papers, loaded, raws) -> Path:
+def write_html(papers, loaded, raws, effort: str) -> Path:
     cards = "\n".join(card_html(p, loaded[p["id"]]["meta"], raws.get(p["id"], ""))
                       for p in papers if p["id"] in raws)
     page = f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
@@ -336,10 +445,10 @@ def write_html(papers, loaded, raws) -> Path:
 <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@700&family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;600&display=swap" rel="stylesheet">
 <style>{CSS}</style></head><body><main>
 <h1>Sonnet card check</h1>
-<p class="note">Prompt v4 · {esc(MODEL)} · {len(raws)} cards. P13 to P15 were also carded in the pilot; compare them with the pilot versions.</p>
+<p class="note">Prompt {esc(PROMPT_FILE.stem)} · {esc(MODEL)} · effort {esc(effort)} · key sections only · {len(raws)} cards. P13 to P15 were also carded in the pilot; compare them with the pilot versions.</p>
 {cards}
 </main></body></html>"""
-    path = OUT / "cards.html"
+    path = OUT / f"{OUT_STEM}.html"
     path.write_text(page, encoding="utf-8")
     return path
 
@@ -350,6 +459,8 @@ def main():
     ap.add_argument("--sync", action="store_true", help="use the normal API instead of the Batch API")
     ap.add_argument("--resume", action="store_true", help="re-attach to the batch saved in state.json")
     ap.add_argument("--only", help="run a single paper id, e.g. p07")
+    ap.add_argument("--effort", default=DEFAULT_EFFORT,
+                    choices=["low", "medium", "high", "xhigh", "max"], help="thinking effort")
     args = ap.parse_args()
 
     papers = [p for p in PAPERS if not args.only or p["id"] == args.only]
@@ -362,7 +473,8 @@ def main():
         try:
             loaded[p["id"]] = load_paper(p)
             title = loaded[p["id"]]["meta"]["title"] or "(title from text)"
-            print(f"  {p['id']} ok  {title[:70]}")
+            _, how = key_sections(loaded[p["id"]]["text"])
+            print(f"  {p['id']} ok  {title[:60]}\n        sections: {how} chars")
         except Exception as e:
             skipped.append(p["id"])
             print(f"  {p['id']} SKIPPED: {e}")
@@ -372,20 +484,29 @@ def main():
 
     client = anthropic.Anthropic()  # reads ANTHROPIC_API_KEY
     if args.sync:
-        raws = run_sync(client, papers, loaded)
+        raws = run_sync(client, papers, loaded, args.effort)
     else:
-        raws = run_batch(client, papers, loaded, args.resume)
+        raws = run_batch(client, papers, loaded, args.resume, args.effort)
 
     OUT.mkdir(exist_ok=True)
-    existing = json.loads((OUT / "cards.json").read_text()) if (OUT / "cards.json").exists() else {}
+    cards_json = OUT / f"{OUT_STEM}.json"
+    existing = json.loads(cards_json.read_text()) if cards_json.exists() else {}
     existing.update(raws)
-    (OUT / "cards.json").write_text(json.dumps(existing, indent=2))
+    cards_json.write_text(json.dumps(existing, indent=2))
+
+    print("\nLimit check:")
+    for pid, raw in sorted(raws.items()):
+        try:
+            issues = limit_issues(parse_card(raw))
+        except Exception as e:
+            issues = [f"could not parse: {e}"]
+        print(f"  {pid} {'; '.join(issues) or 'ok'}")
 
     all_papers = [p for p in PAPERS if p["id"] in existing]
     for p in all_papers:
         if p["id"] not in loaded:
             loaded[p["id"]] = load_paper(p)
-    path = write_html(all_papers, loaded, existing)
+    path = write_html(all_papers, loaded, existing, args.effort)
     print(f"\nWrote {path}")
     if skipped:
         print(f"Skipped (fetch failed): {', '.join(skipped)}. See the message above for each.")
