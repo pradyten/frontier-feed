@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Paper Feed card-quality check: run the card prompt (PROMPT_FILE, currently v5)
+Paper Feed card-quality check: run a card prompt (--prompt, default the locked v4)
 through Claude Sonnet 5.5 on 15 papers (all 12 fields) at production settings
 (key sections only, ~8k input tokens; effort medium) and write the cards to one
 HTML page you can read on your phone. Cards that break the prompt's limits are
@@ -18,6 +18,7 @@ Run
     python cards_eval.py --resume     # Re-attach to a batch you already submitted (id saved in state.json).
     python cards_eval.py --only p07   # Run some papers only, comma-separated: --only p04,p07
     python cards_eval.py --effort high   # Thinking effort: low|medium|high|xhigh|max (default medium).
+    python cards_eval.py --prompt prompts/card_v6.txt   # Another prompt file (default prompts/card_v4.txt).
 
 Papers a site won't serve to scripts (p12, bioRxiv): download the PDF in a browser and save it as
 eval/papers/<id>.pdf (gitignored); it then overrides the source.
@@ -67,7 +68,7 @@ OUT = HERE / "out"
 TEXT_DIR = OUT / "texts"
 LOCAL_PDFS = HERE / "papers"   # eval/papers/<id>.pdf overrides the source (gitignored)
 STATE_FILE = OUT / "state.json"
-PROMPT_FILE = ROOT / "prompts" / "card_v5.txt"
+PROMPT_FILE = ROOT / "prompts" / "card_v4.txt"   # the locked prompt; --prompt overrides
 def out_stem(effort: str) -> str:
     return f"cards_{PROMPT_FILE.stem.split('_')[-1]}_{effort}"   # cards_v5_medium.html / .json
 PROFILE_LOCAL = ROOT / "config" / "reader_profile.local.yaml"
@@ -98,7 +99,7 @@ PAPERS = [
 ]
 
 # ---------------------------------------------------------------------------
-# Locked card prompt (prompts/card_v4.txt) with the reader profile injected.
+# Card prompt (PROMPT_FILE) with the reader profile injected.
 # ---------------------------------------------------------------------------
 def load_reader_profile() -> str:
     import yaml
@@ -116,8 +117,6 @@ def load_reader_profile() -> str:
     return "\n".join(lines)
 
 
-CARD_PROMPT = PROMPT_FILE.read_text().replace("{READER_PROFILE}", load_reader_profile())
-
 OUTPUT_FORMAT = """Respond with one JSON object and nothing else, in exactly this shape:
 {
   "concepts_outside_profile": ["..."],
@@ -130,7 +129,12 @@ OUTPUT_FORMAT = """Respond with one JSON object and nothing else, in exactly thi
 }
 "concepts_outside_profile" is your working list for principle 5; keep it to the ones the card actually uses."""
 
-SYSTEM = CARD_PROMPT + "\n\n" + OUTPUT_FORMAT
+def system_prompt() -> str:
+    card_prompt = PROMPT_FILE.read_text(encoding="utf-8").replace("{READER_PROFILE}", load_reader_profile())
+    return card_prompt + "\n\n" + OUTPUT_FORMAT
+
+
+SYSTEM = ""   # set in main() once --prompt is known
 
 
 # ---------------------------------------------------------------------------
@@ -457,13 +461,20 @@ def write_html(papers, loaded, raws, effort: str) -> Path:
 
 # ---------------------------------------------------------------------------
 def main():
-    ap = argparse.ArgumentParser()
+    global PROMPT_FILE, SYSTEM
+    ap =argparse.ArgumentParser()
     ap.add_argument("--sync", action="store_true", help="use the normal API instead of the Batch API")
     ap.add_argument("--resume", action="store_true", help="re-attach to the batch saved in state.json")
     ap.add_argument("--only", help="run only these paper ids, comma-separated, e.g. p07 or p04,p07")
     ap.add_argument("--effort", default=DEFAULT_EFFORT,
                     choices=["low", "medium", "high", "xhigh", "max"], help="thinking effort")
+    ap.add_argument("--prompt", type=Path, default=PROMPT_FILE, help="card prompt file")
     args = ap.parse_args()
+
+    PROMPT_FILE = args.prompt.resolve()
+    if not PROMPT_FILE.exists():
+        sys.exit(f"no prompt file {args.prompt}")
+    SYSTEM = system_prompt()
 
     only = {x.strip() for x in args.only.split(",")} if args.only else None
     unknown = (only or set()) - {p["id"] for p in PAPERS}
