@@ -5,6 +5,29 @@ anywhere else in the repo.
 
 ---
 
+## 2026-12-04: Card approach locked; reader model grows with the reader
+**Decision:**
+- **No more prompt experiments before M1.** Looking back over M0, only two changes clearly helped:
+  v5's principles (headlines, why it matters) and expert commentary. The background rule, effort
+  and examples barely moved anything, and concept background helped modestly. The approach is now
+  fixed. **v7** = v5 principles + expert commentary + concept background + live concept state +
+  Citations with the per-sentence check + a judge quality gate.
+- **Judge quality gate:** jargon is enforced, not requested. An undefined term or notation, in the
+  headline especially, gets one rewrite, then the card is dropped. (T1's "no" cards were jargon
+  failures of rules that were already in the prompt.)
+- **Reader model:** the static profile stays as is, and a **live concept state** grows with
+  reading (rules in `requirements.md` §7). An explanation counts only when the reader reached its
+  slide. Per-card concept statuses go to the writer, and a nightly per-field summary goes into the
+  profile.
+- **Far-field standard:** "partly" is an acceptable first-exposure result for concepts never met;
+  repeated exposure turns it into "yes". "No" (jargon) is a failure.
+- v7 gets one confirmation run on the dev set and one lock decision on the held-out set. After
+  that, real usage drives changes.
+**Why:** T1 (#18) owner reading: partly = concepts never touched (fine), no = jargon, yes = the
+reader had read around the topic. So the levers are enforcement and accumulated exposure, not
+more prompt rounds.
+**Replaces:** "v7 is designed after…" open-endedness in requirements §11.
+
 ## 2026-12-03: Design review outcome (owner + product channel)
 A full review of goal, components and architecture (research in `docs/research/`). Decisions:
 

@@ -112,8 +112,8 @@ day one; slow backfill rather than bursts).
      interpret), plus caveats and critics' views where they exist.
   5. Where it leads: connections, open questions, paper link, share to Claude, save.
 - **Concepts:** each card explains the 2–3 concepts outside the reader's knowledge, using
-  supplied background text. A concept is explained in full the first ~3 times, then as a short
-  reminder ~3 times, then assumed known; after a long gap (~2–3 months) it gets a reminder again.
+  supplied background text. Each concept has a live status (see §7, reader model): *new* →
+  explained in full; *learning* → a one-clause reminder; *familiar* → not explained.
 - **Sources visible:** the reader can tap a sentence to see the passage it rests on.
 - **Slides never scroll internally.** Card text limits are sized to the phone screen.
 - **Cards arrive as structured slides**; the app renders whatever it receives, so card content
@@ -166,6 +166,19 @@ Runs on the phone.
 - **Spacing:** near-duplicates and closely related items are kept apart.
 - **Why-picked tag** on every card.
 - **Cold start:** prior score only, until enough gestures accumulate.
+
+**Reader model** (the profile that grows with the reader):
+- **Baseline:** the static reader profile (`config/reader_profile.local.yaml`), kept as is.
+- **Live concept state** per concept: *new* → *learning* → *familiar*.
+  - An explanation counts only when the reader actually reached the slide that explains it.
+  - About 3 full explanations move a concept to *learning*; about 3 reminders move it to *familiar*.
+  - A concept unseen for ~2–3 months drops back one step.
+  - Long-press "explain this again" resets it to *new*. "Already know this" marks the card's
+    concepts *familiar*.
+- **Per card:** the writer receives the status of each concept it plans to use (full / reminder / skip).
+- **Per field:** a nightly summary of the concept state (e.g. "familiar with …; learning …; met … once")
+  is added to the profile, so the writer calibrates even for concepts the reader hasn't met.
+- Starts empty: outside the reader's strong areas, everything is explained in full at first.
 
 ## 8. Pipeline
 
@@ -227,9 +240,11 @@ rewrites ~$1.50, embeddings and hosting $0, total ≈ $22/month. About $0.02 per
 ## 11. Card prompt
 
 Locked version on `main`: `prompts/card_v4.txt`, until v7 replaces it. v5/v6 were explored and
-not adopted (see `DECISIONS.md`). v7 is designed after the extraction spike, concept background
-and citations are in place, and is evaluated with the judge on the dev set and locked on the
-held-out set. Principles: truth first (every sentence traces to the input); inform, don't sell;
+not adopted (see `DECISIONS.md`). **The card approach is locked (2026-12-04):** v7 = v5's
+principles + expert commentary + concept background + live concept state + Citations with the
+per-sentence check + the judge's jargon gate. No further prompt experiments before M1. v7 gets one
+confirmation run on the dev set and one lock decision on the held-out set; after that, real usage
+drives changes (live comparisons, §12). Principles: truth first (every sentence traces to the input); inform, don't sell;
 explain why, not only what; mechanism, not apparatus; explain with the field's real concepts,
 using the supplied background; concept budget of 2–3; numbers only when they carry the result
 and the reader can interpret them; limits and debate are part of the result; rules state their
@@ -248,7 +263,9 @@ reasons. Reader profile is injected from `config/reader_profile.local.yaml` (nev
   mixed types, with and without coverage.
 - **Live:** prompt versions are compared by randomising per paper and measuring completion and
   drop-off inside entered carousels (a few weeks per comparison).
-- Prompt optimisation tools (e.g. DSPy GEPA) may be used against the calibrated judge.
+- **Quality gate in the pipeline:** the judge's hook and jargon checks run on every card. A card
+  with an undefined term or notation (in the headline especially) gets one rewrite, then is dropped.
+- Prompt optimisation tools (e.g. DSPy GEPA) may be used against the calibrated judge, after M1.
 
 ## 13. Out of scope
 
