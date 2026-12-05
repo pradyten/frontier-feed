@@ -1,7 +1,7 @@
 # Requirements
 
 Source of truth for what frontier-feed is and why. Changes are logged in `DECISIONS.md`.
-Last updated: 2026-12-03 (design review; see `DECISIONS.md` and `docs/research/`).
+Last updated: 2026-12-05 (alignment review; see `DECISIONS.md`).
 
 ## 1. Goal and principles
 
@@ -27,6 +27,9 @@ curiosity-driven breadth and learning, not industry news and not career needs.
 - **No rating chores.** The reader is never asked to rate anything once the app is in use
   (rating during development is fine).
 - **Personal tool.** Single user, phone only, no accounts. Nothing personal in the public repo.
+- **No hardcoding.** Numbers in this document (usually marked ~) are starting values kept in
+  config, each with its reason and the signal that tunes it (table in `architecture-brief.md`,
+  "Tunable values"). Design follows the goals, not the latest remark.
 
 ## 2. Scope
 
@@ -105,14 +108,16 @@ day one; slow backfill rather than bursts).
 - **Carousel per item (five slides):**
   1. Hook: key figure (or typeset key statement), headline stating the result in words the
      reader can follow before reading the card, one-line consequence, tags (field, year, evidence
-     level incl. contested/disputed, type) and a short why-picked tag.
+     level incl. contested/disputed, type) and a short why-picked tag. The evidence level is set
+     in code from metadata, never written by the model.
   2. The idea: the claim, the problem, and why it was hard.
   3. How it works: the key move and why it works.
   4. What it shows, and its limits: the numbers that carry the result (only ones the reader can
      interpret), plus caveats and critics' views where they exist.
   5. Where it leads: connections, open questions, paper link, share to Claude, save.
-- **Concepts:** each card explains the 2–3 concepts outside the reader's knowledge, using
-  supplied background text. Each concept has a live status (see §7, reader model): *new* →
+- **Concepts:** each card explains the concepts outside the reader's knowledge that the result
+  needs (usually 2–3, limited by what one screen per slide can teach), using supplied background
+  text. Each concept has a live status (see §7, reader model): *new* →
   explained in full; *learning* → a one-clause reminder; *familiar* → not explained.
 - **Sources visible:** the reader can tap a sentence to see the passage it rests on.
 - **Slides never scroll internally.** Card text limits are sized to the phone screen.
@@ -127,6 +132,8 @@ day one; slow backfill rather than bursts).
 - **Daily marker:** soft divider after today's best frontier items; the feed continues with
   classics, reviews and exploration.
 - **No backlog:** unsaved items expire quietly; the feed is ranked best-first.
+- **End of feed:** when the prepared cards run out, a quiet "that's everything for today" line.
+  Reaching it often is the signal that the budget limits reading (§10).
 - **No notifications.** Budget notices appear as a quiet line in the feed and in the status screen.
 - Visual direction: `design.md`.
 
@@ -173,6 +180,8 @@ Runs on the phone.
   - An explanation counts only when the reader actually reached the slide that explains it.
   - About 3 full explanations move a concept to *learning*; about 3 reminders move it to *familiar*.
   - A concept unseen for ~2–3 months drops back one step.
+  - These counts are starting values, tuned per field by how often the reader uses "explain this
+    again" (more repetition needed) and "already know this" (less).
   - Long-press "explain this again" resets it to *new*. "Already know this" marks the card's
     concepts *familiar*.
 - **Per card:** the writer receives the status of each concept it plans to use (full / reminder / skip).
@@ -190,14 +199,22 @@ Nightly batch job (Batch API), run from a private repository so its logs stay pr
 5. Haiku triage on abstracts **with related papers**: idea clarity, surprise, consequence,
    substance vs incremental, hype and junk flags.
 6. Prior score from triage and capped signals.
-7. Text extraction: arXiv HTML first, then LaTeX source, then a PDF parser (choice by spike);
-   key sections **including results**.
-8. **Context gathering:** expert commentary when it exists; concept background for the card's
-   2–3 key concepts (Haiku picks the concepts; short encyclopedia-style texts, cached per concept).
-9. **Cards:** Sonnet writes full carousels for the items the reader is likely to reach, sized by
-   recent reading and capped by the budget. Output in labelled lines with the Citations API.
-10. **Faithfulness check:** every sentence must carry a citation; Haiku checks each sentence
-    against its own cited passage; uncited factual sentences are flagged. One rewrite, then drop.
+7. Text extraction (settled by S1): arXiv HTML first, then LaTeX source. Journal papers not on
+   arXiv: the publisher's structured full text (JATS XML via Unpaywall or Europe PMC) first, then
+   pypdf. Key sections **including results**; if the results can't be found, the card is
+   "abstract only" (labelled, ranking penalty).
+8. **Context gathering:** expert commentary when it exists; concept background for the key
+   concepts the card needs (Haiku picks the concepts; short encyclopedia-style texts, cached per
+   concept).
+9. **Cards:** Sonnet writes full carousels, output in labelled lines with the Citations API.
+   How many: at cold start, as many as the paced budget allows; once there is usage, the items
+   the reader reached per day recently times a margin (starting 1.5×), capped by the pacing.
+   Budget not needed is not spent. The evidence level is set in code from metadata (arXiv,
+   OpenAlex, Crossref), not written by the model.
+10. **Faithfulness check:** Haiku checks each sentence against its own cited passage. An uncited
+    sentence is first checked against the citations of its slide; if they support it, it takes
+    them. Otherwise it is deleted. Then the quality gate (§12) runs. A failing card gets one
+    rewrite, then is dropped.
 11. Weekly classics job: older papers still heavily cited, especially by current frontier work.
 12. Profile update from synced gestures; run log with counts, failures, tokens and cost.
 
@@ -219,7 +236,8 @@ Figures: from arXiv HTML. Papers without HTML show the typeset key statement ins
   repo); private object storage for cards and synced gestures. A small VPS only if a later need
   requires a live endpoint.
 - Models: Claude Haiku 5.5 (triage, concept picking, faithfulness), Claude Sonnet 5.5 (cards,
-  effort `medium`), Claude Opus 5.5 (evaluation judge only). Embeddings from Semantic Scholar where
+  effort `medium`), Claude Opus 5.5 (evaluation judge only, never per card). The quality-gate
+  model is the cheapest one that agrees well enough with the Opus judge (chosen in V7). Embeddings from Semantic Scholar where
   available.
 - Maths rendering: on the phone natively or on the server (decided by spike).
 - Single-user access to private storage; monthly spend limit in the Anthropic console.
@@ -234,19 +252,24 @@ Figures: from arXiv HTML. Papers without HTML show the typeset key statement ins
   through a quiet feed line and the status screen, plus a `needs-decision` issue. The owner decides
   whether to raise the cap.
 
-Estimate at ~30 cards/day: triage ~$3–4, concept picking <$0.50, cards ~$16, checks ~$0.50,
-rewrites ~$1.50, embeddings and hosting $0, total ≈ $22/month. About $0.02 per card all-in.
+How many cards the cap pays for is measured, not assumed:
+- **Measured (T2, batch):** a Sonnet card with citations costs ~$0.023 at first attempt and
+  ~$0.045 including rewrites at T2's rewrite rate. Fixed costs: triage ~$3–4/month (estimate).
+- **Estimate:** at cold start the cap pays for roughly 15–20 cards/day. Setting the evidence
+  level in code and the new uncited-sentence rule should cut rewrites; V7 re-measures the cost
+  per card and this section is updated.
+- The reader's real demand is learned from usage (items reached per day, end-of-feed hits).
 
 ## 11. Card prompt
 
 Locked version on `main`: `prompts/card_v4.txt`, until v7 replaces it. v5/v6 were explored and
 not adopted (see `DECISIONS.md`). **The card approach is locked (2026-12-04):** v7 = v5's
-principles + expert commentary + concept background + live concept state + Citations with the
-per-sentence check + the judge's jargon gate. No further prompt experiments before M1. v7 gets one
+principles (without the evidence-level sentence, now set in code) + expert commentary + concept
+background + live concept state + Citations with the per-sentence check + the jargon gate. No further prompt experiments before M1. v7 gets one
 confirmation run on the dev set and one lock decision on the held-out set; after that, real usage
 drives changes (live comparisons, §12). Principles: truth first (every sentence traces to the input); inform, don't sell;
 explain why, not only what; mechanism, not apparatus; explain with the field's real concepts,
-using the supplied background; concept budget of 2–3; numbers only when they carry the result
+using the supplied background; only the concepts the result needs (usually 2–3); numbers only when they carry the result
 and the reader can interpret them; limits and debate are part of the result; rules state their
 reasons. Reader profile is injected from `config/reader_profile.local.yaml` (never committed).
 
@@ -254,16 +277,17 @@ reasons. Reader profile is injected from `config/reader_profile.local.yaml` (nev
 
 - **Judge:** Opus with yes/no criteria (gets what was found and why; hook readable before the card;
   jargon introduced only when needed and explained; no selling, limits stated). Pairwise
-  comparisons run in both orders and count only if consistent.
+  comparisons run in both orders and count only if consistent. Runs in evaluation only.
 - **Calibration:** the judge is trusted once it agrees with ≥ ~80% of the owner's labels on
   unseen cards; target 50–60 owner labels, collected as single-card ratings (one version per
-  paper) during development.
+  paper) during development, mainly from V7's dev run.
 - **Paper sets:** dev (~20, used for iteration and labels), held-out (~20, only for lock
   decisions), retired (overused or already read). Across all fields, weighted to far fields,
   mixed types, with and without coverage.
 - **Live:** prompt versions are compared by randomising per paper and measuring completion and
   drop-off inside entered carousels (a few weeks per comparison).
-- **Quality gate in the pipeline:** the judge's hook and jargon checks run on every card. A card
+- **Quality gate in the pipeline:** the hook and jargon checks run on every card, using the
+  cheapest model that agrees well enough with the calibrated Opus judge (chosen in V7). A card
   with an undefined term or notation (in the headline especially) gets one rewrite, then is dropped.
 - Prompt optimisation tools (e.g. DSPy GEPA) may be used against the calibrated judge, after M1.
 
