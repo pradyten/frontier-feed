@@ -23,7 +23,7 @@ implementation plan.
 | T2 | Citations line-format output | Prototype card writing with Citations API on the dev set | Every slide parsed; ≥ 95% of factual sentences cited; span-check pass rate |
 
 Licences: AGPL/GPL tools may run on the server but must not be vendored into this MIT repo.
-PaperScroll (MIT) already does arXiv HTML figure extraction and OpenAlex enrichment; read it first.
+PaperScroll does arXiv HTML figure extraction and OpenAlex enrichment. Only versions ≤ 0.5.2 are MIT; from 0.6.0 it is PolyForm Strict (read-only). Build on ≤ 0.5.2 at most.
 
 ---
 

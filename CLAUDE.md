@@ -10,6 +10,21 @@ Read these before doing anything substantial:
 - `docs/architecture-brief.md`: components, settled choices, open choices, spikes
 - `docs/design.md`: screens, card format, visual direction
 
+## How to work (detail in `docs/how-we-work.md`; read it when picking up an issue)
+
+For every issue:
+1. **Understand:** read the issue, the linked docs and the code; restate the question being answered.
+2. **Plan:** post a short plan on the issue (approach, files, check, estimated API cost and runs).
+   Issues labelled `plan-review` wait for the product channel's approval; others start.
+3. **Build and verify:** run the issue's check and iterate until it passes or the stop condition is hit.
+4. **Fresh-eyes review:** a subagent reviews the diff against the issue and the requirements before the PR.
+5. **Report:** in the standard format, with a `Status:` line, measured/estimated/opinion labels, and spend.
+
+Experiments answer the issue's question, then stop. Method fixes are fine within budget; product
+changes go to `needs-decision`. Budget per issue: up to $5 of API spend and 3 runs freely, up to
+$10 with a note on the issue, beyond that ask; $30/month total for development. Libraries, APIs and licences: verify against the
+source, never memory. Push back with evidence when something looks wrong.
+
 ## Roles and protocol
 
 Product decisions are made in a separate product channel (a Claude chat with the owner)
