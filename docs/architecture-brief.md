@@ -18,7 +18,8 @@ implementation plan.
 | S1 | Which text-extraction path gives the card writer the best input? | arXiv HTML, LaTeX source and 2–3 PDF parsers on ~20 papers across fields, incl. maths-heavy, journal PDFs and Nature-style papers without headings | Sections found (intro, **results**, conclusion), equations as LaTeX, captions kept, CPU time, licence |
 | S2 | Embeddings | Semantic Scholar's precomputed embeddings vs a local model (e.g. SPECTER2), on near-duplicates and related-paper retrieval | Accuracy, coverage of new papers, cost |
 | S3 | Maths rendering | Native on the phone (e.g. RaTeX, KaTeX-compatible) vs server-side SVG, on real paper equations | Correctness, speed, APK size |
-| T1 | Does concept background make far-field cards understood? | Concept step + background on fresh far-field papers; owner rates single cards (got what and why: yes / partly / no), one version per paper | Clear drop from the v5 baseline (5 of 7 far-field cards "didn't get it") |
+| T1 | Does concept background make far-field cards understood? | Done (#18): 3 yes, 3 partly (concepts never met: acceptable), 2 no (jargon) | Adopted, with the jargon gate and live concept state |
+| V7 | Confirm and lock the card approach | v7 assembled from the locked approach; one dev-set run (judge + owner skim), one held-out lock decision | Judge gate pass rate, owner labels, no regressions vs T1 |
 | T2 | Citations line-format output | Prototype card writing with Citations API on the dev set | Every slide parsed; ≥ 95% of factual sentences cited; span-check pass rate |
 
 Licences: AGPL/GPL tools may run on the server but must not be vendored into this MIT repo.
@@ -67,7 +68,10 @@ PaperScroll (MIT) already does arXiv HTML figure extraction and OpenAlex enrichm
   encyclopedia-style text per concept (start with Wikipedia lead sections; parent concept as
   fallback; Haiku confirms the match); cache per concept.
 - Concept state from the phone (full / reminder / skip per concept) tells the writer how much to
-  explain.
+  explain; a nightly per-field summary of the concept state goes into the profile
+  (`requirements.md` §7, reader model).
+- The card marks which slide explains which concept, so the phone can count an explanation only
+  when the reader reached that slide.
 
 ### 9. Card generation (Settled; prompt v7 open)
 - Sonnet 5.5, effort `medium`, Batch API, nightly. Number of cards = f(recent reading, budget).
@@ -75,6 +79,8 @@ PaperScroll (MIT) already does arXiv HTML figure extraction and OpenAlex enrichm
 - Output in labelled lines (slide fields), parsed into structured slides; every sentence carries
   citations, whose document index says paper / commentary / background.
 - Each card records its concept IDs and OpenAlex topics.
+- **Quality gate:** after the faithfulness check, the judge's hook and jargon checks; fail → one
+  rewrite → fail again → drop.
 
 ### 10. Faithfulness check (Settled, test T2)
 - Haiku checks each sentence against its own cited passage; uncited factual sentences flagged.
@@ -88,7 +94,7 @@ PaperScroll (MIT) already does arXiv HTML figure extraction and OpenAlex enrichm
 - M1: prior score + fixed field rotation.
 - M3: per-subfield affinity (half-life ~1–2 months), rotation of field/type/source, ~20%
   exploration (slight lean to barely-met fields), empty-field fallback, spacing, why-picked tag.
-- Concept tracker (exposure counts, last seen) and knowledge map (concept teaching levels from a
+- Concept tracker (status new/learning/familiar, explanations reached, last seen, resets) and knowledge map (concept teaching levels from a
   cached Haiku tag; reference lists per field and level, approximate) on the phone. M2–M3.
 
 ### 14. Storage and sync (Settled shape)
