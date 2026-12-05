@@ -45,6 +45,18 @@ RESULTS = ce.OUT / "t1_cards.json"
 CONCEPT_CACHE = ce.OUT / "concepts"
 LEAD_MAX = 2_500     # chars of each Wikipedia lead section
 WIKI = "https://en.wikipedia.org/w/api.php"
+# Wikipedia's API policy asks for a descriptive User-Agent with a contact; generic ones get throttled
+WIKI_UA = {"User-Agent": "frontier-feed-eval/0.1 (https://github.com/pradyten/frontier-feed)"}
+
+
+def wiki_get(params: dict) -> dict:
+    for attempt in range(5):
+        r = requests.get(WIKI, headers=WIKI_UA, timeout=30, params={**params, "format": "json"})
+        if r.status_code != 429:
+            r.raise_for_status()
+            return r.json()
+        time.sleep(int(r.headers.get("Retry-After", 0) or 0) or 5 * 2 ** attempt)
+    r.raise_for_status()
 
 # Far-field frontier papers from the approved dev set (eval/paper_sets.yaml), plus one classic.
 T1_IDS = ["d07", "d09", "d11", "d12", "d13", "d15", "d17", "d19"]
@@ -120,11 +132,9 @@ def wiki_lead(title: str) -> dict | None:
         return json.loads(cache.read_text(encoding="utf-8")) or None
 
     def extract(t):
-        r = requests.get(WIKI, headers=ce.UA, timeout=30, params={
+        page = next(iter(wiki_get({
             "action": "query", "prop": "extracts|pageprops", "ppprop": "disambiguation", "exintro": 1,
-            "explaintext": 1, "redirects": 1, "titles": t, "format": "json"})
-        r.raise_for_status()
-        page = next(iter(r.json()["query"]["pages"].values()))
+            "explaintext": 1, "redirects": 1, "titles": t})["query"]["pages"].values()))
         text = (page.get("extract") or "").strip()
         if not text or "missing" in page or "disambiguation" in page.get("pageprops", {}):
             return None
@@ -132,9 +142,7 @@ def wiki_lead(title: str) -> dict | None:
 
     found = extract(title)
     if not found:   # no article by that title: take the top search hit
-        r = requests.get(WIKI, headers=ce.UA, timeout=30, params={
-            "action": "query", "list": "search", "srsearch": title, "srlimit": 1, "format": "json"})
-        hits = r.json()["query"]["search"]
+        hits = wiki_get({"action": "query", "list": "search", "srsearch": title, "srlimit": 1})["query"]["search"]
         found = extract(hits[0]["title"]) if hits else None
     lead = None
     if found:
