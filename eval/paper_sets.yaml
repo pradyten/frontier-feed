@@ -35,7 +35,7 @@ retired:
   - {id: n04, field: High-energy physics, source: "arxiv:2503.22382"}
   - {id: n05, field: AI and ML, source: "arxiv:2502.11089"}
 
-# PROPOSED on #17, not yet approved by the product channel. coverage: expert commentary URL.
+# Approved on #17 (2026-12-04). coverage: expert commentary URL.
 dev:
   - {id: d01, field: AI and ML, type: frontier experiment, source: "arxiv:2502.17424", coverage: "https://www.quantamagazine.org/the-ai-was-fed-sloppy-code-it-turned-into-something-evil-20250813/"}
   - {id: d02, field: Robotics, type: frontier engineering, source: "arxiv:2502.01143"}
@@ -58,7 +58,7 @@ dev:
   - {id: d19, field: Space and aerospace, type: frontier engineering, source: "arxiv:2505.13752"}
   - {id: d20, field: Space and aerospace, type: classic experiment, source: "arxiv:1105.3456"}
 
-held_out:   # PROPOSED on #17, not yet approved
+held_out:
   - {id: h01, field: AI and ML, type: frontier experiment, source: "arxiv:2507.14805"}
   - {id: h02, field: Robotics, type: frontier engineering, source: "arxiv:2506.00305", coverage: "https://spectrum.ieee.org/ironcub-jet-powered-flying-robot"}
   - {id: h03, field: Theory of computation, type: frontier theory, source: "arxiv:2504.15087"}
