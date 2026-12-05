@@ -43,6 +43,7 @@ selection (half the product) had no test; the pre-M1 list had grown against the 
 decision; several fixed numbers contradicted the no-hardcoding direction.
 **Replaces:** requirements §10's estimate; "judge's checks on every card"; "concept budget of 2–3";
 S2/S3 as pre-M1 work; the PDF-parser-by-spike wording.
+
 ## 2026-12-05: How we work (owner + product channel + Claude Code)
 **Decision:** `docs/how-we-work.md` defines the three-party workflow:
 - **Roles:** who writes what; `docs-correction` PRs for factual fixes.
