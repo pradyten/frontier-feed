@@ -5,6 +5,44 @@ anywhere else in the repo.
 
 ---
 
+## 2026-12-05: Alignment review (owner + product channel)
+A full review of goal, plan and directions after a long session. The goal and design hold; these
+changes follow.
+
+**Budget and card volume**
+- Card count is not assumed. Cold start: as many cards as the paced budget allows (estimate
+  15–20/day; T2 measured ~$0.023 per cited card at first attempt). With usage: items reached per
+  day recently × a margin (starting 1.5×), capped by pacing. Budget not needed is not spent.
+- End of feed shows a quiet "that's everything for today"; reaching it often signals the cap is
+  limiting reading (then the existing notice and `needs-decision` flow).
+- **Opus is evaluation-only.** The pipeline quality gate uses the cheapest model (Haiku or Sonnet)
+  that agrees well enough with the Opus judge, chosen in V7. Running Opus per card would have
+  cost an estimated $9–18/month.
+
+**Cards (from T2, #19)**
+- The evidence level is set in code from metadata and shown as a tag; the model no longer writes
+  it (it caused 8 of 18 first-attempt failures in T2).
+- Uncited sentence: checked against its slide's citations and takes them if supported; else
+  deleted; then the quality gate; one rewrite, then drop. Every shown sentence still rests on a
+  passage; cards aren't dropped over framing sentences.
+- "Cite every sentence, the hook included" stays in the output format.
+
+**Extraction (S1, #2):** settled: arXiv HTML → LaTeX source → journal structured full text (JATS,
+open item for M1) → pypdf → abstract only.
+
+**Before M1:** V7 (now also picks the gate model; judge calibration labels come from its dev run),
+new **S4 selection spike** (does selection pick interesting, non-hype papers, and how many per
+field per day), then the implementation plan. **S2 → M3, S3 → M4.**
+
+**No hardcoding:** numeric thresholds are starting values in config with a reason and a tuning
+signal (`architecture-brief.md`, "Tunable values"). The concept budget reads "the concepts the
+result needs, usually 2–3".
+
+**Why:** the $22 estimate predated T2's measured costs and an un-costed per-card Opus gate;
+selection (half the product) had no test; the pre-M1 list had grown against the "app in use early"
+decision; several fixed numbers contradicted the no-hardcoding direction.
+**Replaces:** requirements §10's estimate; "judge's checks on every card"; "concept budget of 2–3";
+S2/S3 as pre-M1 work; the PDF-parser-by-spike wording.
 ## 2026-12-05: How we work (owner + product channel + Claude Code)
 **Decision:** `docs/how-we-work.md` defines the three-party workflow:
 - **Roles:** who writes what; `docs-correction` PRs for factual fixes.

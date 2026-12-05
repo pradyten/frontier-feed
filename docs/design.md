@@ -7,8 +7,10 @@
 - **Explore:** two-column grid of fields; each tile has its field colour band, name and subtopics.
   Tapping a tile opens a feed limited to that field.
 - **Saved:** collections as chips (All, user-made collections, + New) over a list of saved items.
-- **Long-press sheet:** Not interesting · Junk · Already know this · Cancel.
+- **Long-press sheet:** Not interesting · Junk · Already know this · Explain this again · Cancel.
 - **Daily marker:** a soft divider after today's best frontier items, with a peek at what comes next.
+- **End of feed:** when prepared cards run out, a quiet "That's everything for today" line. No
+  spinner, no prompt to come back.
 - Bottom navigation: Feed · Explore · Saved.
 
 Mockups (owner-only link): https://claude.ai/artifact/QgkhXh6nMoqkni5zLh8tNz

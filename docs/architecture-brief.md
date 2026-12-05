@@ -11,16 +11,20 @@ implementation plan.
 
 ---
 
-## Spikes and tests (before the implementation plan)
+## Spikes and tests
+
+Before M1: **V7** and **S4**, then the implementation plan. S2 moved to M3 and S3 to M4
+(alignment review, 2026-12-05).
 
 | ID | Question | Method | Choose by |
 |---|---|---|---|
 | S1 | Which text-extraction path gives the card writer the best input? | arXiv HTML, LaTeX source and 2–3 PDF parsers on ~20 papers across fields, incl. maths-heavy, journal PDFs and Nature-style papers without headings | Sections found (intro, **results**, conclusion), equations as LaTeX, captions kept, CPU time, licence |
-| S2 | Embeddings | Semantic Scholar's precomputed embeddings vs a local model (e.g. SPECTER2), on near-duplicates and related-paper retrieval | Accuracy, coverage of new papers, cost |
-| S3 | Maths rendering | Native on the phone (e.g. RaTeX, KaTeX-compatible) vs server-side SVG, on real paper equations | Correctness, speed, APK size |
+| S2 (M3) | Embeddings | Semantic Scholar's precomputed embeddings vs a local model (e.g. SPECTER2), on near-duplicates and related-paper retrieval | Accuracy, coverage of new papers, cost |
+| S3 (M4) | Maths rendering | Native on the phone (e.g. RaTeX, KaTeX-compatible) vs server-side SVG, on real paper equations | Correctness, speed, APK size |
 | T1 | Does concept background make far-field cards understood? | Done (#18): 3 yes, 3 partly (concepts never met: acceptable), 2 no (jargon) | Adopted, with the jargon gate and live concept state |
-| V7 | Confirm and lock the card approach | v7 assembled from the locked approach; one dev-set run (judge + owner skim), one held-out lock decision | Judge gate pass rate, owner labels, no regressions vs T1 |
-| T2 | Citations line-format output | Prototype card writing with Citations API on the dev set | Every slide parsed; ≥ 95% of factual sentences cited; span-check pass rate |
+| T2 | Citations line-format output | Done (#19): labelled lines parsed 10/10; 93% of factual sentences cited (~98% without the evidence-level sentence); 96% of cited sentences supported | Adopted, with the evidence level set in code and the uncited-sentence rule (component 10) |
+| V7 | Confirm and lock the card approach | v7 assembled from the locked approach; one dev-set run (gate + judge + owner single-card ratings), one held-out lock decision. Also picks the gate model: Haiku and Sonnet checked against the Opus judge | Gate pass rate, cost per card, owner labels and judge agreement, no regressions vs T1 |
+| S4 | Does selection pick good papers? | One recent week through ingestion, free filters, Haiku triage and prior score; owner marks ~40 items (top 30 + 10 random rejects) interesting / meh / hype-or-junk, scores hidden | Share of interesting top picks, no hype at the top, rejects rightly rejected, per-field supply, daily volumes |
 
 Licences: AGPL/GPL tools may run on the server but must not be vendored into this MIT repo.
 PaperScroll does arXiv HTML figure extraction and OpenAlex enrichment. Only versions ≤ 0.5.2 are MIT; from 0.6.0 it is PolyForm Strict (read-only). Build on ≤ 0.5.2 at most.
@@ -38,7 +42,7 @@ PaperScroll does arXiv HTML figure extraction and OpenAlex enrichment. Only vers
 
 ### 2. Merge duplicates (Settled approach, threshold open)
 - Exact keys: arXiv ID, DOI, OpenAlex work ID. Preprint and journal versions merge.
-- Near-duplicates by embedding similarity (S2).
+- Near-duplicates by embedding similarity (S2, M3). M1 merges on exact keys only.
 
 ### 3. Signals and criticism (Settled)
 - Commentary article → paper via its links; LLM fallback. Store signal type, tier, source.
@@ -54,8 +58,10 @@ PaperScroll does arXiv HTML figure extraction and OpenAlex enrichment. Only vers
 ### 5. Prior score (Settled approach, weights open)
 - Triage scores combined with capped signals; weights in config, not code.
 
-### 6. Text extraction (Open: S1)
-- arXiv HTML → LaTeX source → PDF parser; journal papers via Unpaywall, else abstract only.
+### 6. Text extraction (Settled: S1, #2)
+- Order: arXiv HTML (own LaTeXML parser) → arXiv LaTeX source → journal structured full text
+  (JATS XML via Unpaywall / Europe PMC; open for M1) → pypdf → abstract only. No ML PDF parser
+  in the nightly job. Results section not found → "abstract only" card.
 - Output: key sections incl. results, equations as LaTeX, captions; key figure from arXiv HTML.
 
 ### 7. Classics job (Settled)
@@ -64,9 +70,9 @@ PaperScroll does arXiv HTML figure extraction and OpenAlex enrichment. Only vers
 
 ### 8. Context gathering (Settled design, test T1)
 - Expert commentary text when the item has it.
-- Concept background: Haiku names the 2–3 concepts outside the reader profile; fetch a short
-  encyclopedia-style text per concept (start with Wikipedia lead sections; parent concept as
-  fallback; Haiku confirms the match); cache per concept.
+- Concept background: Haiku names the concepts outside the reader profile that the result
+  needs (usually 2–3); fetch a short encyclopedia-style text per concept (start with Wikipedia
+  lead sections; parent concept as fallback; Haiku confirms the match); cache per concept.
 - Concept state from the phone (full / reminder / skip per concept) tells the writer how much to
   explain; a nightly per-field summary of the concept state goes into the profile
   (`requirements.md` §7, reader model).
@@ -79,16 +85,23 @@ PaperScroll does arXiv HTML figure extraction and OpenAlex enrichment. Only vers
 - Output in labelled lines (slide fields), parsed into structured slides; every sentence carries
   citations, whose document index says paper / commentary / background.
 - Each card records its concept IDs and OpenAlex topics.
-- **Quality gate:** after the faithfulness check, the judge's hook and jargon checks; fail → one
-  rewrite → fail again → drop.
+- **Evidence level** set in code from metadata (arXiv, OpenAlex, Crossref) and shown as a tag;
+  the model doesn't write it.
+- **How many cards:** cold start = what the paced budget allows; afterwards items reached per
+  day recently × margin (config, starting 1.5×), capped by pacing.
+- **Quality gate:** after the faithfulness check, hook and jargon checks by the gate model (the
+  cheapest that agrees with the Opus judge, chosen in V7); fail → one rewrite → fail again → drop.
 
-### 10. Faithfulness check (Settled, test T2)
-- Haiku checks each sentence against its own cited passage; uncited factual sentences flagged.
-  Fail → one rewrite → fail again → drop. Logged per card.
+### 10. Faithfulness check (Settled, T2 done)
+- Haiku checks each sentence against its own cited passages (supported / partial / not supported).
+- Uncited sentence → checked against its slide's citations; supported → takes them; else deleted.
+- Then the quality gate (component 9). Fail → one rewrite → fail again → drop. Logged per card,
+  with counts of each step so the rule can be judged.
+- Checker items missing from the answer are retried, not counted as failures.
 
-### 11. Maths rendering (Open: S3)
+### 11. Maths rendering (Open: S3, M4). In M1, notation shows as plain LaTeX.
 
-### 12. Embeddings (Open: S2)
+### 12. Embeddings (Open: S2, M3)
 
 ### 13. Ranking and learning state (Settled; on the phone)
 - M1: prior score + fixed field rotation.
@@ -125,6 +138,24 @@ PaperScroll does arXiv HTML figure extraction and OpenAlex enrichment. Only vers
 - Secrets only in GitHub Secrets (and the private job repo).
 
 ---
+
+## Tunable values
+
+Starting values, kept in config (not code), each with its reason and what tunes it.
+
+| Value | Start | Reason | Tuned by |
+|---|---|---|---|
+| Full explanations before *learning* | ~3 | Repetition makes concepts stick | "Explain this again" / "already know this" rates, per field |
+| Reminders before *familiar* | ~3 | Same | Same |
+| Unseen gap before a concept drops back | ~2–3 months | Forgetting | Same |
+| Concepts per card | needs of the result, usually 2–3 | One screen per slide | Jargon gate failures, drop-off on concept slides |
+| Exploration share | ~20% | Variety; barely-met fields | Usage (M3) |
+| Firehose share | ~25% | Thin curated fields | S4 volumes, then usage |
+| Classics and reviews | ~1 in 5 | Breadth beyond new work | Usage (M3) |
+| Interest half-life | 1–2 months | Interests drift slowly | Usage (M3) |
+| Quick swipe-away | ~2 s | Glance vs read | Gesture tuning (M4) |
+| Unseen item expiry | ~90 days | No backlog | Design choice |
+| Card margin over recent reading | 1.5× | Don't run out daily | End-of-feed hits |
 
 ## Risks and fallbacks
 
