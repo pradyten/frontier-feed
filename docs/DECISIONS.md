@@ -5,6 +5,26 @@ anywhere else in the repo.
 
 ---
 
+## 2026-12-05: How we work (owner + product channel + Claude Code)
+**Decision:** `docs/how-we-work.md` defines the three-party workflow:
+- **Roles:** who writes what; `docs-correction` PRs for factual fixes.
+- **Flow:** issue → plan → build/verify → fresh-eyes subagent review → report → merge, with
+  `plan-review` for big issues and a status line on every issue.
+- **Issue format:** question, acceptance, check, budget, stop condition, out of scope, dependencies.
+- **Flexible development budget:** up to $10 of API spend and 3 runs per issue freely; up to $25
+  with a note on the issue; beyond that, ask. A separate development API key/workspace is
+  recommended.
+- **Rules for scope, research, evidence and reporting.**
+- **Decision boundaries with examples.**
+- **Hard rules to be enforced by hooks.**
+
+`CLAUDE.md` gets a short "How to work" section that points to it.
+**Why:** Claude Code ran unagreed experiment rounds because issues had no stop condition or
+budget. The structure gives the engineer the same "think, research, use evidence, push back"
+footing as the product channel, and makes the handoffs explicit.
+**Also:** PaperScroll is MIT only up to 0.5.2 (PolyForm Strict from 0.6.0), so the earlier
+"MIT-licensed" note below applies to ≤ 0.5.2 only.
+
 ## 2026-12-04: Card approach locked; reader model grows with the reader
 **Decision:**
 - **No more prompt experiments before M1.** Looking back over M0, only two changes clearly helped:
