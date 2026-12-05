@@ -12,6 +12,7 @@ local.properties
 eval/out/
 eval/papers/
 eval/labels/
+backend/spikes/out/
 eval/commentary/
 texts/
 cards.json
