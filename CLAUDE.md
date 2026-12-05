@@ -88,9 +88,10 @@ scripts/     repo tooling (bootstrap_github.sh)
 - Backend: unit tests for parsing, merging duplicates, scoring; contract tests that every card
   matches the card JSON schema.
 - Android: unit tests for feed logic (rotation, no-backlog expiry); a few UI tests for gestures.
-- **Prompts are code.** Any PR that changes a file in `prompts/` must run the card eval on the
-  dev set and summarise results in the PR (citation/span-check pass rate, limit checks and judge
-  results; see `requirements.md` §12). Held-out set only for lock decisions.
+- **Prompts are code.** Any PR that changes a **card** prompt in `prompts/` must run the card eval
+  on the dev set and summarise results in the PR (citation/span-check pass rate, limit checks and
+  judge results; see `requirements.md` §12). Held-out set only for lock decisions. Any other
+  prompt (triage, concept picking, checks) runs the eval named in its issue, summarised in the PR.
 
 ## Milestones
 
