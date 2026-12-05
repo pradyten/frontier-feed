@@ -62,11 +62,14 @@ Two separate costs:
   owner's API account. The budget below covers these.
 
 **Flexible default per issue:**
-- **Up to $10 of API spend and 3 runs** without asking.
-- **Beyond that, up to $25 per issue:** allowed when each extra run is needed to answer the issue's
+- **Up to $5 of API spend and 3 runs** without asking. (Estimated: a dev-set card eval of 20
+  papers with checks and judge costs about $2, so this covers two full runs plus small tests.)
+- **Beyond that, up to $10 per issue:** allowed when each extra run is needed to answer the issue's
   question. Post a one-line note on the issue first (why, expected cost) and carry on without
   waiting.
-- **Beyond $25, or any run that changes the product:** a `needs-decision` issue, then wait.
+- **Beyond $10, or any run that changes the product:** a `needs-decision` issue, then wait.
+- **Total development spend across all issues: $30 per calendar month.** Reaching it pauses all
+  API runs until the owner decides.
 - An issue's own Budget line overrides the default.
 - **Report:** every results report states the spend for that issue and the running development
   total (kept in a gitignored log).

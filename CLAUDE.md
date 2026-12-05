@@ -21,8 +21,8 @@ For every issue:
 5. **Report:** in the standard format, with a `Status:` line, measured/estimated/opinion labels, and spend.
 
 Experiments answer the issue's question, then stop. Method fixes are fine within budget; product
-changes go to `needs-decision`. Budget per issue: up to $10 of API spend and 3 runs freely, up to
-$25 with a note on the issue, beyond that ask. Libraries, APIs and licences: verify against the
+changes go to `needs-decision`. Budget per issue: up to $5 of API spend and 3 runs freely, up to
+$10 with a note on the issue, beyond that ask; $30/month total for development. Libraries, APIs and licences: verify against the
 source, never memory. Push back with evidence when something looks wrong.
 
 ## Roles and protocol

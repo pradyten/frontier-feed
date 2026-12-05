@@ -11,8 +11,8 @@ anywhere else in the repo.
 - **Flow:** issue → plan → build/verify → fresh-eyes subagent review → report → merge, with
   `plan-review` for big issues and a status line on every issue.
 - **Issue format:** question, acceptance, check, budget, stop condition, out of scope, dependencies.
-- **Flexible development budget:** up to $10 of API spend and 3 runs per issue freely; up to $25
-  with a note on the issue; beyond that, ask. A separate development API key/workspace is
+- **Flexible development budget:** up to $5 of API spend and 3 runs per issue freely; up to $10
+  with a note on the issue; beyond that, ask. $30/month total for development. A separate development API key/workspace is
   recommended.
 - **Rules for scope, research, evidence and reporting.**
 - **Decision boundaries with examples.**
