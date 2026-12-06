@@ -1,0 +1,77 @@
+"""Semantic Scholar: related papers for triage, and abstracts that other sources lack.
+
+Verified 2026-12-05 (OpenAPI specs at api.semanticscholar.org): key in the `x-api-key` header,
+~1 request/s with an introductory key; POST /graph/v1/paper/batch takes <= 500 ids
+(ARXIV:..., DOI:...), `fields` in the query string; recommendations
+GET /recommendations/v1/papers/forpaper/{id}?from=recent|all-cs&limit&fields.
+Measured: the `recent` pool returns maths papers for a maths paper (not CS-only).
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+
+from ..http import Http, HttpError
+from ..models import Candidate
+
+log = logging.getLogger(__name__)
+GRAPH = "https://api.semanticscholar.org/graph/v1"
+RECS = "https://api.semanticscholar.org/recommendations/v1"
+
+
+def s2_id(c: Candidate) -> str | None:
+    if c.arxiv_id:
+        return "ARXIV:" + c.arxiv_id
+    if c.doi:
+        return "DOI:" + c.doi
+    return None
+
+
+class SemanticScholar:
+    def __init__(self, http: Http, api_key: str | None = None):
+        self.http = http
+        key = api_key or os.environ.get("SEMANTIC_SCHOLAR_API_KEY")
+        self.headers = {"x-api-key": key} if key else {}
+        self.stats = {"recs": 0, "refs_fallback": 0, "none": 0}
+
+    def batch(self, ids: list[str], fields: str = "title,abstract,references.title") -> dict[str, dict]:
+        """{s2 id: record} for ids S2 knows; 500 per call."""
+        out = {}
+        for i in range(0, len(ids), 500):
+            chunk = ids[i:i + 500]
+            try:
+                res = self.http.post(GRAPH + "/paper/batch", params={"fields": fields},
+                                     json_body={"ids": chunk}, headers=self.headers, expect_json=True)
+            except HttpError as e:
+                log.warning("s2 batch failed: %s", e)
+                continue
+            for sid, rec in zip(chunk, res):
+                if rec:
+                    out[sid] = rec
+        return out
+
+    def recommendations(self, sid: str, limit: int) -> list[dict]:
+        try:
+            d = self.http.get(f"{RECS}/papers/forpaper/{sid}",
+                              params={"from": "recent", "limit": limit, "fields": "title,abstract"},
+                              headers=self.headers, expect_json=True)
+        except HttpError as e:
+            log.info("s2 recommendations failed: %s", e)
+            return []
+        return d.get("recommendedPapers") or []
+
+    def related(self, c: Candidate, limit: int, batch_rec: dict | None) -> tuple[list[dict], str]:
+        """Related papers: recommendations first, else the paper's references (titles only)."""
+        sid = s2_id(c)
+        if sid:
+            recs = self.recommendations(sid, limit)
+            if recs:
+                self.stats["recs"] += 1
+                return recs[:limit], "recommendations"
+        refs = [r for r in ((batch_rec or {}).get("references") or []) if r.get("title")]
+        if refs:
+            self.stats["refs_fallback"] += 1
+            return refs[:limit], "references"
+        self.stats["none"] += 1
+        return [], "none"

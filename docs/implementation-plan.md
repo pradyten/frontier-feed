@@ -6,6 +6,47 @@ architecture, build order).
 
 ---
 
+## Ingestion, filters, triage and prior score (spike S4, #28)
+
+Real M1 code in `backend/frontier_feed/`; the spike runner is `backend/spikes/s4_selection.py`.
+Results (volumes, owner marks) are in the S4 report on #28; this section records the engineering.
+
+### Module layout
+| Module | Stage |
+|---|---|
+| `ingest/arxiv.py` | arXiv firehose via OAI-PMH, `arXivRaw` format; id lookups via the arXiv API |
+| `ingest/openalex.py` | journal firehose (list + filter, cursor paging, seeded `sample`), free single-DOI lookups, usage metering from `meta.cost_usd` |
+| `ingest/feeds.py` | curated tiers 1, 2, 4: RSS/Atom with paging, Nature's HTML archive, paper-link extraction |
+| `ingest/community.py` | tier 5: Hugging Face Daily Papers, Hacker News (Algolia) |
+| `ingest/crossref.py` | retraction check (`updated-by` type retraction/withdrawal); reference lists (APS *Physics*) |
+| `ingest/semantic_scholar.py` | related papers for triage (recommendations, else references); missing abstracts |
+| `merge.py` | exact-key merge (arXiv ID, DOI, OpenAlex ID) with union-find |
+| `filters.py` | free filters, link freshness, the community nomination rule, lane |
+| `triage.py` | Haiku triage on the Batch API with a JSON-schema structured output |
+| `prior.py` | composite, capped signal bonus, hype penalty, reject rule |
+| `http.py` | one polite client: per-host intervals, retries on 429/5xx, disk cache, secrets redacted |
+| `config/pipeline.yaml` | every weight, threshold, source and field mapping, each with its reason |
+
+### Choices worth knowing
+- **arXiv "new in the window" = v1 date in the window.** OAI datestamps are the last metadata
+  change and the `arXiv` format's `<created>` is the latest version's date (a 2011 paper showed
+  a 2026 date), so the harvest uses `arXivRaw` (every version's date) and runs a few days past
+  the window, because late-week submissions are stamped when announced.
+- **Commentary links are filtered by age** (`link_max_age_days`, start 180). Commentary cites
+  background papers too; only a recent linked paper gets the signal. Older ones are counted
+  ("linked old") and left to the classics job.
+- **APS *Physics* pages refuse scripts (403)**, so its covered paper comes from the article's
+  Crossref reference list. A Synopsis cites only the covered paper.
+- **Nature has no type-specific RSS**; News & Views and Research Highlights come from the HTML
+  archive listing (`/nature/articles?type=...`).
+- **OpenAlex can't group by date**: daily counts are one `per_page=1` call per day.
+- **Secrets never reach logs or the cache**: keys are stripped from cache keys and log lines, and
+  `httpx`'s own request logging (which prints full URLs) is kept at WARNING.
+- **SDK:** the installed `anthropic` 0.76 has no typed `output_config`; batch request dicts pass
+  it through unchanged (checked by serialising the body). Upgrade the SDK in M1's requirements.
+- **Triage needs no reader profile**: "interesting" is judged field-neutrally, so the triage
+  prompt carries nothing personal.
+
 ## Text extraction (spike S1, #2)
 
 **Decision: arXiv HTML first, LaTeX source second, pypdf for PDFs.** Our own parser for the

@@ -1,0 +1,149 @@
+# Pipeline configuration (committed; generic, nothing personal).
+# Every number here is a starting value (requirements §1 "No hardcoding"): each has its reason and
+# what tunes it. Change values here, not in code.
+
+# ---- Fields --------------------------------------------------------------------------------------
+# The rotation fields are the field colours in docs/design.md. "other" holds in-scope work that none
+# of them covers (e.g. systems, graphics, telecom/signal processing, optics); S4 reports its volume.
+fields:
+  - AI and ML
+  - Theory of computation
+  - Quantum
+  - Condensed matter
+  - Astrophysics
+  - High-energy physics
+  - Pure maths
+  - Applied maths
+  - Chips
+  - Robotics and self-driving
+  - Space and aerospace
+  - Interfaces
+  - Other
+
+# arXiv category -> field, before triage (triage assigns the final field). Longest prefix wins.
+arxiv_field_map:
+  cs.AI: AI and ML
+  cs.LG: AI and ML
+  cs.CL: AI and ML
+  cs.CV: AI and ML
+  cs.NE: AI and ML
+  cs.IR: AI and ML
+  cs.MA: AI and ML
+  stat.ML: AI and ML
+  cs.CC: Theory of computation
+  cs.DS: Theory of computation
+  cs.LO: Theory of computation
+  cs.FL: Theory of computation
+  cs.GT: Theory of computation
+  cs.CG: Theory of computation
+  cs.DM: Theory of computation
+  quant-ph: Quantum
+  cond-mat: Condensed matter
+  astro-ph: Astrophysics
+  gr-qc: Astrophysics
+  hep-: High-energy physics
+  nucl-: High-energy physics
+  math.NA: Applied maths
+  math.OC: Applied maths
+  math.PR: Applied maths
+  math.ST: Applied maths
+  math.AP: Applied maths
+  math.DS: Applied maths
+  math.IT: Applied maths
+  math.MP: Applied maths
+  math-ph: Applied maths
+  nlin: Applied maths
+  cs.NA: Applied maths
+  math: Pure maths
+  cs.AR: Chips
+  cs.ET: Chips
+  cs.RO: Robotics and self-driving
+  physics.space-ph: Space and aerospace
+  q-bio: Interfaces
+  physics.bio-ph: Interfaces
+  physics.chem-ph: Interfaces
+
+# ---- Scope (free filters, requirements §2) ------------------------------------------------------
+scope:
+  # arXiv archives harvested for the firehose (OAI-PMH sets).
+  arxiv_sets: [cs, math, physics, eess]
+  # Primary categories outside scope. Such a paper stays only if cross-listed into scope, and then
+  # it's an interfaces candidate that triage must confirm (core idea computational/physical/maths).
+  arxiv_out_of_scope_primary: [q-bio, q-fin, econ]
+  # Publishers or venues never accepted (paper mills, predatory). Start small; grows from triage junk
+  # flags and Retraction Watch data.
+  publisher_blocklist: []
+  venue_blocklist: []
+
+# ---- Curated-lane sources (requirements §4) -----------------------------------------------------
+# tier: 1 commentary, 2 editor picks, 4 expert blogs (3 awards: not a weekly source; 5 community
+# below). exclude: link patterns that are the outlet's own pages, not papers. max_refs: papers
+# taken per item (commentary sometimes links background papers too).
+sources:
+  - {name: quanta, tier: 1, kind: rss, url: "https://www.quantamagazine.org/feed/", max_pages: 4}
+  # physics.aps.org pages return 403 to scripts; the covered paper comes from Crossref references.
+  - {name: aps_physics, tier: 1, kind: rss, url: "https://feeds.aps.org/rss/recent/physics.xml",
+     links_via: crossref_refs, max_refs: 10}
+  - {name: nature_news_views, tier: 1, kind: nature_archive,
+     url: "https://www.nature.com/nature/articles?type=news-and-views&year=2026",
+     exclude: ["d41586"], max_refs: 3}
+  - {name: nature_research_highlights, tier: 1, kind: nature_archive,
+     url: "https://www.nature.com/nature/articles?type=research-highlight&year=2026",
+     exclude: ["d41586"], max_refs: 3}
+  - {name: aas_nova, tier: 1, kind: rss, url: "https://aasnova.org/feed/", max_pages: 3,
+     exclude: ["aasnova\\.org"]}
+  - {name: ieee_spectrum, tier: 1, kind: rss, urls: ["https://spectrum.ieee.org/feeds/feed.rss",
+       "https://spectrum.ieee.org/feeds/topic/semiconductors.rss",
+       "https://spectrum.ieee.org/feeds/topic/robotics.rss",
+       "https://spectrum.ieee.org/feeds/topic/aerospace.rss",
+       "https://spectrum.ieee.org/feeds/topic/energy.rss"]}
+  - {name: aps_editors_suggestions, tier: 2, kind: rss, item_is_paper: true,
+     url: "https://feeds.aps.org/rss/allsuggestions.xml"}
+  - {name: blog_tao, tier: 4, kind: rss, url: "https://terrytao.wordpress.com/feed/", max_pages: 3}
+  - {name: blog_aaronson, tier: 4, kind: rss, url: "https://scottaaronson.blog/?feed=rss2", max_pages: 3}
+  - {name: blog_kalai, tier: 4, kind: rss, url: "https://gilkalai.wordpress.com/feed/", max_pages: 3}
+  - {name: blog_complexity, tier: 4, kind: rss, paging: max-results, max_pages: 4,
+     url: "https://blog.computationalcomplexity.org/feeds/posts/default"}
+
+community:
+  # Hacker News stories linking to papers on these hosts; below min_points a story is noise.
+  hn_domains: [arxiv.org, doi.org, nature.com/articles, journals.aps.org, science.org/doi]
+  hn_min_points: 20
+
+# ---- Signals and nomination (requirements §4) ---------------------------------------------------
+signals:
+  # Bonus added to the triage composite per tier (one outlet counts once). Reason: curation is
+  # evidence of interest but never approval, so the bonus is smaller than the triage scale (1-5).
+  # Tuned by: S4 marks, then usage (share of curated items engaged with vs firehose).
+  tier_bonus: {1: 1.0, 2: 0.7, 3: 0.7, 4: 0.5, 5: 0.25}
+  # Capped signals (requirements §7): the total bonus never exceeds this.
+  cap: 1.5
+  # Community-only items can't nominate alone: they need a second independent signal. Two
+  # distinct community sources (e.g. HF and HN) count as independent.
+  community_min_sources: 2
+  # A curation signal attaches to a linked paper only if the paper is at most this old when the
+  # item appears. Reason: commentary also cites background papers (measured in S4: a Viewpoint
+  # citing 1976 work); those aren't nominations (old landmark papers are the classics job's).
+  # Tuned by: linked-old counts in the run log, and commentary whose covered paper is missed.
+  link_max_age_days: 180
+
+# ---- Triage and prior score ---------------------------------------------------------------------
+triage:
+  model: claude-haiku-5-5
+  effort: low               # classification task; low effort keeps thinking tokens small
+  max_tokens: 2048
+  related_papers: 5         # related papers shown with each abstract (Semantic Scholar)
+  # Composite of the four 1-5 scores. Equal weights to start: no reason yet to prefer one.
+  # Tuned by: S4 marks (which scores separate interesting from meh), later usage.
+  weights: {idea_clarity: 0.25, surprise: 0.25, consequence: 0.25, substance: 0.25}
+  # Below this composite, an item is rejected. Reason: 3 = "solid but unremarkable" on the scale
+  # in prompts/triage_v1.txt. Tuned by: S4 rejects marked interesting (too strict) and top picks
+  # marked meh (too loose).
+  reject_below: 3.0
+  # Subtracted from the prior score when the hype flag is set (hype is penalised, junk rejected).
+  hype_penalty: 1.0
+
+# ---- Model prices (USD per million tokens, Batch API = 50% of list) -----------------------------
+# Haiku 5.5 list: $0.10 in / $0.50 out (prompts up to 100k tokens). Checked 2026-12-05.
+prices:
+  claude-haiku-5-5: {input: 0.05, output: 0.25}
