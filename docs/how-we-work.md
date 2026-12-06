@@ -144,7 +144,8 @@ When unsure, it's a `needs-decision`.
 - Never commit personal data, app data, API keys, extracted paper text, generated cards or eval
   outputs (see `CLAUDE.md` privacy rules).
 - Never print card text, gestures or the reader profile to logs.
-- A `prompts/` change ships only with an eval summary.
+- A `prompts/` change ships only with an eval summary (card prompts: the card eval; other
+  prompts: the eval named in their issue).
 
 These are being turned into Claude Code hooks (pre-commit checks), so they hold even when a rule
 is forgotten.
