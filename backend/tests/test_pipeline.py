@@ -77,14 +77,17 @@ def test_signal_fresh():
     assert filters.signal_fresh(undated, seen, CFG)
 
 
-def test_prior_caps_signals_and_counts_outlet_once():
-    c = Candidate("T", "x", signals=[Signal(TIER_COMMENTARY, "quanta"), Signal(TIER_COMMENTARY, "quanta"),
-                                     Signal(TIER_COMMENTARY, "aps_physics"), Signal(TIER_BLOG, "blog_tao")])
-    assert prior.signal_bonus(c, CFG) == CFG["signals"]["cap"]
-    one = Candidate("T", "x", signals=[Signal(TIER_COMMENTARY, "quanta"), Signal(TIER_COMMENTARY, "quanta")])
-    assert prior.signal_bonus(one, CFG) == CFG["signals"]["tier_bonus"][1]
-    t = tr()
-    assert prior.prior_score(one, t, CFG) == pytest.approx(4 + CFG["signals"]["tier_bonus"][1])
+def test_signals_for_one_paper_count_as_one():
+    """Requirements §4: outlets covering one announcement count as one signal: the bonus is the
+    strongest tier's, never a sum over outlets."""
+    many = Candidate("T", "x", signals=[Signal(TIER_COMMENTARY, "quanta"), Signal(TIER_COMMENTARY, "aps_physics"),
+                                        Signal(TIER_COMMENTARY, "nature_news_views"), Signal(TIER_BLOG, "blog_tao")])
+    one = Candidate("T", "x", signals=[Signal(TIER_COMMENTARY, "quanta")])
+    assert prior.signal_bonus(many, CFG) == prior.signal_bonus(one, CFG) == CFG["signals"]["tier_bonus"][1]
+    blog = Candidate("T", "x", signals=[Signal(TIER_BLOG, "blog_tao")])
+    assert prior.signal_bonus(blog, CFG) == CFG["signals"]["tier_bonus"][4]
+    assert prior.signal_bonus(Candidate("T", "x"), CFG) == 0.0
+    assert prior.prior_score(one, tr(), CFG) == pytest.approx(4 + CFG["signals"]["tier_bonus"][1])
     assert prior.prior_score(one, tr(hype=True), CFG) == pytest.approx(
         4 + CFG["signals"]["tier_bonus"][1] - CFG["triage"]["hype_penalty"])
 
@@ -152,3 +155,34 @@ def test_jsonl_roundtrip_skips_cut_line(tmp_path):
     with p.open("a", encoding="utf-8") as f:
         f.write('{"a": 3')                     # a line cut short by a stop
     assert [r["a"] for r in store.iter_jsonl(p)] == [1, 2]
+
+
+def test_custom_ids_fit_batch_limit_and_dont_collide():
+    import re, sys
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "spikes"))
+    import s4_selection as s4
+    long1 = Candidate("T", "x", doi="10.1000/" + "a" * 80 + "1")
+    long2 = Candidate("T", "x", doi="10.1000/" + "a" * 80 + "2")
+    short = Candidate("T", "x", arxiv_id="2611.00001")
+    ids = [s4.cid_for(c) for c in (long1, long2, short)]
+    assert len(set(ids)) == 3
+    for i in ids:
+        assert re.fullmatch(r"[A-Za-z0-9_-]{1,64}", i + s4.NOREF)
+
+
+def test_compare_variants_and_rate_table(tmp_path, monkeypatch):
+    import sys
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "spikes"))
+    import s4_selection as s4
+    monkeypatch.setattr(s4, "OUT", tmp_path)
+    a, b = Candidate("A", "x", arxiv_id="2611.1"), Candidate("B", "x", arxiv_id="2611.2")
+    row = lambda c, t: {"c": c, "t": t, "reject": prior.rejected(t, CFG)}   # noqa: E731
+    main = [row(a, tr()), row(b, tr())]
+    noref = [row(a, tr(idea_clarity=2, surprise=2, consequence=2, substance=2)), row(b, tr(hype=True))]
+    res = s4.compare_variants(main, noref, CFG)
+    assert res["pairs"] == 2 and res["pick_changed"] == 1 and res["pick_only_with_refs"] == 1
+    assert res["hype_changed"] == 1 and res["any_score_beyond_1"] == 1
+    rt = s4.rate_table(main + noref, lambda r: r["c"].title)
+    assert rt["A"] == {"n": 2, "qualified": 1, "rate": 0.5}

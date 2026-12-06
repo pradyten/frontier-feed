@@ -30,8 +30,16 @@ Results (volumes, owner marks) are in the S4 report on #28; this section records
 ### Choices worth knowing
 - **arXiv "new in the window" = v1 date in the window.** OAI datestamps are the last metadata
   change and the `arXiv` format's `<created>` is the latest version's date (a 2011 paper showed
-  a 2026 date), so the harvest uses `arXivRaw` (every version's date) and runs a few days past
-  the window, because late-week submissions are stamped when announced.
+  a 2026 date), so the harvest uses `arXivRaw` (every version's date). A backfill harvests
+  datestamps from the window's start **up to the run date**: a paper revised after the window
+  carries a later stamp (S4's first run stopped 4 days after the window and missed them). The
+  nightly job harvests the previous day's stamps and keeps v1 papers.
+- **Several outlets covering one paper count as one signal** (requirements §4): the bonus is the
+  strongest tier's, then capped; never a sum over outlets.
+- **Retractions:** OpenAlex lists drop retracted works by default; every other DOI (curated
+  lookups, arXiv papers with a DOI) is checked at Crossref (`updated-by` retraction/withdrawal).
+- **Batch IDs:** `custom_id` is the item key when short, a hash when long (the API allows 64
+  characters); triage rows carry their batch ID so a re-collected batch is never counted twice.
 - **Commentary links are filtered by age** (`link_max_age_days`, start 180). Commentary cites
   background papers too; only a recent linked paper gets the signal. Older ones are counted
   ("linked old") and left to the classics job.

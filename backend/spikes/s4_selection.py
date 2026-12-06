@@ -21,6 +21,7 @@ Logs carry counts only: no titles, abstracts or summaries.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import logging
 import random
 import re
@@ -85,14 +86,15 @@ def cmd_ingest(a, cfg):
 
     # Firehose: journals via OpenAlex (count first; sample when over --journal-max)
     oa = OpenAlex(h)
-    by_day = oa.count_by_day(d0, d1)
+    oa_fields = cfg["scope"].get("openalex_fields")
+    by_day = oa.count_by_day(d0, d1, oa_fields)
     total = sum(by_day.values())
     stats["journal_by_day"] = by_day
-    stats["journal_by_field"] = oa.count_by_field(d0, d1)
+    stats["journal_by_field"] = oa.count_by_field(d0, d1, oa_fields)
     stats["journal_total"] = total
     sampled = total > a.journal_max
     n = 0
-    for c in oa.journal_works(d0, d1, max_items=a.journal_max if sampled else None,
+    for c in oa.journal_works(d0, d1, oa_fields, max_items=a.journal_max if sampled else None,
                               sample_seed=28 if sampled else None):
         cands.append(c)
         n += 1
@@ -152,9 +154,9 @@ def cmd_ingest(a, cfg):
     merged = merge.merge(cands)
     stats["after_merge"] = len(merged)
 
-    # Retractions: OpenAlex lists already drop retracted works; Crossref for every DOI
-    # not from the OpenAlex list (curated lookups, arXiv papers with a DOI).
-    dois = sorted({norm_doi(c.doi) for c in merged if c.doi and not c.source.startswith("openalex")})
+    # Retractions: OpenAlex lists already drop retracted works; Crossref for every other DOI
+    # (curated lookups, arXiv papers with a DOI, merged items).
+    dois = sorted({norm_doi(c.doi) for c in merged if c.doi and c.source != "openalex"})
     bad = crossref.retracted(h, dois)
     for c in merged:
         if c.doi and norm_doi(c.doi) in bad:
@@ -235,11 +237,17 @@ def cmd_related(a, cfg):
 # ---- triage --------------------------------------------------------------------------------------
 BATCH_MAX = 4000       # requests per batch: bounds memory when building the request body
 COMPARE_N = 300        # #33: papers triaged both with and without related papers
+MAX_ATTEMPTS = 2       # submissions per item: the first, plus one retry
 NOREF = "__noref"
 
 
 def cid_for(c: Candidate) -> str:
-    return "c" + re.sub(r"[^A-Za-z0-9_-]", "_", c.key)[:60]
+    """Batch custom_id (<= 64 chars of [A-Za-z0-9_-], with room for the NOREF suffix). Readable
+    for short keys; a hash for long ones, so truncation can't make two items collide."""
+    s = re.sub(r"[^A-Za-z0-9_-]", "_", c.key)
+    if len(s) <= 50:
+        return "c" + s
+    return "h" + hashlib.sha1(c.key.encode()).hexdigest()[:32]
 
 
 def cmd_triage(a, cfg):
@@ -256,7 +264,8 @@ def cmd_triage(a, cfg):
     # #33 comparison: a seeded random sample of papers that have references, triaged again without
     with_refs = sorted(cid for cid, (c, rel) in items.items() if rel)
     compare = random.Random(33).sample(with_refs, min(COMPARE_N, len(with_refs)))
-    all_ids = list(items) + [cid + NOREF for cid in compare]
+    cmp_set = set(compare)
+    all_ids = [x for cid in items for x in ([cid, cid + NOREF] if cid in cmp_set else [cid])]
 
     state = store.load(OUT / "triage_state.json", {"batches": [], "submissions": 0})
     save = lambda: store.dump(OUT / "triage_state.json", state)          # noqa: E731
@@ -278,7 +287,8 @@ def cmd_triage(a, cfg):
                     except (ValueError, KeyError, TypeError) as e:
                         err = "unparsable:" + type(e).__name__
                 base = cid.removesuffix(NOREF)
-                rows.append({"cid": base, "variant": "noref" if cid.endswith(NOREF) else "main",
+                rows.append({"batch": b["id"], "cid": base,
+                             "variant": "noref" if cid.endswith(NOREF) else "main",
                              "key": items[base][0].key if base in items else None,
                              "ok": ok, "text": text if ok else None, "usage": usage, "err": err})
                 usd += triage.cost(usage, model, cfg)
@@ -294,12 +304,17 @@ def cmd_triage(a, cfg):
             log.info("batch %s collected: %d ok, $%.4f; dev spend running total $%.2f",
                      b["id"][-6:], n_ok, usd, total)
 
-    for _ in range(2):            # first submission, then one retry for anything missing
+    while True:                   # each item gets at most MAX_ATTEMPTS submissions
         collect()
-        done = {r["cid"] + (NOREF if r["variant"] == "noref" else "")
-                for r in store.iter_jsonl(TRIAGE) if r["ok"]}
-        pending = [cid for cid in all_ids if cid not in done]
-        if not pending or state["submissions"] >= 2:
+        done, attempts = set(), Counter()
+        for r in store.iter_jsonl(TRIAGE):
+            rid = r["cid"] + (NOREF if r["variant"] == "noref" else "")
+            attempts[(rid, r.get("batch"))] = 1
+            if r["ok"]:
+                done.add(rid)
+        tries = Counter(rid for rid, _ in attempts)
+        pending = [cid for cid in all_ids if cid not in done and tries[cid] < MAX_ATTEMPTS]
+        if not pending:
             break
         for i in range(0, len(pending), BATCH_MAX):
             chunk = pending[i:i + BATCH_MAX]
@@ -315,8 +330,13 @@ def cmd_triage(a, cfg):
         save()
     collect()
 
-    rows = [r for r in store.iter_jsonl(TRIAGE)]
-    ok_main = {r["cid"] for r in rows if r["ok"] and r["variant"] == "main"}
+    # one row per (batch, item, variant): a collection interrupted mid-stream and re-run
+    # appends the same rows again, which must not be counted (or charged) twice
+    uniq = {}
+    for r in store.iter_jsonl(TRIAGE):
+        uniq[(r.get("batch"), r["cid"], r["variant"])] = r
+    rows = list(uniq.values())
+    ok_main = {r["key"] for r in rows if r["ok"] and r["variant"] == "main"}
     st = store.load(OUT / "ingest_stats.json", {})
     st["triage_items"] = len(items)
     st["triage_ok"] = len(ok_main)
@@ -336,10 +356,12 @@ def scored(cfg, variant: str = "main"):
     latest = {}
     for r in store.iter_jsonl(TRIAGE):
         if r["ok"] and r["variant"] == variant:
-            latest[r["cid"]] = r
+            latest[r["key"]] = r          # by item key: last successful row wins
     rows = []
-    for cid, r in latest.items():
-        c = cands[r["key"]]
+    for key, r in latest.items():
+        if key not in cands:
+            continue
+        cid, c = r["cid"], cands[key]
         t = triage.TriageResult.from_json(r["text"], r["usage"])
         rows.append({"cid": cid, "c": c, "t": t, "lane": filters.lane(c, cfg),
                      "reject": prior.rejected(t, cfg), "prior": prior.prior_score(c, t, cfg),
@@ -362,8 +384,8 @@ def rate_table(rows, group, min_n: int = 1) -> dict:
 
 def compare_variants(main_rows, noref_rows, cfg) -> dict:
     """#33: how often do verdicts change when related papers are left out?"""
-    m = {r["cid"]: r for r in main_rows}
-    pairs = [(m[r["cid"]], r) for r in noref_rows if r["cid"] in m]
+    m = {r["c"].key: r for r in main_rows}
+    pairs = [(m[r["c"].key], r) for r in noref_rows if r["c"].key in m]
     out = Counter()
     diffs = []
     for a, b in pairs:
@@ -462,8 +484,13 @@ def cmd_report(a, cfg):
     rep["overall_top30_lane_mix"] = dict(Counter(r["lane"] for r in top30))
     rep["score_distribution"] = {s: dict(Counter(getattr(r["t"], s) for r in rows)) for s in triage.SCORES}
     # qualify rates (#34): journal lane per venue / OpenAlex field / subfield; arXiv per category
-    journal = [r for r in rows if r["c"].venue and not r["c"].categories]
-    arx = [r for r in rows if r["c"].categories]
+    # firehose items only: curated lookups (hand-picked papers) would inflate these rates.
+    # A journal article that merged with its arXiv record counts on the arXiv side.
+    journal = [r for r in rows if r["c"].in_firehose and not r["c"].categories]
+    arx = [r for r in rows if r["c"].in_firehose and r["c"].categories]
+    curated = [r for r in rows if r["lane"] == "curated"]
+    rep["qualify_curated_by_source"] = rate_table(
+        [dict(r, src=s) for r in curated for s in {x.source for x in r["c"].signals}], lambda r: r["src"])
     rep["qualify_journal_by_venue"] = rate_table(journal, lambda r: r["c"].venue)
     rep["qualify_journal_by_field"] = rate_table(journal, lambda r: r["c"].topics[0] if r["c"].topics else "unknown")
     rep["qualify_journal_by_subfield"] = rate_table(
@@ -481,9 +508,21 @@ def cmd_report(a, cfg):
     rep["other_by_arxiv_category"] = rate_table(
         [r for r in other if r["c"].categories], lambda r: r["c"].categories[0])
     rep["other_subfields_named_by_triage"] = dict(Counter(r["t"].subfield.lower() for r in other).most_common(40))
-    rep["journal_sample_note"] = ("journal counts are from a 3,000 random sample of "
-                                  f"{st.get('journal_total')} works; scale by "
-                                  f"{round((st.get('journal_total') or 0) / 3000, 2)} for weekly estimates")
+    fetched = st.get("journal_fetched") or 0
+    scale = (st.get("journal_total") or 0) / fetched if fetched else 1.0
+    rep["journal_scale"] = round(scale, 3)
+    rep["journal_sample_note"] = (f"journal counts are from a random sample of {fetched} of "
+                                  f"{st.get('journal_total')} works; multiply by {scale:.2f} for weekly estimates")
+    # daily qualified volumes per source, journal both as sampled and as estimated
+    def day(r):
+        return r["c"].published.isoformat() if r["c"].published else "undated"
+    vol = {"arxiv": Counter(day(r) for r in arx if not r["reject"]),
+           "journal_sample": Counter(day(r) for r in journal if not r["reject"]),
+           "curated": Counter(day(r) for r in curated if not r["reject"])}
+    vol["journal_estimated"] = Counter({d: round(n * scale) for d, n in vol["journal_sample"].items()})
+    rep["qualified_daily_by_source"] = {k: dict(sorted(v.items())) for k, v in vol.items()}
+    rep["qualified_week_estimated"] = (sum(vol["arxiv"].values()) + sum(vol["journal_estimated"].values())
+                                       + sum(vol["curated"].values()))
     # #33 comparison
     _, noref = scored(cfg, "noref")
     rep["related_papers_comparison"] = compare_variants(rows, noref, cfg)

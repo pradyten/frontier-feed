@@ -16,12 +16,11 @@ def composite(t: TriageResult, cfg: dict) -> float:
 
 
 def signal_bonus(c: Candidate, cfg: dict) -> float:
-    """Best bonus per outlet (one outlet counts once), summed, then capped."""
-    per_source: dict[str, float] = {}
+    """Requirements §4: outlets covering one announcement count as one signal, so the bonus is
+    the strongest tier's, not a sum over outlets; then capped (§7, capped signals)."""
     tb = {int(k): v for k, v in cfg["signals"]["tier_bonus"].items()}
-    for s in c.signals:
-        per_source[s.source] = max(per_source.get(s.source, 0.0), tb.get(s.tier, 0.0))
-    return min(sum(per_source.values()), cfg["signals"]["cap"])
+    best = max((tb.get(s.tier, 0.0) for s in c.signals), default=0.0)
+    return min(best, cfg["signals"]["cap"])
 
 
 def rejected(t: TriageResult, cfg: dict) -> str | None:

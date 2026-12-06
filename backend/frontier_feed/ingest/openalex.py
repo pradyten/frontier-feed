@@ -22,8 +22,7 @@ log = logging.getLogger(__name__)
 BASE = "https://api.openalex.org"
 SELECT = ("id,doi,title,display_name,abstract_inverted_index,publication_date,type,primary_topic,"
           "primary_location,locations,is_retracted")
-# OpenAlex field ids (from /fields, 2026-12-05): Computer Science 17, Physics and Astronomy 31,
-# Mathematics 26, Engineering 22, Energy 21, Materials Science 25.
+# Default journal scope; config/pipeline.yaml (scope.openalex_fields) overrides it.
 DEFAULT_FIELDS = ["17", "31", "26", "22", "21", "25"]
 
 

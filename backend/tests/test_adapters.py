@@ -109,3 +109,21 @@ def test_offline_miss_raises(tmp_path):
     from frontier_feed.http import HttpError
     with pytest.raises(HttpError):
         Http(cache_dir=tmp_path, offline=True).get("https://a.org/x", params={"api_key": "S"})
+
+
+class RecordingHttp:
+    def __init__(self, xml):
+        self.xml, self.params = xml, []
+
+    def get(self, url, params=None, **kw):
+        self.params.append(params)
+        return self.xml
+
+
+def test_arxiv_harvest_keeps_papers_revised_after_window():
+    """A paper with v1 in the window but revised later has a later datestamp: the harvest must
+    run its datestamps up to the run date, and the v1 filter bounds the window."""
+    h = RecordingHttp(OAI_XML.replace("<resumptionToken>tok123</resumptionToken>", ""))
+    got = list(arxiv.harvest(h, ["physics"], date(2026, 11, 16), date(2026, 11, 22), until=date(2026, 12, 5)))
+    assert h.params[0]["until"] == "2026-12-05" and h.params[0]["from"] == "2026-11-16"
+    assert [c.arxiv_id for c in got] == ["2611.00001"]          # the 2011 paper is filtered out

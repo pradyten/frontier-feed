@@ -70,6 +70,10 @@ scope:
   # Primary categories outside scope. Such a paper stays only if cross-listed into scope, and then
   # it's an interfaces candidate that triage must confirm (core idea computational/physical/maths).
   arxiv_out_of_scope_primary: [q-bio, q-fin, econ]
+  # OpenAlex fields harvested for the journal lane (ids from api.openalex.org/fields, 2026-12-05):
+  # Computer Science 17, Physics and Astronomy 31, Mathematics 26, Engineering 22, Energy 21,
+  # Materials Science 25. Tuned by: S4 qualify rates per field/subfield (#34).
+  openalex_fields: ["17", "31", "26", "22", "21", "25"]
   # Publishers or venues never accepted (paper mills, predatory). Start small; grows from triage junk
   # flags and Retraction Watch data.
   publisher_blocklist: []
@@ -112,11 +116,12 @@ community:
 
 # ---- Signals and nomination (requirements §4) ---------------------------------------------------
 signals:
-  # Bonus added to the triage composite per tier (one outlet counts once). Reason: curation is
+  # Bonus added to the triage composite: the strongest tier among the item's signals (several
+  # outlets covering one announcement count as one signal, requirements §4). Reason: curation is
   # evidence of interest but never approval, so the bonus is smaller than the triage scale (1-5).
   # Tuned by: S4 marks, then usage (share of curated items engaged with vs firehose).
   tier_bonus: {1: 1.0, 2: 0.7, 3: 0.7, 4: 0.5, 5: 0.25}
-  # Capped signals (requirements §7): the total bonus never exceeds this.
+  # Capped signals (requirements §7): the bonus never exceeds this.
   cap: 1.5
   # Community-only items can't nominate alone: they need a second independent signal. Two
   # distinct community sources (e.g. HF and HN) count as independent.

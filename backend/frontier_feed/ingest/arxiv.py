@@ -27,11 +27,13 @@ NS = {"oai": "http://www.openarchives.org/OAI/2.0/", "raw": "http://arxiv.org/OA
 MIN_INTERVAL = 3.1   # seconds between arXiv requests
 
 
-def harvest(http: Http, sets: list[str], day_from: date, day_to: date, slack_days: int = 4):
-    """New papers (v1 date in [day_from, day_to]) from each set. Datestamps are harvested up to
-    `slack_days` past the window because a paper submitted late in the week is announced (and
-    stamped) a few days later. Yields Candidates; the caller dedupes cross-listed papers."""
-    until = day_to + timedelta(days=slack_days)
+def harvest(http: Http, sets: list[str], day_from: date, day_to: date, until: date | None = None):
+    """New papers (v1 date in [day_from, day_to]) from each set. A datestamp is the record's
+    *last* change, so a paper revised after the window carries a later stamp: datestamps are
+    harvested from day_from up to `until` (default: today), and the v1 filter bounds the window.
+    The nightly job harvests yesterday's stamps and keeps v1 papers only.
+    Yields Candidates; the caller dedupes cross-listed papers."""
+    until = until or date.today()
     for s in sets:
         params = {"verb": "ListRecords", "metadataPrefix": "arXivRaw", "set": s,
                   "from": day_from.isoformat(), "until": until.isoformat()}
