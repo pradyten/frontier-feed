@@ -38,18 +38,25 @@ class SemanticScholar:
     def batch(self, ids: list[str], fields: str = "title,abstract,references.title") -> dict[str, dict]:
         """{s2 id: record} for ids S2 knows; 500 per call."""
         out = {}
+        for _, recs in self.batch_blocks(ids, fields):
+            out.update(recs)
+        return out
+
+    def batch_blocks(self, ids: list[str], fields: str = "title,abstract,references.title"):
+        """Yields (block ids, {s2 id: record}) one block of <= 500 at a time, so callers can write
+        each block to disk and drop it. A failed block yields an empty dict (logged, counted)."""
+        self.failed_blocks = 0
         for i in range(0, len(ids), 500):
             chunk = ids[i:i + 500]
             try:
                 res = self.http.post(GRAPH + "/paper/batch", params={"fields": fields},
                                      json_body={"ids": chunk}, headers=self.headers, expect_json=True)
             except HttpError as e:
-                log.warning("s2 batch failed: %s", e)
+                log.warning("s2 batch block failed: %s", e)
+                self.failed_blocks += 1
+                yield chunk, {}
                 continue
-            for sid, rec in zip(chunk, res):
-                if rec:
-                    out[sid] = rec
-        return out
+            yield chunk, {sid: rec for sid, rec in zip(chunk, res) if rec}
 
     def recommendations(self, sid: str, limit: int) -> list[dict]:
         try:

@@ -70,8 +70,10 @@ def system_prompt() -> str:
     return (PROMPTS / "triage_v1.txt").read_text(encoding="utf-8")
 
 
-def user_message(c: Candidate, related: list[dict], max_related: int) -> str:
-    """The per-paper input. Related papers: title plus the first sentence of the abstract."""
+def user_message(c: Candidate, related: list[dict], max_related: int,
+                 include_related: bool = True) -> str:
+    """The per-paper input. Related papers: title plus the first sentence of the abstract.
+    include_related=False drops the section entirely (the #33 with/without comparison)."""
     lines = [f"Title: {c.title}"]
     src = []
     if c.venue:
@@ -86,6 +88,8 @@ def user_message(c: Candidate, related: list[dict], max_related: int) -> str:
     if c.work_type:
         lines.append(f"Type: {c.work_type}")
     lines.append("Abstract: " + (_clean(c.abstract) if c.abstract else "(missing)"))
+    if not include_related:
+        return "\n".join(lines)
     rel = [r for r in related if r.get("title")][:max_related]
     if rel:
         lines.append("Related papers:")
@@ -97,7 +101,8 @@ def user_message(c: Candidate, related: list[dict], max_related: int) -> str:
     return "\n".join(lines)
 
 
-def build_requests(items: dict[str, tuple[Candidate, list[dict]]], cfg: dict) -> list[dict]:
+def build_requests(items: dict[str, tuple[Candidate, list[dict]]], cfg: dict,
+                   include_related: bool = True) -> list[dict]:
     tcfg = cfg["triage"]
     sys_p = system_prompt()
     fmt = {"format": {"type": "json_schema", "schema": schema(cfg["fields"])},
@@ -110,40 +115,38 @@ def build_requests(items: dict[str, tuple[Candidate, list[dict]]], cfg: dict) ->
             "system": sys_p,
             "output_config": fmt,
             "messages": [{"role": "user",
-                          "content": user_message(c, rel, tcfg["related_papers"])}],
+                          "content": user_message(c, rel, tcfg["related_papers"], include_related)}],
         },
     } for cid, (c, rel) in items.items()]
 
 
-def run_batch(client, requests: list[dict], state: dict, save_state, poll_s: int = 30) -> dict:
-    """Submit (or resume) a batch; returns {custom_id: (text|None, usage, error|None)}.
+def submit(client, requests: list[dict]) -> str:
+    return client.messages.batches.create(requests=requests).id
 
-    `state` holds the batch id so an interrupted run re-attaches instead of paying twice.
-    """
-    if not state.get("batch_id"):
-        batch = client.messages.batches.create(requests=requests)
-        state["batch_id"] = batch.id
-        save_state()
-        log.info("submitted triage batch: %d requests", len(requests))
-    bid = state["batch_id"]
+
+def wait(client, batch_id: str, poll_s: int = 30) -> None:
     while True:
-        b = client.messages.batches.retrieve(bid)
+        b = client.messages.batches.retrieve(batch_id)
         if b.processing_status == "ended":
-            break
-        log.info("batch %s: processing %d", b.processing_status, b.request_counts.processing)
+            return
+        log.info("batch %s: %s, processing %d", batch_id[-6:], b.processing_status,
+                 b.request_counts.processing)
         time.sleep(poll_s)
-    out = {}
-    for r in client.messages.batches.results(bid):
+
+
+def stream_results(client, batch_id: str):
+    """Yields (custom_id, text|None, usage, error|None) one result at a time (results are streamed
+    from the API, so nothing is held in memory)."""
+    for r in client.messages.batches.results(batch_id):
         res = r.result
         if res.type == "succeeded":
             msg = res.message
             text = next((blk.text for blk in msg.content if blk.type == "text"), None)
             usage = {"input_tokens": msg.usage.input_tokens, "output_tokens": msg.usage.output_tokens}
             err = None if msg.stop_reason != "max_tokens" else "max_tokens"
-            out[r.custom_id] = (text, usage, err)
+            yield r.custom_id, text, usage, err
         else:
-            out[r.custom_id] = (None, {}, res.type)
-    return out
+            yield r.custom_id, None, {}, res.type
 
 
 def cost(usage: dict, model: str, cfg: dict) -> float:

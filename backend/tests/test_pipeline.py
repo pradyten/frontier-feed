@@ -137,3 +137,18 @@ def test_arxiv_field_map_longest_prefix():
 def test_cost():
     assert triage.cost({"input_tokens": 1_000_000, "output_tokens": 1_000_000},
                        "claude-haiku-5-5", CFG) == pytest.approx(0.30)
+
+
+def test_user_message_without_related():
+    c = Candidate("A title", "arxiv", abstract="One.")
+    msg = triage.user_message(c, [{"title": "Rel"}], 5, include_related=False)
+    assert "Related papers" not in msg and "Abstract: One." in msg
+
+
+def test_jsonl_roundtrip_skips_cut_line(tmp_path):
+    from frontier_feed import store
+    p = tmp_path / "x.jsonl"
+    store.append_jsonl(p, [{"a": 1}, {"a": 2}])
+    with p.open("a", encoding="utf-8") as f:
+        f.write('{"a": 3')                     # a line cut short by a stop
+    assert [r["a"] for r in store.iter_jsonl(p)] == [1, 2]
