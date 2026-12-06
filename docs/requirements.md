@@ -54,10 +54,14 @@ filings and earnings calls; patents; telecom standards.
 
 | Type | What | Qualifies when |
 |---|---|---|
-| Frontier | New papers | Pass triage, substance check and faithfulness check |
+| Frontier, fresh | New papers (days old) | An independent expert pick, or a confident, consistent day-0 judgement (§8 step 6); junk filter and faithfulness check |
+| Frontier, proven | Recent papers (weeks old) | On the watch list, their post-publication signals clear the bar (§8 step 7); junk filter and faithfulness check |
 | Classic | Older landmark papers | Still relevant now: high recent citation velocity, cited by current frontier work, or test-of-time awards |
 | Review | Survey articles | Same quality bar |
 
+- **Importance is not judged on day 0 alone.** Neither experts nor models can reliably tell how
+  important a brand-new paper is (`docs/research/selection-quality.md`). Fresh papers enter only
+  on strong day-0 evidence; most frontier papers enter once time has shown they matter.
 - Recency is not a filter. Classics and reviews start at about 1 in 5 items; the ranker adjusts.
 - Classics in the reader's strong areas are down-weighted at cold start until "already know
   this" feedback takes over.
@@ -90,7 +94,9 @@ Two candidate lanes. Every item, from either lane, passes the same checks.
   ScienceDaily, EurekAlert), New Scientist.
 - Ten outlets covering one announcement count as one signal.
 
-**Firehose lane:** arXiv (physics, maths, CS, EE) and journals via OpenAlex and Crossref, triaged.
+**Firehose lane:** arXiv (physics, maths, CS, EE) and journals via OpenAlex and Crossref. Triage
+here is mainly a **junk filter**; survivors go on the watch list (§8) and become proven picks if
+their signals mature, or fresh picks only if the day-0 judge is confident.
 Its share follows curation density (larger for thin fields such as chips, space and robotics),
 starting near 25% of slots and tuned from usage.
 
@@ -108,7 +114,8 @@ day one; slow backfill rather than bursts).
 - **Carousel per item (five slides):**
   1. Hook: key figure (or typeset key statement), headline stating the result in words the
      reader can follow before reading the card, one-line consequence, tags (field, year, evidence
-     level incl. contested/disputed, type) and a short why-picked tag. The evidence level is set
+     level incl. contested/disputed, type) and a short why-picked tag that says whether the item
+     is **fresh** or **proven**, and why (e.g. "Editors' Suggestion", "cited by 12 papers in 6 weeks"). The evidence level is set
      in code from metadata, never written by the model.
   2. The idea: the claim, the problem, and why it was hard.
   3. How it works: the key move and why it works.
@@ -129,7 +136,7 @@ day one; slow backfill rather than bursts).
   taught at (high school, undergraduate, graduate, research frontier), and research topics met.
   Labelled as exposure ("met", "familiar"), never mastery. A map to look at, never a score: no
   badges, streaks, targets or notifications.
-- **Daily marker:** soft divider after today's best frontier items; the feed continues with
+- **Daily marker:** soft divider after today's best frontier items (fresh and proven); the feed continues with
   classics, reviews and exploration.
 - **No backlog:** unsaved items expire quietly; the feed is ranked best-first.
 - **End of feed:** when the prepared cards run out, a quiet "that's everything for today" line.
@@ -167,6 +174,8 @@ Runs on the phone.
 - **Exploration slots:** about 20% of items chosen outside current affinities, leaning slightly
   toward fields the reader has barely met.
 - **Capped signals:** citations, recency and expert signals each have a ceiling.
+- **Fresh and proven:** no fixed split. Each item qualifies by its own bar; the ranker tunes the
+  mix from usage.
 - **Slow interest decay:** half-life of roughly 1–2 months.
 - **Empty field:** its turn goes to that field's classics or reviews; else skipped. The quality
   bar is never lowered to fill a slot.
@@ -193,30 +202,41 @@ Runs on the phone.
 
 Nightly batch job (Batch API), run from a private repository so its logs stay private:
 1. Pull candidates from both lanes and the signal sources; check retractions.
-2. Merge duplicates (DOI, arXiv ID, OpenAlex ID; embeddings for near-duplicates).
+2. Merge duplicates (DOI, arXiv ID, OpenAlex ID; embeddings for near-duplicates from M3).
 3. Attach signals (commentary → paper via links, LLM fallback); classify criticism.
 4. Free filters: scope, interfaces rule, junk sources.
-5. Haiku triage on abstracts **with related papers**: idea clarity, surprise, consequence,
-   substance vs incremental, hype and junk flags.
-6. Prior score from triage and capped signals.
-7. Text extraction (settled by S1): arXiv HTML first, then LaTeX source. Journal papers not on
+5. **Junk filter:** Haiku triage on abstracts (related papers: decided after S4, #33). Drops the
+   clearly trivial, untestable, off-scope or abstract-less, and flags hype. Field comes from
+   metadata (arXiv category, OpenAlex topic), not from the model.
+6. **Day-0 judge (fresh picks):** on a short-list per field, with authors and affiliations hidden,
+   several judgements averaged and papers compared within their field. Only items that clear a
+   high bar, or carry an independent expert pick, become fresh picks.
+7. **Watch list (proven picks):** every survivor is kept for a per-field window. Its signals are
+   refreshed from free metadata: citations from other papers, influential citations, expert
+   commentary, code reuse, critics' responses, journal acceptance. It becomes a proven pick as soon
+   as its signals clear the bar; otherwise it expires quietly at the end of the window. Window
+   lengths and bars are tunable values, set from measurements (S5).
+8. Prior score from fresh or proven evidence and capped signals.
+9. Text extraction (settled by S1): arXiv HTML first, then LaTeX source. Journal papers not on
    arXiv: the publisher's structured full text (JATS XML via Unpaywall or Europe PMC) first, then
    pypdf. Key sections **including results**; if the results can't be found, the card is
    "abstract only" (labelled, ranking penalty).
-8. **Context gathering:** expert commentary when it exists; concept background for the key
+10. **Context gathering:** expert commentary when it exists; concept background for the key
    concepts the card needs (Haiku picks the concepts; short encyclopedia-style texts, cached per
    concept).
-9. **Cards:** Sonnet writes full carousels, output in labelled lines with the Citations API.
+11. **Cards:** Sonnet writes full carousels, output in labelled lines with the Citations API.
    How many: at cold start, as many as the paced budget allows; once there is usage, the items
    the reader reached per day recently times a margin (starting 1.5×), capped by the pacing.
    Budget not needed is not spent. The evidence level is set in code from metadata (arXiv,
    OpenAlex, Crossref), not written by the model.
-10. **Faithfulness check:** Haiku checks each sentence against its own cited passage. An uncited
+12. **Faithfulness check:** Haiku checks each sentence against its own cited passage. An uncited
     sentence is first checked against the citations of its slide; if they support it, it takes
     them. Otherwise it is deleted. Then the quality gate (§12) runs. A failing card gets one
     rewrite, then is dropped.
-11. Weekly classics job: older papers still heavily cited, especially by current frontier work.
-12. Profile update from synced gestures; run log with counts, failures, tokens and cost.
+    **Claims vs evidence:** with the full text in hand, the gate also checks the paper's headline
+    claims against its own results. An overclaimed paper is downgraded (the card says so) or dropped.
+13. Weekly classics job: older papers still heavily cited, especially by current frontier work.
+14. Profile update from synced gestures; run log with counts, failures, tokens and cost.
 
 **No LLM calls at runtime.** The phone holds no API key. If usage later shows the reader often
 runs out of prepared cards, an on-demand fallback through a small key-holding proxy can be added.
@@ -290,6 +310,10 @@ reasons. Reader profile is injected from `config/reader_profile.local.yaml` (nev
   cheapest model that agrees well enough with the calibrated Opus judge (chosen in V7). A card
   with an undefined term or notation (in the headline especially) gets one rewrite, then is dropped.
 - Prompt optimisation tools (e.g. DSPy GEPA) may be used against the calibrated judge, after M1.
+- **Selection quality** is measured without relying on the reader's expertise: a backtest against
+  later outcomes (field-normalised citations, expert commentary, top-venue acceptance), and
+  agreement with independent expert picks with the curated label hidden. The reader judges
+  interest; the pipeline is held to account for quality.
 
 ## 13. Out of scope
 

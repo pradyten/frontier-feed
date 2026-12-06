@@ -14,7 +14,9 @@ implementation plan.
 ## Spikes and tests
 
 Before M1: **V7** and **S4**, then the implementation plan. S2 moved to M3 and S3 to M4
-(alignment review, 2026-12-05).
+(alignment review, 2026-12-05). **S5** runs alongside M1 and doesn't block it: M1 starts with
+expert (fresh) picks and the junk filter, and the watch list collects from day one; proven picks
+switch on once S5 has set the windows and bars.
 
 | ID | Question | Method | Choose by |
 |---|---|---|---|
@@ -24,6 +26,7 @@ Before M1: **V7** and **S4**, then the implementation plan. S2 moved to M3 and S
 | T1 | Does concept background make far-field cards understood? | Done (#18): 3 yes, 3 partly (concepts never met: acceptable), 2 no (jargon) | Adopted, with the jargon gate and live concept state |
 | T2 | Citations line-format output | Done (#19): labelled lines parsed 10/10; 93% of factual sentences cited (~98% without the evidence-level sentence); 96% of cited sentences supported | Adopted, with the evidence level set in code and the uncited-sentence rule (component 10) |
 | V7 | Confirm and lock the card approach | v7 assembled from the locked approach; one dev-set run (gate + judge + owner single-card ratings), one held-out lock decision. Also picks the gate model: Haiku and Sonnet checked against the Opus judge | Gate pass rate, cost per card, owner labels and judge agreement, no regressions vs T1 |
+| S5 | When does a paper's importance become visible? | Signal build-up over time per field on past months; backtest of the watch list against later outcomes; blind agreement of the day-0 judge with expert picks; judge setups (blinding, averaging, within-field comparison) compared | Window and bars per field, judge setup, enrichment of picks for papers that later mattered |
 | S4 | Does selection pick good papers? | One recent week through ingestion, free filters, Haiku triage and prior score; owner marks ~40 items (top 30 + 10 random rejects) interesting / meh / hype-or-junk, scores hidden | Share of interesting top picks, no hype at the top, rejects rightly rejected, per-field supply, daily volumes |
 
 Licences: AGPL/GPL tools may run on the server but must not be vendored into this MIT repo.
@@ -50,10 +53,21 @@ PaperScroll does arXiv HTML figure extraction and OpenAlex enrichment. Only vers
 - Criticism classified as caveat / contested / disputed / retracted from commentary and citation
   contexts (Semantic Scholar); actions per `requirements.md` §3.
 
-### 4. Filters and triage (Settled)
+### 4. Filters, triage and the day-0 judge (Settled roles; setup open: S5)
 - Free filters first: scope, interfaces rule, blocklists, retractions.
-- Haiku triage on abstracts **plus related papers** (Batch API): idea clarity, surprise,
-  consequence, substance vs incremental, hype and junk flags, field and subfield.
+- Haiku triage (Batch API) as a **junk filter**: trivial, untestable, off-scope, abstract-less,
+  hype flag. Related papers: decided after S4 (#33). Field and subfield from metadata.
+- **Day-0 judge** for fresh picks, on a per-field short-list only: authors and affiliations
+  hidden; k judgements averaged; within-field pairwise comparison. High bar. Expert picks
+  (curated tiers 1–4) qualify as fresh without it.
+
+### 4b. Watch list (Settled design; window and bars open: S5)
+- Every junk-filter survivor is stored with its signals (small records, private storage).
+- Nightly refresh from free metadata (Semantic Scholar, OpenAlex, Crossref, curated feeds,
+  critics): citations from other papers and influential citations, expert commentary, code
+  reuse, journal acceptance, criticism.
+- Becomes a **proven pick** as soon as its signals clear the field's bar; expires at the end of
+  the field's window. Hype-resistant signals weigh more than community upvotes.
 
 ### 5. Prior score (Settled approach, weights open)
 - Triage scores combined with capped signals; weights in config, not code.
@@ -91,6 +105,8 @@ PaperScroll does arXiv HTML figure extraction and OpenAlex enrichment. Only vers
   day recently × margin (config, starting 1.5×), capped by pacing.
 - **Quality gate:** after the faithfulness check, hook and jargon checks by the gate model (the
   cheapest that agrees with the Opus judge, chosen in V7); fail → one rewrite → fail again → drop.
+- **Claims vs evidence:** the gate also compares the paper's headline claims with its own results
+  (full text); overclaimed → downgraded with a note on the card, or dropped.
 
 ### 10. Faithfulness check (Settled, T2 done)
 - Haiku checks each sentence against its own cited passages (supported / partial / not supported).
@@ -126,6 +142,7 @@ PaperScroll does arXiv HTML figure extraction and OpenAlex enrichment. Only vers
 - Eval harness: dev / held-out / retired paper sets; Opus judge with yes/no criteria and both-order
   pairwise; calibration against owner single-card labels; limit checks.
 - Live A/B: per-paper randomised prompt versions; completion and drop-off metrics.
+- Selection: backtest against later outcomes; blind agreement with expert picks (S5).
 
 ### 17. Android app (Settled)
 - Kotlin + Compose; VerticalPager with a HorizontalPager per item; Coil, Room, WorkManager, share
@@ -156,6 +173,9 @@ Starting values, kept in config (not code), each with its reason and what tunes 
 | Quick swipe-away | ~2 s | Glance vs read | Gesture tuning (M4) |
 | Unseen item expiry | ~90 days | No backlog | Design choice |
 | Card margin over recent reading | 1.5× | Don't run out daily | End-of-feed hits |
+| Watch-list window, per field | set by S5 | Fields mature at different speeds | Signal build-up measurements, refreshed periodically |
+| Proven bar, per field | set by S5 | Enough independent evidence | Backtest against later outcomes |
+| Day-0 judge: repeats averaged (k), short-list size | set by S5 | Single judgements are noisy | Agreement with expert picks vs cost |
 
 ## Risks and fallbacks
 
