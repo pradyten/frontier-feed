@@ -81,7 +81,8 @@ def test_deleted_headline_empties_the_field_and_fails_the_card():
     checks.uncited_rule(fake_ask([{"items": [{"index": 0, "reason": "no", "supported": False}]}]),
                         p, ["paper"], stats)
     assert "HEADLINE" in p["missing"] and stats["field_emptied_by_rule"] == 1
-    assert not checks.outcome(p, {"passed": True, "hook_readable": True, "undefined_terms": []})["passed"]
+    assert not checks.outcome(p, {"passed": True, "hook_readable": True, "understood": True,
+                                   "undefined_terms": []})["passed"]
 
 
 def test_checker_items_missing_from_answer_are_asked_again_once():
@@ -97,17 +98,41 @@ def test_checker_items_missing_from_answer_are_asked_again_once():
     assert checks.faithfulness_problems(p)[0]["verdict"] == "not_checked"
 
 
-def test_gate_reasons_feed_the_rewrite():
-    ask = fake_ask([{"hook_readable": {"verdict": "no", "reason": "uses 'bound'"},
-                     "undefined_terms": [{"term": "O(n log n)", "slide": "headline", "reason": "notation"}]}])
+def gate_answer(hook="yes", understood="yes", terms=()):
+    return {"hook_readable": {"verdict": hook, "reason": "r"}, "understood": {"verdict": understood, "reason": "u"},
+            "undefined_terms": [{"term": t, "slide": sl, "reason": "x"} for t, sl in terms]}
+
+
+def test_gate_fails_only_on_hook_or_understanding():
     stats = Counter()
-    g = checks.gate(ask, "card", "profile", "- bound: full", stats)
-    assert not g["passed"] and stats["gate_hook_fail"] == 1 and stats["gate_headline_terms"] == 1
+    # body terms alone don't fail the card; they become rewrite hints
+    g = checks.gate(fake_ask([gate_answer(terms=[("Unitree G1", "how"), ("SysID", "idea")])]),
+                    "card", "profile", "-", stats, paper="PAPER")
+    assert g["passed"] and g["body_terms"] == 2 and stats["gate_body_terms"] == 2
+    out = checks.outcome(parse.parse(CARD), g)
+    assert out["passed"] and out["reasons"] == [] and len(out["hints"]) == 2
+    # an undefined term in the headline fails the hook even if the model said "readable"
+    g = checks.gate(fake_ask([gate_answer(terms=[("O(n log n)", "headline")])]), "card", "p", "-", stats)
+    assert not g["hook_readable"] and not g["passed"]
+    assert any("in the hook" in r for r in checks.outcome(parse.parse(CARD), g)["reasons"])
+    # not understood fails
+    g = checks.gate(fake_ask([gate_answer(understood="no")]), "card", "p", "-", stats)
+    assert not g["passed"] and stats["gate_understood_fail"] == 1
+
+
+def test_word_caps_are_hard_and_rewrite_says_replace_not_explain():
     p = parse.parse(CARD)
-    out = checks.outcome(p, g)
-    assert out["faithful"] is True and out["passed"] is False
-    turns = checks.rewrite_turns("orig", out["reasons"])
-    assert "O(n log n)" in turns[1]["content"] and turns[0]["content"] == "orig"
+    card = parse.as_card(p, {})
+    caps = {"headline": 2, "line": 35, "idea": 80, "how": 80, "result": 80}
+    over = checks.cap_overflows(card, caps)
+    assert over == ["headline 3/2 words"]
+    g = checks.gate(fake_ask([gate_answer(terms=[("SysID", "idea")])]), "card", "p", "-", Counter())
+    out = checks.outcome(p, g, over)
+    assert out["faithful"] and not out["gate_passed"] and not out["passed"]
+    turns = checks.rewrite_turns("orig", out["reasons"], out["hints"], caps)
+    msg = turns[1]["content"]
+    assert "over the word cap" in msg and "SysID" in msg and "replace it with plain" in msg
+    assert "Word caps are hard: headline 2" in msg and turns[0]["content"] == "orig"
 
 
 @pytest.mark.parametrize("meta,level", [

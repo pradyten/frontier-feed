@@ -4,8 +4,11 @@ Order for one card:
 1. Span check: each cited sentence against its own cited passages.
 2. Uncited-sentence rule: checked against its slide's citations; takes them if they support it,
    else deleted (DECISIONS 2026-12-05, alignment review).
-3. Quality gate: hook readable before the card; no undefined term or notation, the headline
-   especially (DECISIONS 2026-12-04).
+3. Quality gate (#40): hard-fails only on what blocks understanding: (a) the hook isn't readable
+   before the card, including any undefined term or notation in the headline or line; (b) the card
+   doesn't convey what was found and why it matters. Word caps are hard (checked in code). Other
+   undefined terms in the body are rewrite hints: the rewrite cuts or replaces them with plain
+   words, and only the concepts the result needs are explained. Their count is logged.
 A failing card gets one rewrite with the reasons, then is dropped (the caller runs the rewrite).
 
 Model calls go through `ask(system, body, schema) -> dict`, so the caller picks the model and
@@ -58,18 +61,23 @@ CONCEPT STATUS (full = explained in full on first use; reminder = a one-clause r
 enough; skip = the reader knows it)
 {statuses}
 
-Two checks, for this reader:
+You get the paper's metadata and abstract, so you know what it found, and the card. For this reader:
 hook_readable: can the reader follow the hook (headline and line) before reading the rest of \
 the card: no symbols, units or terms they would need defined?
-undefined_terms: every technical term or notation the card uses that this reader would need \
+understood: after reading only this card, would the reader get what the paper found and why it \
+matters? A correct card the reader can't follow is a no.
+undefined_terms: every technical term or notation in the card that this reader would need \
 defined and that the card does not define where it first appears (concepts marked skip need no \
-definition; reminder concepts need a clause). List each with the slide it appears on; the \
-headline matters most. An empty list means the card passes."""
+definition; reminder concepts need a clause), with the slide it appears on. These are hints for \
+a rewrite, not verdicts."""
+_VERDICT = _obj({"reason": STR, "verdict": {"type": "string", "enum": ["yes", "no"]}})
 GATE_SCHEMA = _obj({
-    "hook_readable": _obj({"reason": STR, "verdict": {"type": "string", "enum": ["yes", "no"]}}),
+    "hook_readable": _VERDICT,
+    "understood": _VERDICT,
     "undefined_terms": {"type": "array", "items": _obj(
         {"term": STR, "slide": {"type": "string", "enum": ["headline", "line", "idea", "how", "result", "doors"]},
          "reason": STR})}})
+HOOK_SLIDES = ("headline", "line")
 
 
 def _ask_items(ask: Ask, system: str, schema: dict, items: dict[int, str], stats: Counter,
@@ -142,15 +150,30 @@ def uncited_rule(ask: Ask, parsed: dict, kinds: list, stats: Counter) -> None:
                 stats["field_emptied_by_rule"] += 1
 
 
-def gate(ask: Ask, shown_card: str, profile: str, statuses: str, stats: Counter) -> dict:
-    r = ask(GATE_SYSTEM.format(profile=profile, statuses=statuses), f"CARD\n{shown_card}", GATE_SCHEMA)
-    hook_ok = r["hook_readable"]["verdict"] == "yes"
+def gate(ask: Ask, shown_card: str, profile: str, statuses: str, stats: Counter, paper: str = "") -> dict:
+    """paper: the paper's metadata and abstract, so the gate knows what was found (check b)."""
+    r = ask(GATE_SYSTEM.format(profile=profile, statuses=statuses),
+            (f"{paper}\n\n" if paper else "") + f"CARD\n{shown_card}", GATE_SCHEMA)
     terms = r.get("undefined_terms") or []
+    hook_terms = [t for t in terms if t["slide"] in HOOK_SLIDES]
+    hook_ok = r["hook_readable"]["verdict"] == "yes" and not hook_terms      # (a)
+    understood = r["understood"]["verdict"] == "yes"                         # (b)
     stats["gate_hook_fail"] += not hook_ok
-    stats["gate_jargon_fail"] += bool(terms)
-    stats["gate_headline_terms"] += sum(t["slide"] == "headline" for t in terms)
+    stats["gate_understood_fail"] += not understood
+    stats["gate_hook_terms"] += len(hook_terms)
+    stats["gate_body_terms"] += len(terms) - len(hook_terms)
     return {"hook_readable": hook_ok, "hook_reason": r["hook_readable"]["reason"],
-            "undefined_terms": terms, "passed": hook_ok and not terms}
+            "hook_verdict": r["hook_readable"]["verdict"], "understood": understood,
+            "understood_reason": r["understood"]["reason"], "undefined_terms": terms,
+            "body_terms": len(terms) - len(hook_terms), "passed": hook_ok and understood}
+
+
+def cap_overflows(card: dict, caps: dict) -> list[str]:
+    """Word caps are hard (#40): a slide over its cap fails the gate. caps: {slide: words}."""
+    text = {"headline": card["hook"]["headline"], "line": card["hook"]["line"],
+            "idea": card["idea"], "how": card["how"], "result": card["result"]}
+    return [f"{k} {len(text[k].split())}/{cap} words" for k, cap in caps.items()
+            if len(text[k].split()) > cap]
 
 
 def faithfulness_problems(parsed: dict) -> list[dict]:
@@ -159,22 +182,42 @@ def faithfulness_problems(parsed: dict) -> list[dict]:
             and s.get("verdict") in ("not_supported", "not_checked")]
 
 
-def outcome(parsed: dict, gate_result: dict | None) -> dict:
+def outcome(parsed: dict, gate_result: dict | None, overflows: list[str] | None = None) -> dict:
+    """reasons: what failed the card. hints: body terms to cut or replace (never fail the card)."""
     problems = faithfulness_problems(parsed)
+    overflows = overflows or []
     reasons = [f"Missing or emptied fields: {', '.join(parsed['missing'])}."] if parsed["missing"] else []
     reasons += [f"[{s['field']}] \"{s['text']}\": {s['verdict']} ({s['reason']})" for s in problems]
-    if gate_result and not gate_result["hook_readable"]:
-        reasons.append(f"[hook] not readable before the card: {gate_result['hook_reason']}")
-    for t in (gate_result or {}).get("undefined_terms", []):
-        reasons.append(f"[{t['slide']}] undefined term or notation \"{t['term']}\": {t['reason']}")
+    g = gate_result or {}
+    if gate_result and not g["hook_readable"]:
+        reasons.append(f"[hook] not readable before the card: {g['hook_reason']}")
+    for t in g.get("undefined_terms", []):
+        if t["slide"] in HOOK_SLIDES:
+            reasons.append(f"[{t['slide']}] undefined term or notation in the hook \"{t['term']}\": {t['reason']}")
+    if gate_result and not g["understood"]:
+        reasons.append(f"[card] the reader wouldn't get what was found and why: {g['understood_reason']}")
+    reasons += [f"[{o.split(' ')[0]}] over the word cap: {o}" for o in overflows]
+    hints = [f"[{t['slide']}] \"{t['term']}\": {t['reason']}" for t in g.get("undefined_terms", [])
+             if t["slide"] not in HOOK_SLIDES]
     faithful = not parsed["missing"] and not problems
-    return {"faithful": faithful, "gate_passed": bool(gate_result and gate_result["passed"]),
-            "passed": faithful and bool(gate_result and gate_result["passed"]), "reasons": reasons}
+    gate_passed = bool(gate_result and g["passed"]) and not overflows
+    return {"faithful": faithful, "gate_passed": gate_passed, "overflows": overflows,
+            "passed": faithful and gate_passed, "reasons": reasons, "hints": hints}
 
 
-def rewrite_turns(original_text: str, reasons: list[str]) -> list[dict]:
-    return [{"role": "assistant", "content": original_text},
-            {"role": "user", "content": "The card failed these checks:\n" + "\n".join(f"- {r}" for r in reasons) +
-             "\n\nRewrite the whole card in the same labelled-line format. Every sentence must be "
-             "supported by the documents and cited; define every term the reader needs where it "
-             "first appears, and keep the hook readable before the card."}]
+def rewrite_turns(original_text: str, reasons: list[str], hints: list[str] | None = None,
+                  caps: dict | None = None) -> list[dict]:
+    """The rewrite request (#40): fix the failures; cut or replace unneeded terms with plain words;
+    explain only the concepts the result needs, within the word caps."""
+    msg = "The card failed these checks:\n" + "\n".join(f"- {r}" for r in reasons)
+    if hints:
+        msg += ("\n\nTerms the reader would need defined:\n" + "\n".join(f"- {h}" for h in hints) +
+                "\nDon't explain these: cut each one the result doesn't need, or replace it with plain "
+                "words (names of baselines and models, notation, quantities the result doesn't need; "
+                "for example \"a model that predicts the correction\", not its name). Explain only the "
+                "concepts the result needs, usually 2-3, on their slides.")
+    if caps:
+        msg += "\n\nWord caps are hard: " + ", ".join(f"{k} {v}" for k, v in caps.items()) + " words."
+    msg += ("\n\nRewrite the whole card in the same labelled-line format. Every sentence must be "
+            "supported by the documents and cited, and the hook must be readable before the card.")
+    return [{"role": "assistant", "content": original_text}, {"role": "user", "content": msg}]

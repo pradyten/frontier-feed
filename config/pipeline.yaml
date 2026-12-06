@@ -159,11 +159,15 @@ cards:
   # Span check, uncited-sentence rule, concept picks and background matching.
   checker_model: claude-haiku-5-5
   # Quality gate (hook readable, no undefined term). Picked in V7 by agreement with the Opus judge
-  # (provisional, DECISIONS 2026-12-05). Tuned by: agreement re-checks, live drop-off on hooks.
-  gate_model: claude-sonnet-5-5
+  # (provisional, DECISIONS 2026-12-05; V7 dev: Haiku 83% vs Sonnet 32% on "understood", hook 48% both).
+  # Tuned by: agreement re-checks, live drop-off on hooks.
+  gate_model: claude-haiku-5-5
   # Rewrites before a failing card is dropped. Reason: T2 took 1/10 -> 7/10 with one rewrite;
   # a second costs another card for little gain. Tuned by: pass rate after the rewrite.
   max_rewrites: 1
+  # Word caps per slide, hard (#40): a slide over its cap fails the gate. Reason: slides never
+  # scroll, sized to one phone screen (requirements §5). Tuned by: design review on the phone.
+  word_caps: {headline: 15, line: 35, idea: 80, how: 80, result: 80}
 
 # ---- Model prices (USD per million tokens, Batch API = 50% of list) -----------------------------
 # Haiku 5.5 list: $0.10 in / $0.50 out (prompts up to 100k tokens). Checked 2026-12-05.

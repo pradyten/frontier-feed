@@ -165,7 +165,21 @@ def prepare(client, p: dict, state: dict, usage: dict) -> dict:
 # ---------------------------------------------------------------------------
 # Checks on one card version
 # ---------------------------------------------------------------------------
-def check_attempt(client, inp: dict, msg: dict, usage: dict, gate_models: list, gate_model: str) -> dict:
+def run_gates(client, pid: str, inp: dict, a: dict, usage: dict, gate_models: list, gate_model: str) -> None:
+    """The #40 gate on one card version: (a) hook, (b) understood, hard word caps; body terms are hints.
+    Gate tokens are kept per model (usage key gate:<model>), so the pipeline cost can use any model."""
+    statuses = "\n".join(f"- {c}: {s}" for c, s in inp["statuses"].items()) or "(none)"
+    a["gates"], gstats = {}, Counter()
+    for gm in gate_models:
+        a["gates"][gm] = checks.gate(make_ask(client, gm, usage, f"gate:{gm}"), a["shown"],
+                                     ce.load_reader_profile(), statuses,
+                                     gstats if gm == gate_model else Counter(), paper=judge.paper_context(pid))
+    a["stats"] = {k: v for k, v in a["stats"].items() if not k.startswith("gate_")} | dict(gstats)
+    a["outcome"] = checks.outcome(a["parsed"], a["gates"][gate_model], checks.cap_overflows(a["card"], CC["word_caps"]))
+    a["gate_version"] = 2
+
+
+def check_attempt(client, pid: str, inp: dict, msg: dict, usage: dict, gate_models: list, gate_model: str) -> dict:
     stats = Counter()
     parsed = parse.parse(msg["content"])
     first_missing = list(parsed["missing"])
@@ -173,19 +187,13 @@ def check_attempt(client, inp: dict, msg: dict, usage: dict, gate_models: list, 
     checks.span_check(ask, parsed, inp["kinds"], stats)
     checks.uncited_rule(ask, parsed, inp["kinds"], stats)
     card = parse.as_card(parsed, inp["tags"])
-    shown = parse.shown(card)
-    statuses = "\n".join(f"- {c}: {s}" for c, s in inp["statuses"].items()) or "(none)"
-    gates = {}
-    for gm in gate_models:
-        key = "gate" if gm == gate_model else "gate_compare"
-        gates[gm] = checks.gate(make_ask(client, gm, usage, key), shown, ce.load_reader_profile(),
-                                statuses, stats if gm == gate_model else Counter())
-    out = checks.outcome(parsed, gates[gate_model])
     limits = ce.limit_issues({**card, "concepts_outside_profile": [c for c, _ in parsed["explains"]]})
-    return {"text": parsed["text"], "parsed_ok": not first_missing, "parsed": parsed, "card": card,
-            "shown": shown, "stats": dict(stats), "gates": gates, "outcome": out, "limits": limits,
-            "tokens": {"in": msg["usage"]["input_tokens"], "out": msg["usage"]["output_tokens"],
-                       "stop": msg["stop_reason"]}}
+    a = {"text": parsed["text"], "parsed_ok": not first_missing, "parsed": parsed, "card": card,
+         "shown": parse.shown(card), "stats": dict(stats), "limits": limits, "rewrite_version": 2,
+         "tokens": {"in": msg["usage"]["input_tokens"], "out": msg["usage"]["output_tokens"],
+                    "stop": msg["stop_reason"]}}
+    run_gates(client, pid, inp, a, usage, gate_models, gate_model)
+    return a
 
 
 def judge_card(client, pid: str, shown: str, usage: dict) -> dict:
@@ -215,6 +223,8 @@ def main():
     ap.add_argument("--gate-compare", action="store_true", help="run the gate with Haiku and Sonnet")
     ap.add_argument("--baseline", action="store_true", help="T1-style baseline cards and pairwise judge")
     ap.add_argument("--report", action="store_true", help="rebuild the report; no API calls")
+    ap.add_argument("--regate", action="store_true",
+                    help="re-gate every saved card version with Haiku and Sonnet on the #40 checks; no new cards")
     args = ap.parse_args()
     sys.stdout.reconfigure(encoding="utf-8")
     papers = yaml.safe_load(ce.SETS_FILE.read_text(encoding="utf-8"))[args.set]
@@ -241,7 +251,30 @@ def main():
                 print(f"  {p['id']} {i['extraction']} ({i['how']}); docs {','.join(i['kinds'])}; "
                       f"concepts {len(i['concepts'])}, background {i['background_found']}", flush=True)
 
-        for n in range(1 + CC["max_rewrites"]):
+        # #40: re-gate saved versions made under the old gate (both models, for the comparison)
+        for p in papers:
+            r = R[p["id"]]
+            for a in r["attempts"] + r.get("old_rewrites", []):
+                if a.get("gate_version") != 2:
+                    a["gates_v1"], a["outcome_v1"] = a.pop("gates", {}), a.pop("outcome", {})
+                    run_gates(client, p["id"], r["input"], a, r["usage"], GATE_MODELS, args.gate_model)
+                    save()
+                    print(f"  {p['id']} re-gated: pass {a['outcome']['passed']}", flush=True)
+        papers_done = args.regate        # --regate: compare gate models only, no new cards
+        for p in papers if not papers_done else []:
+            r = R[p["id"]]
+            # the pipeline decision uses the chosen gate model's verdict
+            for a in r["attempts"]:
+                if args.gate_model not in a["gates"]:
+                    run_gates(client, p["id"], r["input"], a, r["usage"], [args.gate_model], args.gate_model)
+                a["outcome"] = checks.outcome(a["parsed"], a["gates"][args.gate_model],
+                                              checks.cap_overflows(a["card"], CC["word_caps"]))
+            # rewrites made with the old instruction are archived; failing cards get a new one (#40)
+            while len(r["attempts"]) > 1 and r["attempts"][1].get("rewrite_version") != 2:
+                r.setdefault("old_rewrites", []).append(r["attempts"].pop(1))
+            save()
+
+        for n in range(1 + CC["max_rewrites"]) if not papers_done else []:
             todo = [p for p in papers if len(R[p["id"]]["attempts"]) == n and
                     (n == 0 or not R[p["id"]]["attempts"][-1]["outcome"]["passed"])]
             if not todo:
@@ -250,8 +283,9 @@ def main():
             reqs = []
             for p in todo:
                 r = R[p["id"]]
-                extra = (checks.rewrite_turns(r["attempts"][-1]["text"], r["attempts"][-1]["outcome"]["reasons"])
-                         if n else None)
+                last = r["attempts"][-1]
+                extra = (checks.rewrite_turns(last["text"], last["outcome"]["reasons"], last["outcome"]["hints"],
+                                              CC["word_caps"]) if n else None)
                 reqs.append({"custom_id": f"{p['id']}-a{n + 1}", "params": documents.card_params(
                     CC["model"], CC["max_tokens"], CC["effort"], r["input"]["system"], r["input"]["docs"], extra)})
             out = run_batch(client, reqs)
@@ -261,7 +295,7 @@ def main():
                     print(f"  {p['id']}: card call failed ({msg['error']})")
                     continue
                 add(r["usage"], "card", CC["model"], msg["usage"]["input_tokens"], msg["usage"]["output_tokens"], batch=True)
-                a = check_attempt(client, r["input"], msg, r["usage"], gate_models, args.gate_model)
+                a = check_attempt(client, p["id"], r["input"], msg, r["usage"], gate_models, args.gate_model)
                 r["attempts"].append(a)
                 save()
                 o = a["outcome"]
@@ -316,72 +350,128 @@ def pct(a, b):
     return f"{a}/{b} = {a / b:.0%}" if b else "n/a"
 
 
+CAP_MONTH = 25.0                 # requirements §10, hard cap
+TRIAGE_MONTH = (5.0, 7.0)        # estimated after #34 (DECISIONS 2026-12-05, S4 outcomes)
+
+
+def median(xs):
+    xs = sorted(xs)
+    return (xs[len(xs) // 2] if len(xs) % 2 else (xs[len(xs) // 2 - 1] + xs[len(xs) // 2]) / 2) if xs else 0
+
+
+def fail_kind(reason: str) -> str:
+    if reason.startswith("Missing"):
+        return "missing fields"
+    if "not_supported" in reason or "not_checked" in reason:
+        return "not supported by its passages"
+    if "in the hook" in reason or reason.startswith("[hook]"):
+        return "hook not readable (incl. undefined term in headline/line)"
+    if reason.startswith("[card]"):
+        return "not understood"
+    if "over the word cap" in reason:
+        return "over a word cap"
+    return "other"
+
+
 def report(papers, R, args) -> str:
     rows = [r for p in papers if (r := R.get(p["id"])) and r.get("attempts")]
-    firsts = [r["attempts"][0] for r in rows]
-    finals = [r["attempts"][-1] for r in rows]
-    alls = [a for r in rows for a in r["attempts"]]
-    st = Counter()
-    for a in alls:
-        st.update(a["stats"])
     n = len(rows)
     if not n:
         return f"# V7 eval: {args.set}\n\nNo cards yet.\n"
+    gm = args.gate_model
+    firsts = [r["attempts"][0] for r in rows]
+    finals = [r["attempts"][-1] for r in rows]
+    versions = [a for r in rows for a in r["attempts"]]
+    every = versions + [a for r in rows for a in r.get("old_rewrites", [])]
+    st = Counter()
+    for a in versions:
+        st.update({k: v for k, v in a["stats"].items() if not k.startswith("gate_")})
+        g = a["gates"].get(gm)
+        if g:
+            st["gate_hook_fail"] += not g["hook_readable"]
+            st["gate_understood_fail"] += not g["understood"]
+            st["gate_overflow"] += bool(a["outcome"]["overflows"])
     kept = sum(f["outcome"]["passed"] for f in finals)
+    rewritten = [r for r in rows if len(r["attempts"]) > 1]
     sents = [s for a in firsts for s in a["parsed"]["sentences"]]
-    cited_first = sum(bool(s["citations"]) and not s.get("inherited") for s in sents)
-    L = ["# V7 eval: " + args.set, "",
-         "## Pipeline", "",
+    L = [f"# V7 eval: {args.set} (gate model {gm})", "", "## Pipeline", "",
          f"- Papers: {n}. Extraction: " + ", ".join(f"{k} {v}" for k, v in
                                                      Counter(r["input"]["extraction"] for r in rows).items()),
-         "- Documents: commentary " + str(sum("commentary" in r["input"]["kinds"] for r in rows)) +
-         f"; concepts picked {sum(len(r['input']['concepts']) for r in rows)}, background found "
-         f"{sum(r['input']['background_found'] for r in rows)}",
+         f"- Documents: commentary {sum('commentary' in r['input']['kinds'] for r in rows)}; concepts picked "
+         f"{sum(len(r['input']['concepts']) for r in rows)}, background found {sum(r['input']['background_found'] for r in rows)}",
          f"- Parse (first attempt, all fields): {pct(sum(a['parsed_ok'] for a in firsts), n)}",
-         f"- Sentences cited by the writer (first attempt): {pct(cited_first, len(sents))}",
-         f"- Span check (all versions): supported {st['span_supported']}, partial {st['span_partial']}, "
-         f"not supported {st['span_not_supported']}, not checked {st['span_not_checked']}; "
-         f"items re-asked {st['span_retried_items']}, still missing {st['span_missing_after_retry']}",
-         f"- Uncited-sentence rule (all versions): uncited {st['uncited']}, took the slide's citations "
-         f"{st['uncited_attached']}, deleted {st['uncited_deleted']} (fields emptied {st['field_emptied_by_rule']}); "
-         f"items re-asked {st['uncited_retried_items']}",
-         f"- Gate ({args.gate_model if not args.gate_compare else CC['gate_model'] + ' decides'}; all versions): "
-         f"hook failed {st['gate_hook_fail']}, undefined terms {st['gate_jargon_fail']} "
-         f"(terms in headlines {st['gate_headline_terms']})",
+         f"- Sentences cited by the writer (first attempt): "
+         f"{pct(sum(bool(s['citations']) and not s.get('inherited') for s in sents), len(sents))}",
+         f"- Span check (pipeline versions): supported {st['span_supported']}, partial {st['span_partial']}, "
+         f"not supported {st['span_not_supported']}, not checked {st['span_not_checked']}; items re-asked "
+         f"{st['span_retried_items']}, still missing {st['span_missing_after_retry']}",
+         f"- Uncited-sentence rule: uncited {st['uncited']}, took the slide's citations {st['uncited_attached']}, "
+         f"deleted {st['uncited_deleted']} (fields emptied {st['field_emptied_by_rule']}); re-asked {st['uncited_retried_items']}",
+         f"- Gate ({gm}; pipeline versions): hook failed {st['gate_hook_fail']}, not understood "
+         f"{st['gate_understood_fail']}, over a word cap {st['gate_overflow']}",
          f"- First attempt: faithful {pct(sum(a['outcome']['faithful'] for a in firsts), n)}, gate "
-         f"{pct(sum(a['outcome']['gate_passed'] for a in firsts), n)}, pass {pct(sum(a['outcome']['passed'] for a in firsts), n)}",
-         f"- Rewrites {sum(len(r['attempts']) > 1 for r in rows)}; kept after rewrite "
-         f"{sum(len(r['attempts']) > 1 and r['attempts'][-1]['outcome']['passed'] for r in rows)}; "
-         f"**kept {pct(kept, n)}, dropped {n - kept}**",
-         f"- Limit checks (final versions): " + (", ".join(f"{k} {v}" for k, v in Counter(
-             i.split(" ")[0] if "words" in i else i.split(":")[0] for f in finals for i in f["limits"]).items()) or "none"),
-         "", "## Why cards failed (first attempt, by kind)", ""]
-    kinds = Counter()
-    for a in firsts:
-        for reason in a["outcome"]["reasons"]:
-            kinds["missing fields" if reason.startswith("Missing") else
-                  "hook not readable" if reason.startswith("[hook] not readable") else
-                  "undefined term" if "undefined term" in reason else
-                  "not supported" if "not_supported" in reason else "not checked"] += 1
-    L += [f"- {k}: {v}" for k, v in kinds.most_common()] or ["- none"]
+         f"{pct(sum(a['outcome']['gate_passed'] for a in firsts), n)}, **pass {pct(sum(a['outcome']['passed'] for a in firsts), n)}**",
+         f"- Rewrites {len(rewritten)}; passed after rewrite "
+         f"{sum(r['attempts'][-1]['outcome']['passed'] for r in rewritten)}; **kept {pct(kept, n)}, dropped {n - kept}**",
+         "", "### Undefined body terms per card (gate hints, logged metric)", ""]
+    if rewritten:
+        before = [r["attempts"][0]["gates"][gm]["body_terms"] for r in rewritten]
+        after = [r["attempts"][-1]["gates"][gm]["body_terms"] for r in rewritten]
+        L.append(f"- Rewritten cards ({len(rewritten)}): median {median(before)} before → {median(after)} after "
+                 f"(range {min(before)}–{max(before)} → {min(after)}–{max(after)})")
+    L.append(f"- All first attempts: median {median([a['gates'][gm]['body_terms'] for a in firsts])}")
+    ex = lambda a: len(a["card"]["explains"])   # noqa: E731
+    L.append(f"- Concepts explained (EXPLAINS): first attempts median {median([ex(a) for a in firsts])}, "
+             f"final versions median {median([ex(a) for a in finals])}, max {max(ex(a) for a in finals)}")
+    L += ["", "### Why cards failed (by kind)", "", "| Kind | First attempt | Rewrite |", "|---|---|---|"]
+    k1 = Counter(fail_kind(x) for a in firsts for x in a["outcome"]["reasons"])
+    k2 = Counter(fail_kind(x) for r in rewritten for x in r["attempts"][-1]["outcome"]["reasons"])
+    L += [f"| {k} | {k1[k]} | {k2[k]} |" for k in sorted(set(k1) | set(k2))] or ["| none | | |"]
 
-    # cost
-    parts = Counter()
-    for r in rows:
-        for k, u in r["usage"].items():
-            parts[k] += cost(u)
-    pipeline = sum(parts[k] for k in ("context", "card", "checks", "gate"))
-    L += ["", "## Cost (measured; cards at batch price, checks and gate at list price, sync)", "",
-          "| Part | Total | Per paper |", "|---|---|---|"]
-    L += [f"| {k} | ${v:.3f} | ${v / n:.4f} |" for k, v in sorted(parts.items())]
-    L += ["", f"- **All-in pipeline cost per paper** (context + card incl. rewrites + checks + gate): "
-              f"${pipeline / n:.4f}; **per kept card** ${pipeline / max(kept, 1):.4f}",
-          "- gate_compare, judge and baseline are evaluation costs, not pipeline costs."]
+    # gate model agreement on (a) and (b), every version incl. archived rewrites
+    L += ["", "## Gate model vs Opus judge (#40 checks; every saved card version)", "",
+          "| Gate model | (a) hook agrees | (b) understood agrees | Pass/fail agrees* | Gate fails, judge passes | Gate passes, judge fails | Cost per version (list) |",
+          "|---|---|---|---|---|---|---|"]
+    gate_cost = {}
+    for m in GATE_MODELS:
+        both = [a for a in every if m in a.get("gates", {}) and "judge" in a and a.get("gate_version") == 2]
+        if not both:
+            continue
+        jp = lambda a: a["judge"]["hook_readable"] == "yes" and a["judge"]["understood"] == "yes"   # noqa: E731
+        hook = sum(a["gates"][m]["hook_readable"] == (a["judge"]["hook_readable"] == "yes") for a in both)
+        und = sum(a["gates"][m]["understood"] == (a["judge"]["understood"] == "yes") for a in both)
+        pf = sum(a["gates"][m]["passed"] == jp(a) for a in both)
+        strict = sum(not a["gates"][m]["passed"] and jp(a) for a in both)
+        lax = sum(a["gates"][m]["passed"] and not jp(a) for a in both)
+        spent = sum(cost(r["usage"].get(f"gate:{m}", {})) for r in rows)
+        gated = sum(m in a.get("gates", {}) and a.get("gate_version") == 2 for a in every)
+        gate_cost[m] = spent / max(gated, 1)
+        L.append(f"| {m} | {pct(hook, len(both))} | {pct(und, len(both))} | {pct(pf, len(both))} | {strict} | {lax} | ${gate_cost[m]:.4f} |")
+    L.append("\n*Judge passes = hook_readable and understood both yes. Word caps are checked in code, the same for both.")
+
+    # cost and cards per day
+    card_cost = sum((a["tokens"]["in"] * LIST[CC["model"]][0] + a["tokens"]["out"] * LIST[CC["model"]][1]) / 1e6 * 0.5
+                    for a in versions)
+    n_checked = sum(1 for _ in every) or 1
+    checks_cost = sum(cost(r["usage"].get("checks", {})) for r in rows) / n_checked * len(versions)
+    context_cost = sum(cost(r["usage"].get("context", {})) for r in rows)
+    L += ["", "## Cost per card, all-in (measured; card at batch price, checks and gate at list price)", "",
+          f"Pipeline versions: {len(versions)} for {n} papers ({len(rewritten)} rewrites, {pct(len(rewritten), n)}). "
+          "Gate cost per version is measured per model; checks per version averaged over every checked version.", "",
+          "| Gate model | Per paper | Per kept card | Cards/day at $25 (triage $5/mo) | (triage $7/mo) |", "|---|---|---|---|---|"]
+    for m, gc in gate_cost.items():
+        total = card_cost + checks_cost + context_cost + gc * len(versions)
+        per_kept = total / max(kept, 1)
+        days = [(CAP_MONTH - t) / 30 / per_kept for t in TRIAGE_MONTH]
+        L.append(f"| {m} | ${total / n:.4f} | ${per_kept:.4f} | {days[0]:.0f} | {days[1]:.0f} |")
+    L.append(f"\nParts per paper: card incl. rewrites ${card_cost / n:.4f}, checks ${checks_cost / n:.4f}, "
+             f"context ${context_cost / n:.4f}. Kept-card rate {pct(kept, n)} with {gm} deciding; per-kept cost "
+             "for the other model assumes the same kept rate.")
 
     # judge
+    kept_finals = [f for f in finals if f["outcome"]["passed"] and "judge" in f]
     L += ["", "## Opus judge (yes rate)", "", "| Criterion | First attempt | Final kept cards |" +
           (" T1 baseline |" if args.baseline else ""), "|---|---|---|" + ("---|" if args.baseline else "")]
-    kept_finals = [f for f in finals if f["outcome"]["passed"] and "judge" in f]
     for c in judge.CRITERIA:
         row = (f"| {c} | {pct(sum(a.get('judge', {}).get(c) == 'yes' for a in firsts), sum('judge' in a for a in firsts))} "
                f"| {pct(sum(f['judge'][c] == 'yes' for f in kept_finals), len(kept_finals))} |")
@@ -396,23 +486,9 @@ def report(papers, R, args) -> str:
         for k in judge.PAIR_KEYS:
             c = Counter(x[k] for x in pairs)
             L.append(f"| {k} | {c['v7']} | {c['t1']} | {c['tie']} | {c['inconsistent']} |")
-
-    # gate agreement
-    if any(len(a["gates"]) > 1 for a in alls):
-        L += ["", "## Gate model vs Opus judge (every card version)", "",
-              "| Gate model | Hook check agrees | Terms check agrees | Gate says fail, judge yes | Gate says pass, judge no | Cost (gate, list) |",
-              "|---|---|---|---|---|---|"]
-        for gm in GATE_MODELS:
-            both = [a for a in alls if gm in a["gates"] and "judge" in a]
-            hook = sum(a["gates"][gm]["hook_readable"] == (a["judge"]["hook_readable"] == "yes") for a in both)
-            terms = sum((not a["gates"][gm]["undefined_terms"]) == (a["judge"]["jargon"] == "yes") for a in both)
-            strict = sum(not a["gates"][gm]["passed"] and a["judge"]["hook_readable"] == "yes"
-                         and a["judge"]["jargon"] == "yes" for a in both)
-            lax = sum(a["gates"][gm]["passed"] and (a["judge"]["hook_readable"] == "no"
-                                                     or a["judge"]["jargon"] == "no") for a in both)
-            gcost = sum(cost({k: v for k, v in r["usage"].get(part, {}).items() if k.startswith(gm)})
-                        for r in rows for part in ("gate", "gate_compare"))
-            L.append(f"| {gm} | {pct(hook, len(both))} | {pct(terms, len(both))} | {strict} | {lax} | ${gcost:.3f} |")
+    lim = Counter(i.split(" ")[0] for f in finals for i in f["limits"] if "words" in i)
+    L += ["", f"Limit checks on final versions (word caps now fail the gate): {dict(lim) or 'none'}; "
+              f"more than 3 concepts: {sum(any('concepts' in i for i in f['limits']) for f in finals)}"]
     return "\n".join(L) + "\n"
 
 
