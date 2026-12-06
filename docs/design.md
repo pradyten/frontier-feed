@@ -40,6 +40,11 @@ No slide scrolls internally.
 - Primary action (Deep dive in Claude) is an ink-filled button; others are outlined.
 - Touch targets ≥ 44 px. Text contrast ≥ 4.5:1.
 
+Starting groups. The final rotation groups are derived from the taxonomy (requirements §7); groups
+added that way (e.g. security, systems and software, signal processing, optics and photonics,
+fluids and plasma) get colours by the same rules: a distinct hue, and a darker shade for text that
+keeps 4.5:1 contrast.
+
 | Field | Colour |
 |---|---|
 | AI and ML | `#0C8DA0` |

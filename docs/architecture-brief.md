@@ -56,7 +56,7 @@ PaperScroll does arXiv HTML figure extraction and OpenAlex enrichment. Only vers
 ### 4. Filters, triage and the day-0 judge (Settled roles; setup open: S5)
 - Free filters first: scope, interfaces rule, blocklists, retractions.
 - Haiku triage (Batch API) as a **junk filter**: trivial, untestable, off-scope, abstract-less,
-  hype flag. Related papers: decided after S4 (#33). Field and subfield from metadata.
+  hype flag. No related papers (S4, #33); short prompt. Field and subfield from metadata.
 - **Day-0 judge** for fresh picks, on a per-field short-list only: authors and affiliations
   hidden; k judgements averaged; within-field pairwise comparison. High bar. Expert picks
   (curated tiers 1–4) qualify as fresh without it.
@@ -120,7 +120,7 @@ PaperScroll does arXiv HTML figure extraction and OpenAlex enrichment. Only vers
 ### 12. Embeddings (Open: S2, M3)
 
 ### 13. Ranking and learning state (Settled; on the phone)
-- M1: prior score + fixed field rotation.
+- M1: prior score + rotation over taxonomy-derived groups (config).
 - M3: per-subfield affinity (half-life ~1–2 months), rotation of field/type/source, ~20%
   exploration (slight lean to barely-met fields), empty-field fallback, spacing, why-picked tag.
 - Concept tracker (status new/learning/familiar, explanations reached, last seen, resets) and knowledge map (concept teaching levels from a
@@ -173,6 +173,7 @@ Starting values, kept in config (not code), each with its reason and what tunes 
 | Quick swipe-away | ~2 s | Glance vs read | Gesture tuning (M4) |
 | Unseen item expiry | ~90 days | No backlog | Design choice |
 | Card margin over recent reading | 1.5× | Don't run out daily | End-of-feed hits |
+| Journal subfields kept | S4's measured rates (#34) | Most journal volume is out-of-scope noise | Monthly re-measurement; per-venue list later |
 | Watch-list window, per field | set by S5 | Fields mature at different speeds | Signal build-up measurements, refreshed periodically |
 | Proven bar, per field | set by S5 | Enough independent evidence | Backtest against later outcomes |
 | Day-0 judge: repeats averaged (k), short-list size | set by S5 | Single judgements are noisy | Agreement with expert picks vs cost |

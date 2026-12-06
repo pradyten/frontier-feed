@@ -99,6 +99,10 @@ here is mainly a **junk filter**; survivors go on the watch list (§8) and becom
 their signals mature, or fresh picks only if the day-0 judge is confident.
 Its share follows curation density (larger for thin fields such as chips, space and robotics),
 starting near 25% of slots and tuned from usage.
+**Journals are narrowed by measurement** (S4, #34): only OpenAlex subfields whose measured qualify
+rate justifies the cost, plus the subfields thin rotation groups need for coverage (e.g. chips,
+space) even at low rates. The list is config, re-measured monthly from collected data; a per-venue
+list follows once several weeks of data exist.
 
 **Enrichment:** Semantic Scholar (influential citations, related papers, citation contexts,
 embeddings); OpenAlex (topics, metadata); Unpaywall (open-access full text); Crossref
@@ -171,6 +175,9 @@ Runs on the phone.
   get written.
 - **Coverage is fixed, not learned:** fields rotate on a schedule; the ranker only chooses within
   a field's turn. Item type and source also rotate.
+- **Rotation groups come from the taxonomy,** not a hand-written list: groups of OpenAlex
+  subfields and arXiv categories (config), covering everything in scope, with no catch-all
+  "Other" for in-scope work. A paper's group comes from its metadata, never from a model.
 - **Exploration slots:** about 20% of items chosen outside current affinities, leaning slightly
   toward fields the reader has barely met.
 - **Capped signals:** citations, recency and expert signals each have a ceiling.
@@ -205,7 +212,7 @@ Nightly batch job (Batch API), run from a private repository so its logs stay pr
 2. Merge duplicates (DOI, arXiv ID, OpenAlex ID; embeddings for near-duplicates from M3).
 3. Attach signals (commentary → paper via links, LLM fallback); classify criticism.
 4. Free filters: scope, interfaces rule, junk sources.
-5. **Junk filter:** Haiku triage on abstracts (related papers: decided after S4, #33). Drops the
+5. **Junk filter:** Haiku triage on abstracts, with a short prompt (no related papers: S4, #33). Drops the
    clearly trivial, untestable, off-scope or abstract-less, and flags hype. Field comes from
    metadata (arXiv category, OpenAlex topic), not from the model.
 6. **Day-0 judge (fresh picks):** on a short-list per field, with authors and affiliations hidden,
@@ -274,7 +281,9 @@ Figures: from arXiv HTML. Papers without HTML show the typeset key statement ins
 
 How many cards the cap pays for is measured, not assumed:
 - **Measured (T2, batch):** a Sonnet card with citations costs ~$0.023 at first attempt and
-  ~$0.045 including rewrites at T2's rewrite rate. Fixed costs: triage ~$3–4/month (estimate).
+  ~$0.045 including rewrites at T2's rewrite rate.
+- **Triage (measured, S4):** $0.000165 per paper. Estimate after narrowing journals and shortening
+  the junk-filter prompt: ~$5–7/month. Watch-list refreshes use free metadata.
 - **Estimate:** at cold start the cap pays for roughly 15–20 cards/day. Setting the evidence
   level in code and the new uncited-sentence rule should cut rewrites; V7 re-measures the cost
   per card and this section is updated.

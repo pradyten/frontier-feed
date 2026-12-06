@@ -5,6 +5,26 @@ anywhere else in the repo.
 
 ---
 
+## 2026-12-05: S4 outcomes: related papers, journal lane, fields from the taxonomy
+**Decision (from S4, #28):**
+- **Related papers (#33):** not used in M1's junk filter. They never moved a score by more than 1,
+  existed for only 47% of new papers, and added a slow Semantic Scholar dependency. Revisit only if
+  S5's day-0 judge needs them.
+- **Journal lane (#34):** narrowed by measurement. Keep the OpenAlex subfields with a worthwhile
+  measured qualify rate (S4: condensed matter 41%, AMO and optics 33%, high-energy 18%, electronic and
+  optical materials 13%, maths 12%), plus scope-needed subfields for thin groups (chips, space) for
+  coverage. Config, re-measured monthly; per-venue list once several weeks of data exist. Shorter
+  junk-filter prompt. Triage estimate: ~$5–7/month, down from ~$18.
+- **Fields:** rotation groups are derived from OpenAlex subfields and arXiv categories (config),
+  with no "Other" bucket for in-scope work. A paper's group comes from metadata.
+**Why:**
+- 37% of papers qualified under day-0 triage, so ranking has to come from elsewhere (proven lane).
+- Journals qualified at 7% against arXiv's 46%; broad engineering and energy at 0–3%.
+- "Other" was the largest field (35%) and held real in-scope areas (security, vision, optics, signal
+  processing, systems).
+- Model field labels flipped on 22% of repeats.
+**Also:** no CI runs on PRs yet; a basic test workflow joins #29.
+
 ## 2026-12-05: Selection: don't judge importance on day 0 (proven lane)
 **Decision:**
 - **Two kinds of frontier pick.**
