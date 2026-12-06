@@ -9,7 +9,12 @@ architecture, build order).
 ## Ingestion, filters, triage and prior score (spike S4, #28)
 
 Real M1 code in `backend/frontier_feed/`; the spike runner is `backend/spikes/s4_selection.py`.
-Results (volumes, owner marks) are in the S4 report on #28; this section records the engineering.
+Results (volumes, owner verdict) are in the S4 report on #28; this section records the engineering.
+
+**Superseded in part by DECISIONS 2026-12-05 (selection, proven lane):** the triage here scores
+importance on day 0 and takes the field from the model. In M1, firehose triage becomes mainly a
+junk filter, the field comes from metadata, and hype moves to the card stage. Ingestion, merge,
+free filters, the curated lane and the batch plumbing carry over; S5 sets the rest.
 
 ### Module layout
 | Module | Stage |
