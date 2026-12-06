@@ -5,6 +5,20 @@ anywhere else in the repo.
 
 ---
 
+## 2026-12-05: Card gate: fail on what blocks understanding; replace terms, don't explain them
+**Decision (#40, from V7's dev run):**
+- The gate hard-fails only on an unreadable hook (including any undefined term in the headline or
+  line), on what-and-why not conveyed, and on a slide over its word cap.
+- Other undefined terms become rewrite hints. The rewrite replaces unneeded terms (names of
+  baselines and models, notation, quantities the result doesn't need) with plain words, and explains
+  only the concepts the result needs (usually 2–3).
+- V7 reports cards per day affordable at the $25 cap; well under ~15 a day goes to the owner.
+**Why:** "no undefined term, or drop" failed 20/20 dev cards (median 16 field terms per card), and it
+conflicted with the concept budget. Rewrites tried to explain up to 9 concepts and overflowed the
+slides. Most such terms aren't concepts worth learning. Measured cost was $0.083 per paper all-in,
+with a third of it the Sonnet gate, which would afford only ~7–8 cards a day.
+**Replaces:** "a card with an undefined term or notation gets one rewrite, then is dropped" (§12).
+
 ## 2026-12-05: No more card ratings; quality is learned live
 **Decision:**
 - The owner isn't asked to rate cards or papers, in development or in use, unless a specific decision

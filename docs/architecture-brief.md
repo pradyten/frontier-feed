@@ -103,8 +103,10 @@ PaperScroll does arXiv HTML figure extraction and OpenAlex enrichment. Only vers
   the model doesn't write it.
 - **How many cards:** cold start = what the paced budget allows; afterwards items reached per
   day recently × margin (config, starting 1.5×), capped by pacing.
-- **Quality gate:** after the faithfulness check, hook and jargon checks by the gate model (the
-  cheapest that agrees with the Opus judge, chosen in V7); fail → one rewrite → fail again → drop.
+- **Quality gate:** after the faithfulness check, by the gate model (the cheapest that agrees with
+  the Opus judge, chosen in V7). Hard-fails: hook unreadable (incl. any undefined term in headline
+  or line), what-and-why not conveyed, a slide over its word cap. Other terms → rewrite hints
+  (replace with plain words, don't explain). Fail → one rewrite → fail again → drop.
 - **Claims vs evidence:** the gate also compares the paper's headline claims with its own results
   (full text); overclaimed → downgraded with a note on the card, or dropped.
 

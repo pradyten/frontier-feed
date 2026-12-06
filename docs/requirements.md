@@ -317,9 +317,13 @@ reasons. Reader profile is injected from `config/reader_profile.local.yaml` (nev
   they drop off, "explain this again", and quick swipe-aways. Prompt versions are compared by
   randomising per paper and measuring completion and drop-off inside entered carousels (a few
   weeks per comparison).
-- **Quality gate in the pipeline:** the hook and jargon checks run on every card, using the
-  cheapest model that agrees well enough with the Opus judge (chosen in V7, provisional). A card
-  with an undefined term or notation (in the headline especially) gets one rewrite, then is dropped.
+- **Quality gate in the pipeline:** runs on every card, using the cheapest model that agrees well
+  enough with the Opus judge (chosen in V7, provisional). It hard-fails only on what blocks
+  understanding: (a) the hook isn't readable before the card, including any undefined term or
+  notation in the headline or line; (b) the card doesn't convey what was found and why it matters;
+  (c) a slide over its word cap. Other undefined terms become rewrite hints: the rewrite **replaces
+  unneeded terms with plain words** and explains only the concepts the result needs. A failing card
+  gets one rewrite, then is dropped. Terms per card are logged as a metric.
 - Prompt optimisation tools (e.g. DSPy GEPA) may be used after M1, against live signals.
 - **Selection quality** is measured without relying on the reader's expertise: a backtest against
   later outcomes (field-normalised citations, expert commentary, top-venue acceptance), and
