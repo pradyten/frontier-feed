@@ -104,8 +104,10 @@ PaperScroll does arXiv HTML figure extraction and OpenAlex enrichment. Only vers
 - **How many cards:** cold start = what the paced budget allows; afterwards items reached per
   day recently × margin (config, starting 1.5×), capped by pacing.
 - **Quality gate:** after the faithfulness check, by the gate model (the cheapest that agrees with
-  the Opus judge, chosen in V7). Hard-fails: hook unreadable (incl. any undefined term in headline
-  or line), what-and-why not conveyed, a slide over its word cap. Other terms → rewrite hints
+  the Opus judge, chosen in V7); the hook (two lines) is checked by Opus. Hard-fails: hook
+  unreadable (incl. any undefined term in headline or line), what-and-why not conveyed, a slide that
+  wouldn't fit one screen. Word caps have a tolerance (config); beyond it the slide is trimmed with
+  citations kept and re-checked, not dropped. Other terms → rewrite hints
   (replace with plain words, don't explain). Fail → one rewrite → fail again → drop.
 - **Claims vs evidence:** the gate also compares the paper's headline claims with its own results
   (full text); overclaimed → downgraded with a note on the card, or dropped.
@@ -136,7 +138,8 @@ PaperScroll does arXiv HTML figure extraction and OpenAlex enrichment. Only vers
 ### 15. Nightly job, budget and run log (Settled)
 - GitHub Actions in a **private** repository that checks out this public code. Batch submit, poll,
   resume. Never print card text, gestures or the profile to logs.
-- Budget pacing toward the $25/month hard cap; console limit as backstop; cap events produce a
+- Budget pacing toward the $25/month hard cap: monthly, not daily, so unused budget carries over
+  within the month; a per-night ceiling (multiple of the even share, config); console limit as backstop; cap events produce a
   feed notice and a `needs-decision` issue.
 - Run log: counts per stage, failures, tokens, cost, nominating signal per shipped item.
 
@@ -175,6 +178,8 @@ Starting values, kept in config (not code), each with its reason and what tunes 
 | Quick swipe-away | ~2 s | Glance vs read | Gesture tuning (M4) |
 | Unseen item expiry | ~90 days | No backlog | Design choice |
 | Card margin over recent reading | 1.5× | Don't run out daily | End-of-feed hits |
+| Word-cap tolerance | +15% | A few words rarely changes whether a slide fits | On-phone fit measured in M1 |
+| Per-night spend ceiling | 3× the even daily share | Heavy days allowed; the month can't be emptied in one night | End-of-month shortfalls |
 | Journal subfields kept | S4's measured rates (#34) | Most journal volume is out-of-scope noise | Monthly re-measurement; per-venue list later |
 | Watch-list window, per field | set by S5 | Fields mature at different speeds | Signal build-up measurements, refreshed periodically |
 | Proven bar, per field | set by S5 | Enough independent evidence | Backtest against later outcomes |

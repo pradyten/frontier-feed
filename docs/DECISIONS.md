@@ -5,6 +5,25 @@ anywhere else in the repo.
 
 ---
 
+## 2026-12-06: Card gate repairs instead of dropping; budget is monthly, not daily
+**Decision (#43):**
+- **Hook check by Opus, on the hook only** (headline and line, about $0.003 a card). Haiku and Sonnet
+  agreed with Opus on hooks only about half the time, always on the strict side. Haiku still checks
+  "understood" (83% agreement).
+- **Word caps get a tolerance** (config, starting +15%). The owner doesn't mind a few extra words; the
+  caps exist only so a slide fits one screen. A slide beyond the tolerance is trimmed (citations kept,
+  the changed sentences re-checked), not dropped. The caps are tuned in M1 from on-phone fit.
+- **Budget pacing is monthly:** unused budget from light days carries over within the month, so heavy
+  reading days get more cards the next night. There's a per-night ceiling (config, starting 3× the
+  even share). Unread cards stay in the feed until they expire. The $25 monthly cap stays hard.
+- V7 re-scores the saved dev cards under these rules, reports measured cards per day, then runs the
+  held-out lock.
+**Why:** under the #40 rules only 3 of 20 cards survived (≈ 2 a day), though Opus passed 16 of 20.
+Drops came from slides a few words over and a near-random hook check, and each dropped card had
+already been paid for. Estimate with these rules: ≈ 10–12 cards a day.
+**Replaces:** hard word caps; Haiku or Sonnet as the hook check; "Opus never per card"; the
+15–20 cards/day estimate.
+
 ## 2026-12-05: Card gate: fail on what blocks understanding; replace terms, don't explain them
 **Decision (#40, from V7's dev run):**
 - The gate hard-fails only on an unreadable hook (including any undefined term in the headline or
