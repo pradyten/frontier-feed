@@ -335,7 +335,7 @@ def parse_card(raw: str) -> dict:
 
 # Word caps from the prompt (v5). Checked mechanically and shown on the card page.
 WORD_CAPS = {"headline": 15, "line": 35, "idea": 80, "how": 80, "result": 80}
-MAX_CONCEPTS = 2
+MAX_CONCEPTS = 3     # "the concepts the result needs, usually 2-3" (DECISIONS 2026-12-05); flagged above 3
 UNIT_RE = re.compile(r"\d\s*(?:[nμmck]m|[nμmp]s|[kMGT]?Hz|[kMGT]?eV|[nmp]?J|[mk]?W|m?K|ppb|ppm|dB|σ)\b")
 
 

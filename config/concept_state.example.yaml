@@ -1,0 +1,11 @@
+# Live concept state (requirements §7), the stub the card writer reads until M1 syncs it from the
+# phone. Copy to config/concept_state.local.yaml (gitignored: it describes what the reader knows).
+# A concept not listed is "new" and explained in full; the state starts empty.
+#
+# States: new -> full explanation; learning -> one-clause reminder; familiar -> not explained.
+concepts:
+  # graph theory: familiar
+  # neutrino oscillation: learning
+field_summary:
+  # The nightly per-field summary, added to the profile. Empty until there is reading.
+  # Quantum: "familiar with qubits; learning error correction; met anyons once"

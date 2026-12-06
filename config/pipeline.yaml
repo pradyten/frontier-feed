@@ -148,7 +148,28 @@ triage:
   # Subtracted from the prior score when the hype flag is set (hype is penalised, junk rejected).
   hype_penalty: 1.0
 
+# ---- Cards (requirements §8 steps 9-12; V7, #24) -------------------------------------------------
+cards:
+  prompt: card_v7.txt
+  # Writer: Sonnet at effort medium, as in M0/T2. Reason: at high, v5 cost ~3x per card for no
+  # judged gain (#10). Tuned by: live completion/drop-off comparisons (requirements §12).
+  model: claude-sonnet-5-5
+  effort: medium
+  max_tokens: 16000        # Sonnet 5.5 thinks by default and thinking counts against this cap
+  # Span check, uncited-sentence rule, concept picks and background matching.
+  checker_model: claude-haiku-5-5
+  # Quality gate (hook readable, no undefined term). Picked in V7 by agreement with the Opus judge
+  # (provisional, DECISIONS 2026-12-05). Tuned by: agreement re-checks, live drop-off on hooks.
+  gate_model: claude-sonnet-5-5
+  # Rewrites before a failing card is dropped. Reason: T2 took 1/10 -> 7/10 with one rewrite;
+  # a second costs another card for little gain. Tuned by: pass rate after the rewrite.
+  max_rewrites: 1
+
 # ---- Model prices (USD per million tokens, Batch API = 50% of list) -----------------------------
 # Haiku 5.5 list: $0.10 in / $0.50 out (prompts up to 100k tokens). Checked 2026-12-05.
 prices:
   claude-haiku-5-5: {input: 0.05, output: 0.25}
+  # List prices (Batch API halves them); from eval/ (T2, #19). Card checks run sync in the eval.
+  claude-sonnet-5-5-list: {input: 2.0, output: 10.0}
+  claude-haiku-5-5-list: {input: 0.10, output: 0.50}
+  claude-opus-5-5-list: {input: 4.0, output: 20.0}
