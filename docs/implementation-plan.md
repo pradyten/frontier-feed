@@ -6,6 +6,44 @@ architecture, build order).
 
 ---
 
+## Card stage (V7, #24)
+
+Real M1 code in `backend/frontier_feed/cards/`; `eval/v7_eval.py` runs it on the paper sets.
+
+| Module | Does |
+|---|---|
+| `extract.py` | S1 extractors (arXiv HTML, LaTeX source) moved from the spike; `key_sections` picks introduction, results (a results heading, else the body sections between introduction and conclusion, else the unheaded main text) and conclusion |
+| `context.py` | Concept picks (Haiku, "the concepts the result needs, usually 2–3", capped at 3) and Wikipedia lead sections, matched by Haiku and cached per concept (T1) |
+| `concept_state.py` | Reads the concept state stub `config/concept_state.local.yaml` (gitignored; example committed). new → full, learning → reminder, familiar → skip; unlisted = new |
+| `evidence.py` | Evidence level from metadata (journal ref, a non-arXiv DOI, a journal venue → peer-reviewed; else preprint) |
+| `documents.py` | Citations documents: paper key sections + abstract, metadata, commentary, one per background concept; fills the prompt's placeholders |
+| `parse.py` | Labelled lines → fields → sentences with their citations; `EXPLAINS` (concept @ slide) for the concept tracker; the JSON slide shape |
+| `checks.py` | Span check; uncited-sentence rule; quality gate; outcome and rewrite reasons |
+
+### Choices worth knowing
+- **Model calls are injected** (`ask(system, body, schema)`), so the checks are unit-tested
+  without the API, and the caller picks the model and counts tokens.
+- **Uncited-sentence rule:** the hook is one slide (headline + line). An uncited sentence is
+  checked against the de-duplicated citations of its slide's other sentences. If supported, it
+  takes them (marked `inherited`). Otherwise it is deleted, and so is a sentence on a slide with
+  no citations. A checked field left empty (e.g. a deleted headline) fails the card.
+- **Checker answers missing an item** are re-asked once, for the missing items only. An item still
+  missing fails the card (span check) or deletes the sentence (uncited rule). Unsure never passes.
+- **"Partial" passes the span check,** as in T2. Only "not supported" or "not checked" fail.
+- **The gate runs even when the faithfulness checks failed,** so a rewrite gets every reason at once.
+- **Gate checks (#40):**
+  - The gate fails a card on (a) a hook that isn't readable, or any undefined term in the
+    headline or line, or (b) a card that doesn't convey what was found and why.
+  - It sees the paper's metadata and abstract, as the judge does.
+  - Word caps are hard. They are checked in code from `cards.word_caps`.
+  - Undefined terms in the body are rewrite hints, and their count is logged per card. The
+    rewrite is told to cut them or replace them with plain words, and to explain only the
+    concepts the result needs.
+- **Gate model:** Haiku, provisional. On the dev set it agreed with Opus 83% on "understood"
+  against Sonnet's 32%, at 1/14 of the cost. Both models agree only 48% on the hook, and both
+  err on the strict side.
+- **Concept limit:** `cards_eval.py`'s limit check now flags more than 3 concepts (was 2).
+
 ## Ingestion, filters, triage and prior score (spike S4, #28)
 
 Real M1 code in `backend/frontier_feed/`; the spike runner is `backend/spikes/s4_selection.py`.
