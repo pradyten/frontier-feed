@@ -24,8 +24,9 @@ curiosity-driven breadth and learning, not industry news and not career needs.
   feedback. No time-maximising metrics, no scores or streaks, no social features, no
   notifications, no feed narrowing.
 - **Deep dives happen in Claude.** One tap hands a paper to the Claude app.
-- **No rating chores.** The reader is never asked to rate anything once the app is in use
-  (rating during development is fine).
+- **No rating chores.** The reader isn't asked to rate cards or papers, during development or in
+  use, unless a specific decision truly can't be made without it. Quality is learned from normal
+  reading.
 - **Personal tool.** Single user, phone only, no accounts. Nothing personal in the public repo.
 - **No hardcoding.** Numbers in this document (usually marked ~) are starting values kept in
   config, each with its reason and the signal that tunes it (table in `architecture-brief.md`,
@@ -307,18 +308,19 @@ reasons. Reader profile is injected from `config/reader_profile.local.yaml` (nev
 - **Judge:** Opus with yes/no criteria (gets what was found and why; hook readable before the card;
   jargon introduced only when needed and explained; no selling, limits stated). Pairwise
   comparisons run in both orders and count only if consistent. Runs in evaluation only.
-- **Calibration:** the judge is trusted once it agrees with ≥ ~80% of the owner's labels on
-  unseen cards; target 50–60 owner labels, collected as single-card ratings (one version per
-  paper) during development, mainly from V7's dev run.
-- **Paper sets:** dev (~20, used for iteration and labels), held-out (~20, only for lock
+- **No owner-label calibration.** The judge is used as is, for technical checks and regressions;
+  it isn't calibrated against owner ratings. Card quality is judged in use (see Live).
+- **Paper sets:** dev (~20, used for iteration), held-out (~20, only for lock
   decisions), retired (overused or already read). Across all fields, weighted to far fields,
   mixed types, with and without coverage.
-- **Live:** prompt versions are compared by randomising per paper and measuring completion and
-  drop-off inside entered carousels (a few weeks per comparison).
+- **Live (the main measure of card quality):** how far the reader gets through each card, where
+  they drop off, "explain this again", and quick swipe-aways. Prompt versions are compared by
+  randomising per paper and measuring completion and drop-off inside entered carousels (a few
+  weeks per comparison).
 - **Quality gate in the pipeline:** the hook and jargon checks run on every card, using the
-  cheapest model that agrees well enough with the calibrated Opus judge (chosen in V7). A card
+  cheapest model that agrees well enough with the Opus judge (chosen in V7, provisional). A card
   with an undefined term or notation (in the headline especially) gets one rewrite, then is dropped.
-- Prompt optimisation tools (e.g. DSPy GEPA) may be used against the calibrated judge, after M1.
+- Prompt optimisation tools (e.g. DSPy GEPA) may be used after M1, against live signals.
 - **Selection quality** is measured without relying on the reader's expertise: a backtest against
   later outcomes (field-normalised citations, expert commentary, top-venue acceptance), and
   agreement with independent expert picks with the curated label hidden. The reader judges

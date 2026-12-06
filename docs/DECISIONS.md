@@ -5,6 +5,24 @@ anywhere else in the repo.
 
 ---
 
+## 2026-12-05: No more card ratings; quality is learned live
+**Decision:**
+- The owner isn't asked to rate cards or papers, in development or in use, unless a specific decision
+  can't be made without it.
+- V7 is a technical check that confirms the assembled pipeline and locks the card approach:
+  parsing, citations, checks, gate, cost per card, no regressions on held-out papers.
+- The Opus judge is used without owner-label calibration. The gate model is picked by agreement
+  with Opus (provisional).
+- Card quality improves live, from reading signals: completion, drop-off, "explain this again",
+  quick swipe-aways.
+- The claims-vs-evidence check (2026-12-05, proven lane) becomes its own issue, required before
+  real cards reach the phone in M1.
+**Why:** the card approach was already locked (2026-12-04) to stop the churn, and the owner wants no
+rating chores. Ratings had crept back in through the "50–60 owner labels" calibration line, which
+contradicted that direction. Live signals reflect how the reader actually reads.
+**Replaces:** requirements §12's owner-label calibration; "owner single-card ratings" in V7;
+"rating during development is fine" in §1.
+
 ## 2026-12-05: S4 outcomes: related papers, journal lane, fields from the taxonomy
 **Decision (from S4, #28):**
 - **Related papers (#33):** not used in M1's junk filter. They never moved a score by more than 1,

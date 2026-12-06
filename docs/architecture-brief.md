@@ -25,7 +25,7 @@ switch on once S5 has set the windows and bars.
 | S3 (M4) | Maths rendering | Native on the phone (e.g. RaTeX, KaTeX-compatible) vs server-side SVG, on real paper equations | Correctness, speed, APK size |
 | T1 | Does concept background make far-field cards understood? | Done (#18): 3 yes, 3 partly (concepts never met: acceptable), 2 no (jargon) | Adopted, with the jargon gate and live concept state |
 | T2 | Citations line-format output | Done (#19): labelled lines parsed 10/10; 93% of factual sentences cited (~98% without the evidence-level sentence); 96% of cited sentences supported | Adopted, with the evidence level set in code and the uncited-sentence rule (component 10) |
-| V7 | Confirm and lock the card approach | v7 assembled from the locked approach; one dev-set run (gate + judge + owner single-card ratings), one held-out lock decision. Also picks the gate model: Haiku and Sonnet checked against the Opus judge | Gate pass rate, cost per card, owner labels and judge agreement, no regressions vs T1 |
+| V7 | Confirm and lock the card approach (technical check, no owner ratings) | v7 assembled from the locked approach; one dev-set run (parse, citations, checks, gate, judge), one held-out run, then lock. Also picks the gate model: Haiku and Sonnet checked against the Opus judge (provisional) | Parse and citation rates, gate pass rate, cost per card, no regressions vs T1 |
 | S5 | When does a paper's importance become visible? | Signal build-up over time per field on past months; backtest of the watch list against later outcomes; blind agreement of the day-0 judge with expert picks; judge setups (blinding, averaging, within-field comparison) compared | Window and bars per field, judge setup, enrichment of picks for papers that later mattered |
 | S4 | Does selection pick good papers? | One recent week through ingestion, free filters, Haiku triage and prior score; owner marks ~40 items (top 30 + 10 random rejects) interesting / meh / hype-or-junk, scores hidden | Share of interesting top picks, no hype at the top, rejects rightly rejected, per-field supply, daily volumes |
 
@@ -140,7 +140,7 @@ PaperScroll does arXiv HTML figure extraction and OpenAlex enrichment. Only vers
 
 ### 16. Evaluation (Settled)
 - Eval harness: dev / held-out / retired paper sets; Opus judge with yes/no criteria and both-order
-  pairwise; calibration against owner single-card labels; limit checks.
+  pairwise; no owner-label calibration; limit checks.
 - Live A/B: per-paper randomised prompt versions; completion and drop-off metrics.
 - Selection: backtest against later outcomes; blind agreement with expert picks (S5).
 
