@@ -18,7 +18,8 @@ Mockups (owner-only link): https://claude.ai/artifact/QgkhXh6nMoqkni5zLh8tNz
 ## Card slides
 
 1. **Hook:** key figure on a light tint of the field colour (or the typeset key statement), field
-   label, metadata line (venue · year · source), tags (evidence level, type, why-picked), headline,
+   label, metadata line (venue · year · source), tags (evidence level, type, why-picked: fresh or
+   proven, with the reason), headline,
    one-line consequence, action row (save, deep dive in Claude, open paper).
 2. **The idea**
 3. **How it works**

@@ -5,6 +5,39 @@ anywhere else in the repo.
 
 ---
 
+## 2026-12-05: Selection: don't judge importance on day 0 (proven lane)
+**Decision:**
+- **Two kinds of frontier pick.**
+  - **Fresh:** days old, only on strong day-0 evidence: an independent expert pick (curated tiers
+    1–4), or a confident, consistent day-0 judge.
+  - **Proven:** weeks old, entering once post-publication signals clear a bar.
+  - No fixed split between them; the ranker tunes the mix. The why-picked tag says which kind and why.
+- **Watch list:** every junk-filter survivor is kept for a per-field window and refreshed nightly
+  from free metadata (citations from other papers, influential citations, expert commentary, code
+  reuse, journal acceptance, criticism). It enters as soon as it clears the bar, else expires.
+  Windows and bars are tunable values set by measurement (S5), not chosen numbers.
+- **Firehose triage becomes mainly a junk filter.** Field comes from metadata, not the model.
+- **Day-0 judge setup:** authors and affiliations hidden; several judgements averaged; within-field
+  comparison; short-list only.
+- **Hype check moves to the card stage:** claims vs evidence on the full text; overclaimed →
+  downgraded with a note, or dropped.
+- **Selection is evaluated against later outcomes and blind agreement with experts,** not the
+  reader's expertise. The reader judges interest only.
+
+**Why:** the evidence (`docs/research/selection-quality.md`):
+- **Experts disagree on new papers:** two NeurIPS committees disagreed on 23% of papers.
+- **Single LLM quality scores are weak.** Averaging repeats roughly doubles their agreement with
+  experts. Comparison beats absolute scoring. LLM judges show prestige bias when authors are visible.
+- **Independent expert recommendation is the strongest early signal:** F1000 "exceptional" picks
+  land in the top 10% cited ~73% of the time.
+- **S4 matched this:** the hype flag and field labels were unstable on repeat, and the reader would
+  open most top picks, so interest-matching is not the hard part; quality is.
+- The goal is curiosity, not news, so a few weeks' delay costs little.
+
+**Replaces:** "Haiku triage … with related papers" as the importance judge; the single frontier
+type in requirements §3; hype judged from the abstract alone.
+**Next:** S5 (new issue) sets the windows, bars and judge setup.
+
 ## 2026-12-05: Alignment review (owner + product channel)
 A full review of goal, plan and directions after a long session. The goal and design hold; these
 changes follow.
