@@ -148,7 +148,43 @@ triage:
   # Subtracted from the prior score when the hype flag is set (hype is penalised, junk rejected).
   hype_penalty: 1.0
 
+# ---- Cards (requirements §8 steps 9-12; V7, #24) -------------------------------------------------
+cards:
+  prompt: card_v7.txt
+  # Writer: Sonnet at effort medium, as in M0/T2. Reason: at high, v5 cost ~3x per card for no
+  # judged gain (#10). Tuned by: live completion/drop-off comparisons (requirements §12).
+  model: claude-sonnet-5-5
+  effort: medium
+  max_tokens: 16000        # Sonnet 5.5 thinks by default and thinking counts against this cap
+  # Span check, uncited-sentence rule, concept picks and background matching.
+  checker_model: claude-haiku-5-5
+  # Quality gate, check (b) "understood" and the body-term hints. Picked in V7 by agreement with the Opus judge
+  # (provisional, DECISIONS 2026-12-05; V7 dev: Haiku 83% vs Sonnet 32% on "understood", hook 48% both).
+  # Tuned by: agreement re-checks, live drop-off on hooks.
+  gate_model: claude-haiku-5-5
+  # Concepts explained per card: "the concepts the result needs, usually 2-3" (DECISIONS 2026-12-05).
+  # Reason: one screen per slide can only teach so much. Tuned by: jargon failures, drop-off on
+  # concept slides (architecture brief, tunable values).
+  max_concepts: 3
+  # Rewrites before a failing card is dropped. Reason: T2 took 1/10 -> 7/10 with one rewrite;
+  # a second costs another card for little gain. Tuned by: pass rate after the rewrite.
+  max_rewrites: 1
+  # Word caps per slide (requirements §5: slides never scroll, sized to one phone screen).
+  # Tuned by: on-phone fit in M1 (#43).
+  word_caps: {headline: 15, line: 35, idea: 80, how: 80, result: 80}
+  # A slide may run this far over its cap (#43, starting +15%: the owner doesn't mind a few extra
+  # words). Beyond it, the slide is trimmed by the checker model, not failed. Tuned by: on-phone fit.
+  cap_tolerance: 0.15
+  # Hook check (headline + line only) by Opus (#43): Haiku and Sonnet agreed with the Opus judge on
+  # hooks ~48% of the time, always strict. Effort low: a two-line check. Tuned by: hook drop-off.
+  hook_model: claude-opus-5-5
+  hook_effort: low
+
 # ---- Model prices (USD per million tokens, Batch API = 50% of list) -----------------------------
 # Haiku 5.5 list: $0.10 in / $0.50 out (prompts up to 100k tokens). Checked 2026-12-05.
 prices:
   claude-haiku-5-5: {input: 0.05, output: 0.25}
+  # List prices (Batch API halves them); from eval/ (T2, #19). Card checks run sync in the eval.
+  claude-sonnet-5-5-list: {input: 2.0, output: 10.0}
+  claude-haiku-5-5-list: {input: 0.10, output: 0.50}
+  claude-opus-5-5-list: {input: 4.0, output: 20.0}

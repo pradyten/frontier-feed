@@ -71,7 +71,7 @@ OUT = HERE / "out"
 TEXT_DIR = OUT / "texts"
 LOCAL_PDFS = HERE / "papers"   # eval/papers/<id>.pdf overrides the source (gitignored)
 STATE_FILE = OUT / "state.json"
-PROMPT_FILE = ROOT / "prompts" / "card_v4.txt"   # the locked prompt; --prompt overrides
+PROMPT_FILE = ROOT / "prompts" / "card_v4.txt"   # the M0 prompt (v7, locked, runs via v7_eval.py); --prompt overrides
 SETS_FILE = HERE / "paper_sets.yaml"
 PAPER_SET = "m0"      # --set; m0 is the PAPERS list below, the others come from SETS_FILE
 def out_stem(effort: str) -> str:
@@ -335,7 +335,7 @@ def parse_card(raw: str) -> dict:
 
 # Word caps from the prompt (v5). Checked mechanically and shown on the card page.
 WORD_CAPS = {"headline": 15, "line": 35, "idea": 80, "how": 80, "result": 80}
-MAX_CONCEPTS = 2
+MAX_CONCEPTS = 3     # "the concepts the result needs, usually 2-3" (DECISIONS 2026-12-05); flagged above 3
 UNIT_RE = re.compile(r"\d\s*(?:[nμmck]m|[nμmp]s|[kMGT]?Hz|[kMGT]?eV|[nmp]?J|[mk]?W|m?K|ppb|ppm|dB|σ)\b")
 
 

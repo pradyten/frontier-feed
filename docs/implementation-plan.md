@@ -6,6 +6,62 @@ architecture, build order).
 
 ---
 
+## Card stage (V7, #24)
+
+Real M1 code in `backend/frontier_feed/cards/`; `eval/v7_eval.py` runs it on the paper sets.
+
+**Locked 2026-12-06 (#45).** Held-out: 16/20 kept, 1 of 595 sentences unsupported, $0.071 per kept
+card (≈ 8.4–9.4 cards/day at $25; ≈ 10–11 with the checks on the Batch API, estimated). The Opus
+judge preferred the unchecked T1 cards on stated limitations; that gap is #38's (cited limitations,
+plus a note when claims outrun evidence), required before cards reach the phone.
+- **M1 note:** run the trim, hook check and gate as batches in the nightly job (they ran
+  synchronously in the eval); it halves their cost and doesn't change which cards are kept.
+
+| Module | Does |
+|---|---|
+| `extract.py` | S1 extractors (arXiv HTML, LaTeX source) moved from the spike; `key_sections` picks introduction, results (a results heading, else the body sections between introduction and conclusion, else the unheaded main text) and conclusion |
+| `context.py` | Concept picks (Haiku, "the concepts the result needs, usually 2–3", capped at 3) and Wikipedia lead sections, matched by Haiku and cached per concept (T1) |
+| `concept_state.py` | Reads the concept state stub `config/concept_state.local.yaml` (gitignored; example committed). new → full, learning → reminder, familiar → skip; unlisted = new |
+| `evidence.py` | Evidence level from metadata (journal ref, a non-arXiv DOI, a journal venue → peer-reviewed; else preprint) |
+| `documents.py` | Citations documents: paper key sections + abstract, metadata, commentary, one per background concept; fills the prompt's placeholders |
+| `parse.py` | Labelled lines → fields → sentences with their citations; `EXPLAINS` (concept @ slide) for the concept tracker; the JSON slide shape |
+| `checks.py` | Span check; uncited-sentence rule; quality gate; outcome and rewrite reasons |
+
+### Choices worth knowing
+- **Model calls are injected** (`ask(system, body, schema)`), so the checks are unit-tested
+  without the API, and the caller picks the model and counts tokens.
+- **Uncited-sentence rule:** the hook is one slide (headline + line). An uncited sentence is
+  checked against the de-duplicated citations of its slide's other sentences. If supported, it
+  takes them (marked `inherited`). Otherwise it is deleted, and so is a sentence on a slide with
+  no citations. A checked field left empty (e.g. a deleted headline) fails the card.
+- **Checker answers missing an item** are re-asked once, for the missing items only. An item still
+  missing fails the card (span check) or deletes the sentence (uncited rule). Unsure never passes.
+- **"Partial" passes the span check,** as in T2. Only "not supported" or "not checked" fail.
+- **The gate runs even when the faithfulness checks failed,** so a rewrite gets every reason at once.
+- **Gate checks (#40, #43):**
+  - **(a) Hook:** Opus at effort low checks the headline and line only. It fails a hook the reader
+    can't follow, including one with an undefined term or notation in it. Haiku and Sonnet agreed
+    with the Opus judge on hooks only 48% of the time, always on the strict side.
+  - **(b) Understood:** Haiku checks whether the whole card conveys what was found and why. It
+    agreed with the Opus judge 83% of the time, against Sonnet's 32%, at 1/14 of the cost.
+  - Both checks see the paper's metadata and abstract, as the judge does.
+  - Undefined terms in the body are rewrite hints, and their count is logged per card. The
+    rewrite is told to cut them or replace them with plain words, and to explain only the
+    concepts the result needs.
+- **Word caps (#43):**
+  - A slide may run over its cap by `cards.cap_tolerance` (starting at +15%).
+  - Beyond that, Haiku trims the slide to its cap. It may only shorten or drop sentences, never
+    merge them, so each kept sentence keeps its own citations.
+  - Shortened sentences are span-checked again. One that fails goes back to its original text.
+  - Only a slide still over the tolerance after the trim fails the card.
+- **Budget pacing is monthly (#43; M1 pipeline work):**
+  - Each night's card budget is (cap − spent this month) ÷ nights left, so light days carry
+    over to heavy ones.
+  - A per-night ceiling (config, starting at 3× the even share) stops one night from spending
+    the month.
+  - Fixed costs (triage, checks) come out first; the rest decides how many cards are written.
+- **Concept limit:** `cards_eval.py`'s limit check now flags more than 3 concepts (was 2).
+
 ## Ingestion, filters, triage and prior score (spike S4, #28)
 
 Real M1 code in `backend/frontier_feed/`; the spike runner is `backend/spikes/s4_selection.py`.
