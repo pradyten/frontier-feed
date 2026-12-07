@@ -5,6 +5,24 @@ anywhere else in the repo.
 
 ---
 
+## 2026-12-07: Space slot = astrophysics and cosmology; junk filter scope checks
+**Decision (#54, PR #63):**
+- The small-slot space group is **Space, astrophysics and cosmology**: what's out there.
+  - **In:** black holes (incl. Hawking radiation), dark matter and dark energy, the expanding
+    universe, the early universe and CMB, gravitational waves, galaxies and stars, exoplanets,
+    planets and moons; theory as well as observation. Space missions count when the mission is the
+    story.
+  - **Out:** rocket and spacecraft engineering, telescope and detector engineering, space plasma
+    and heliophysics.
+  - Shares the ~15% slot with quantum.
+- **Junk filter v1 scope checks:** pharma and health (AI or ML is the core contribution), quantum
+  (quantum computing and information), and space as above. AI and ML has no scope check: it lets
+  through ~1% of non-technical essays rather than drop real technical papers.
+**Why:** the reader's interest in space is the science of what's out there, not rockets. Measured:
+the space group keeps 72% of arXiv papers, about 1,400 papers a week, about $0.60 a month of triage.
+The whole junk filter is about $3–4 a month.
+**Replaces:** "Space and aerospace: propulsion, spacecraft, instrumentation" in the small slot.
+
 ## 2026-12-06: Implementation plan approved; prompt evals stay out of CI
 **Decision (#5, #48):**
 - The implementation plan's outline was approved; `docs/implementation-plan.md` now holds the full
