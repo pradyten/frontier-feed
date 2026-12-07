@@ -42,10 +42,10 @@ def _fold(group: list[Candidate]) -> Candidate:
     out = Candidate(title=base.title, source=base.source)
     for c in group:
         for attr in ("title", "arxiv_id", "doi", "openalex_id", "abstract", "published", "venue",
-                     "work_type", "publisher"):
+                     "work_type", "publisher", "venue_type", "group"):
             if not getattr(out, attr) and getattr(c, attr):
                 setattr(out, attr, getattr(c, attr))
-        for attr in ("categories", "topics"):
+        for attr in ("categories", "topics", "topic_ids", "topic_subfields"):
             if not getattr(out, attr) and getattr(c, attr):
                 setattr(out, attr, list(getattr(c, attr)))
         out.in_firehose |= c.in_firehose

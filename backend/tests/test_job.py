@@ -182,11 +182,6 @@ def test_stage_that_always_raises_is_given_up(monkeypatch):
     assert run(js, "collect", deadline + timedelta(hours=5)) == ["no open nights"]
 
 
-def test_real_nights_refused_until_built():
-    with pytest.raises(SystemExit):
-        job.stages(MemoryStorage(), CFG, dry_run=False)
-
-
 # ---- ledger, meters, alerts -----------------------------------------------------------------
 def test_ledger_adds_runs_and_projects_minutes():
     js = jobstate.JobState(MemoryStorage())

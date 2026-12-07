@@ -136,6 +136,25 @@ logging helper refuses free text from card, profile or gesture objects (tested).
   - **Checksums:** boto3 1.44's default request checksums work with R2, so no
     `R2_CHECKSUMS=when_required` fallback is needed.
 
+**Built in #54 (focus fields, ingestion, junk filter):**
+- `groups.py`: a paper's group from its arXiv categories and OpenAlex topics, with the precedence
+  from section 13; everything matching no active group is dropped before any model call. Config
+  `fields.active` replaces the hand-written field list, its arXiv map and "Other" (S4's copy is
+  frozen in `backend/spikes/s4_legacy_fields.yaml`).
+- `ingest/openalex.py`: topics for arXiv papers by DOI (100 per list call); the group lanes and
+  medRxiv/bioRxiv (#50) as one OpenAlex filter each.
+- `junk.py` and `prompts/junk_v1.txt`: the junk filter, with the group's scope check.
+- `night.py`: the real `triage` stage on #53's stage machine. Submission is claimed before sending
+  (create-only put), so a lost save can't send a night twice; a stage may now answer `WAIT` (it
+  stays pending until the next run). Real nights run triage, then a placeholder cards stage until
+  #57, then publish an empty bundle. The workflows still run `--dry-run`.
+- `cards/evidence.py`: medRxiv and bioRxiv mint their own DOIs; a repository source now means
+  preprint (it was tagged peer-reviewed).
+- **The nightly windows (measured 2026-12-07):** OpenAlex's created-date filter needs a paid plan
+  (HTTP 403), so the journal lane and preprints use a 14-day publication-date look-back and the
+  seen list stops repeats. arXiv: the last 3 OAI datestamp days (a missed night is caught up),
+  papers still at v1 only. A paper counts as seen once it has a verdict, so failed requests retry.
+
 | Public (this repo) | Private (job repo) |
 |---|---|
 | All code, prompts, `config/pipeline.yaml`, example configs, tests | `.github/workflows/nightly.yml` (submit and collect crons) |
@@ -274,7 +293,12 @@ job/                         job only; the phone has no access
   nights/YYYY-MM-DD.json     per-night stage machine (built in #53)
   ledger/YYYY-MM.json        the month: R2 operations and stored bytes, Actions minutes, spend (#53)
   runlog/YYYY-MM.json        one record per run: stage events, minutes, R2 operations (#53)
-  (watch list, seen items)   storage decided in #55
+  nights/YYYY-MM-DD/         the night's working files (#54): candidates.json (sent to the junk
+                             filter), triage-claim.json (batch id, claimed before sending),
+                             survivors.json (kept papers with group, item type, hype flag)
+  seen.json                  paper key → night first sent to the junk filter, kept 45 days (#54;
+                             #55 may fold it into the watch-list store)
+  (watch list)               storage decided in #55
   backup/                    weekly copies of sync/ snapshots and gesture segments
 ```
 
@@ -562,7 +586,7 @@ cases.
 | Scheduled workflow not fired | The watchdog run raises an issue (section 9) |
 | Actions minutes run out (no payment method → blocked, never billed) | Designed for ≤ 1,500 a month; measured per run; alert at a 1,300 projection; cut polling, then sparser collect runs (section 2) |
 | R2 free tier exceeded | The job meters operations and storage; alert at 50% of a limit (section 4) |
-| Thin supply in the space and aerospace slot | Measured ≈ 75 matching journal papers and ≈ 10 arXiv papers a week (section 13). The empty-field fallback fills its turn; the run log counts how often |
+| Thin supply in the small slot | No longer expected for space: astrophysics and cosmology gives ≈ 730 arXiv and ≈ 700 journal papers a week (measured, section 13). The empty-field fallback still fills a turn if a group runs dry; the run log counts how often |
 | The phone's storage credentials leak | Two bucket-scoped tokens, revocable, 1-year expiry, never in the APK; weekly backups out of the phone's reach (Q2) |
 | Watch list grows large | Refresh in bulk: OpenAlex `|` filters of up to 100 IDs (verified), each list call metered at $0.10 per 1,000 against the free daily allowance (S4 code); Semantic Scholar batch lookups; rows expire at the window |
 | Wikipedia licence (CC BY-SA) on background text | Background citations carry title and URL; the source sheet shows them |
@@ -612,13 +636,15 @@ candidate to one active group, or drops it if it matches none:
 | AI and ML (⅓ of the main share) | cs.LG, cs.AI, cs.CL, cs.CV, stat.ML, cs.NE, cs.MA, cs.IR | Subfields Artificial Intelligence (1702), Computer Vision and Pattern Recognition (1707) |
 | Robotics and self-driving (⅓) | cs.RO | Robotics topics (e.g. T10653 Robot Manipulation and Learning, T10586 Robotic Path Planning) and T11099 Autonomous Vehicle Technology |
 | AI in pharma and health (⅓) | q-bio (BM, QM, GN, MN, TO, CB) or physics.med-ph, **together with** an AI category above. Not eess.IV: it's general image processing, so it would pull ordinary vision papers out of AI and ML | Subfields Health Informatics (2718), Radiology (2741), Drug Discovery (3002), Pharmaceutical Science (3003), Pharmacology (3004), Biomedical Engineering (2204), **with** a topic in subfield 1702 or 1707 |
-| Space and aerospace (part of the ~15% slot) | physics.space-ph, astro-ph.IM | Spacecraft and propulsion topics (e.g. T11082, T12449, T12513, T11701) |
+| Space, astrophysics and cosmology (part of the ~15% slot; scope changed on PR #63) | astro-ph.CO, astro-ph.HE, astro-ph.GA, astro-ph.SR, astro-ph.EP, gr-qc (hep-th only when cross-listed into those) | Subfield Astronomy and Astrophysics (3103); topics T10025 Black Holes and Theoretical Physics, T11090 Dark Matter and Cosmic Phenomena, T10325 Astro and Planetary Science, T10406 Planetary Science and Exploration |
 | Quantum (part of the ~15% slot) | quant-ph | Topics T10682 Quantum Computing Algorithms and Architecture, T10020 Quantum Information and Cryptography |
 
 - **Precedence**, when a paper matches several groups: pharma and health → robotics → quantum →
   space → AI and ML. The more specific group wins, so an ML paper on drug discovery lands in
   pharma and health. An arXiv paper also gets its OpenAlex topics, so a cs.LG health paper with no
-  q-bio cross-list still reaches pharma and health.
+  q-bio cross-list still reaches pharma and health. The health signal may be any of a paper's OpenAlex topics
+  (#54), so an AI-primary journal article with a secondary health topic also moves to pharma and
+  health; the journal lane's fetch still asks for a health primary topic.
 - **"AI or ML is the core contribution"** can't be read from metadata. Metadata makes the paper a
   candidate, and the junk filter checks the rule as a scope check, as it already does for the
   interfaces rule. The group still comes from metadata.
@@ -629,9 +655,12 @@ candidate to one active group, or drops it if it matches none:
   replaced by the per-group subfields and topics above. All IDs are in config with their source
   (api.openalex.org, checked 2026-12-06).
 - **Quantum and space get the same scope check.** quant-ph also holds foundations and quantum
-  optics, but the scope is "quantum computing and information". physics.space-ph is mostly space
-  plasma and heliophysics, and astro-ph.IM is astronomy instrumentation, but the scope is
-  "propulsion, spacecraft, instrumentation". The junk filter checks both, like pharma and health.
+  optics, but the scope is "quantum computing and information". The space group is astrophysics
+  and cosmology (product decision on PR #63): astro-ph and gr-qc also hold formal gravity, plasma
+  and instrument papers, and the check keeps what's out there and how it works (black holes, dark
+  matter and energy, cosmic expansion, the CMB, gravitational waves, galaxies, stars, exoplanets,
+  planets and moons, mission discoveries; theory too), and drops spacecraft and instrument
+  engineering, space plasma and heliophysics. The junk filter checks both, like pharma and health.
   The group still comes from metadata.
 
 **Volumes (measured, OpenAlex counts for 16–22 Nov 2026, $0.025 of the free allowance):**
@@ -642,7 +671,8 @@ candidate to one active group, or drops it if it matches none:
 | Robotics and self-driving (topics above) | 485 | 206 |
 | AI in pharma and health | 58–83 (health subfield + AI topic, or the reverse) | 279 (+250 the other way round, mostly already counted in AI and ML) |
 | Quantum (topics above) | 275 | 172 |
-| Space and aerospace (topics above) | 10 | 74 |
+| Space and aerospace (old scope, replaced on PR #63) | 10 | 74 |
+| Space, astrophysics and cosmology (PR #63, measured) | 728 (S4's week, by category) | 697 (OpenAlex count) |
 | **Active total, de-duplicated** | **≈ 2,800** | **≈ 3,000** |
 
 - **The rows overlap,** so they add up to more than the total. Some robotics topics sit in the AI
@@ -657,9 +687,19 @@ candidate to one active group, or drops it if it matches none:
 - arXiv's own category counts weren't measured: the arXiv API rate-limited the counting script
   (HTTP 429). M1a's first nights measure them from the OAI-PMH harvest; section 7 allows for
   up to ≈ 4,000 arXiv papers a week.
+- **#54 re-measured on S4's triaged week with `groups.py` (measured):** the active groups hold
+  4,479 of S4's 9,070 arXiv papers (49%), more than the ≈ 2,800 above, because cross-listed
+  categories count too. AI and ML 2,917, robotics 651, quantum 543, pharma and health 261, space
+  107. Pharma and health is broader than the 58–83 above: an AI paper with a health topic anywhere
+  in its OpenAlex topics qualifies, and the scope check then drops about a third of the group. At
+  ≈ $0.0001 a paper (measured in the #54 eval), arXiv plus the journal lane (≈ 7,500 a week)
+  is ≈ $3 a month of junk filtering (estimated). After the space change on PR #63 the space group
+  is 728 arXiv and 697 journal papers a week (measured), adding ≈ $0.6 a month (estimated).
+- **Abstracts:** 98 of 279 pharma-and-health journal articles that week had no abstract in OpenAlex
+  (35%, measured), so they're dropped for free. Publisher abstract sources are a later question.
 
 **Sources for AI in pharma and health:**
-- **arXiv:** q-bio, physics.med-ph and eess.IV papers cross-listed with an AI category, plus
+- **arXiv:** q-bio and physics.med-ph papers cross-listed with an AI category (not eess.IV, see the table), plus
   AI-category papers whose OpenAlex topics are in a health subfield.
 - **Journals:** the OpenAlex filter above covers medical-AI journals without a hand-written list.
   The top venues that week were mostly broad or clinical journals, e.g. Scientific Reports, Journal of

@@ -45,6 +45,11 @@ class Stage(Protocol):
         """True when the submitted batch has ended and its results are processed (counts set)."""
 
 
+# A stage's start() may return WAIT: it can't start yet (e.g. another run is mid-submission), so the
+# stage stays pending and the night waits for the next run.
+WAIT = "__wait__"
+
+
 def night_key(night: str) -> str:
     return f"nights/{night}.json"
 
@@ -84,6 +89,9 @@ def _step(st: dict, handler: Stage, night: dict, now: datetime, past_deadline: b
         return True
     if st["status"] == "pending":
         batch = handler.start(night, st, now)
+        if batch == WAIT:
+            events.append(f"{st['name']}: waiting")
+            return False
         if batch is None:
             st.update(status="done", done_at=iso(now))
             events.append(f"{st['name']}: done")

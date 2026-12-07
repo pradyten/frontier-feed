@@ -2,78 +2,110 @@
 # Every number here is a starting value (requirements §1 "No hardcoding"): each has its reason and
 # what tunes it. Change values here, not in code.
 
-# ---- Fields --------------------------------------------------------------------------------------
-# The rotation fields are the field colours in docs/design.md. "other" holds in-scope work that none
-# of them covers (e.g. systems, graphics, telecom/signal processing, optics); S4 reports its volume.
+# ---- Fields (focus fields, #54) -------------------------------------------------------------------
 fields:
-  - AI and ML
-  - Theory of computation
-  - Quantum
-  - Condensed matter
-  - Astrophysics
-  - High-energy physics
-  - Pure maths
-  - Applied maths
-  - Chips
-  - Robotics and self-driving
-  - Space and aerospace
-  - Interfaces
-  - Other
-
-# arXiv category -> field, before triage (triage assigns the final field). Longest prefix wins.
-arxiv_field_map:
-  cs.AI: AI and ML
-  cs.LG: AI and ML
-  cs.CL: AI and ML
-  cs.CV: AI and ML
-  cs.NE: AI and ML
-  cs.IR: AI and ML
-  cs.MA: AI and ML
-  stat.ML: AI and ML
-  cs.CC: Theory of computation
-  cs.DS: Theory of computation
-  cs.LO: Theory of computation
-  cs.FL: Theory of computation
-  cs.GT: Theory of computation
-  cs.CG: Theory of computation
-  cs.DM: Theory of computation
-  quant-ph: Quantum
-  cond-mat: Condensed matter
-  astro-ph: Astrophysics
-  gr-qc: Astrophysics
-  hep-: High-energy physics
-  nucl-: High-energy physics
-  math.NA: Applied maths
-  math.OC: Applied maths
-  math.PR: Applied maths
-  math.ST: Applied maths
-  math.AP: Applied maths
-  math.DS: Applied maths
-  math.IT: Applied maths
-  math.MP: Applied maths
-  math-ph: Applied maths
-  nlin: Applied maths
-  cs.NA: Applied maths
-  math: Pure maths
-  cs.AR: Chips
-  cs.ET: Chips
-  cs.RO: Robotics and self-driving
-  physics.space-ph: Space and aerospace
-  q-bio: Interfaces
-  physics.bio-ph: Interfaces
-  physics.chem-ph: Interfaces
+  # Focus fields (DECISIONS 2026-12-06; plan section 13). A paper's group comes from metadata only
+  # (groups.py), never from a model. Shares are the reader's to change: three equal main shares and
+  # a ~15% slot for space and quantum (phone rotation reads them from app-config.json).
+  # OpenAlex IDs: api.openalex.org /subfields and /topics, checked 2026-12-07.
+  # A group matches when its first condition holds (an arXiv category, or its OpenAlex
+  # primary_subfields / primary_topics / any_topic_subfields) AND, if `with` is given, the paper
+  # also has one of `with`'s arXiv categories or a topic in one of its subfields.
+  # scope_check: the junk filter checks this scope (metadata can't); groups without one aren't checked.
+  precedence: [pharma_health, robotics, quantum, space, ai_ml]   # the more specific group wins
+  active:
+    ai_ml:
+      name: AI and ML
+      share: 0.283
+      arxiv: [cs.LG, cs.AI, cs.CL, cs.CV, stat.ML, cs.NE, cs.MA, cs.IR]
+      primary_subfields: ["1702", "1707"]   # Artificial Intelligence; Computer Vision and Pattern Recognition
+      # No scope check: tried in the #54 eval (run 2), it dropped clearly technical AI papers
+      # (learning theory, video-LLM methods) to catch about 1% non-technical essays.
+    robotics:
+      name: Robotics and self-driving
+      share: 0.283
+      arxiv: [cs.RO]
+      primary_topics:
+        - T10653   # Robot Manipulation and Learning
+        - T10586   # Robotic Path Planning Algorithms
+        - T10462   # Reinforcement Learning in Robotics
+        - T10571   # Robotic Mechanisms and Dynamics
+        - T10191   # Robotics and Sensor-Based Localization
+        - T10879   # Robotic Locomotion and Control
+        - T11615   # Control and Dynamics of Mobile Robots
+        - T13382   # Robotics and Automated Systems
+        - T10868   # Soft Robotics and Applications
+        - T11099   # Autonomous Vehicle Technology and Safety
+    pharma_health:
+      name: AI in pharma and health
+      share: 0.283
+      # Not eess.IV: general image processing would pull ordinary vision papers out of AI and ML.
+      arxiv: [q-bio.BM, q-bio.QM, q-bio.GN, q-bio.MN, q-bio.TO, q-bio.CB, physics.med-ph]
+      any_topic_subfields:
+        - "2718"   # Health Informatics
+        - "2741"   # Radiology, Nuclear Medicine and Imaging
+        - "3002"   # Drug Discovery
+        - "3003"   # Pharmaceutical Science
+        - "3004"   # Pharmacology
+        - "2204"   # Biomedical Engineering
+      with:
+        arxiv: [cs.LG, cs.AI, cs.CL, cs.CV, stat.ML, cs.NE, cs.MA, cs.IR]
+        topic_subfields: ["1702", "1707"]
+      preprints: true     # medRxiv and bioRxiv through OpenAlex (#50, option 1)
+      scope_check: >-
+        AI or machine learning is the paper's own core contribution (a method, model, system,
+        evaluation or dataset), applied to drug discovery, clinical or health data, medical imaging
+        or medicine. Out: biology or medicine that merely uses ML as a tool; AI work with no health
+        application; surveys of attitudes to AI, commentary and policy pieces.
+    space:
+      # Product decision on PR #63 (owner agreed): astrophysics and cosmology, what's out there;
+      # not spacecraft or instrument engineering. hep-th counts only when cross-listed into
+      # astro-ph or gr-qc, which the categories below already catch.
+      name: Space, astrophysics and cosmology
+      share: 0.075
+      arxiv: [astro-ph.CO, astro-ph.HE, astro-ph.GA, astro-ph.SR, astro-ph.EP, gr-qc]
+      primary_subfields: ["3103"]   # Astronomy and Astrophysics
+      primary_topics:
+        - T10025   # Black Holes and Theoretical Physics (subfield 3106)
+        - T11090   # Dark Matter and Cosmic Phenomena (subfield 3106)
+        - T10325   # Astro and Planetary Science (subfield 1912)
+        - T10406   # Planetary Science and Exploration (subfield 1912)
+      scope_check: >-
+        Astrophysics and cosmology: what's out there and how it works. For example black holes
+        (including Hawking radiation and their thermodynamics), dark matter and dark energy, the
+        expansion of the universe and the Hubble tension, the cosmic microwave background and the
+        early universe, gravitational waves, galaxies and stars, exoplanets, planets and moons, and
+        discoveries from space missions and telescopes. Theory counts as well as observation. A
+        space mission itself is in when the mission is the story. Out: rocket and spacecraft
+        engineering, telescope and detector engineering or calibration, pure instrumentation, and
+        space plasma or heliophysics.
+    quantum:
+      name: Quantum
+      share: 0.075
+      arxiv: [quant-ph]
+      primary_topics:
+        - T10682   # Quantum Computing Algorithms and Architecture
+        - T10020   # Quantum Information and Cryptography
+      scope_check: >-
+        Quantum computing and quantum information, broadly: for example algorithms, software and
+        compilers, benchmarks, qubit hardware and control, error correction, cryptography,
+        communication, and quantum-information theory such as entanglement. Out: foundations of
+        quantum mechanics, and particle, molecular or optical physics with no computing or
+        information angle.
+  # Paused: not fetched (anything matching no active group is dropped before any LLM call).
+  paused: [Theory of computation, Condensed matter, Astrophysics, High-energy physics, Pure maths,
+           Applied maths, Chips]
+  # Preprint servers for groups with `preprints: true` (OpenAlex source IDs, checked 2026-12-07).
+  preprint_sources:
+    S3005729997: medRxiv
+    S4306402567: bioRxiv
 
 # ---- Scope (free filters, requirements §2) ------------------------------------------------------
 scope:
   # arXiv archives harvested for the firehose (OAI-PMH sets).
-  arxiv_sets: [cs, math, physics, eess]
-  # Primary categories outside scope. Such a paper stays only if cross-listed into scope, and then
-  # it's an interfaces candidate that triage must confirm (core idea computational/physical/maths).
-  arxiv_out_of_scope_primary: [q-bio, q-fin, econ]
-  # OpenAlex fields harvested for the journal lane (ids from api.openalex.org/fields, 2026-12-05):
-  # Computer Science 17, Physics and Astronomy 31, Mathematics 26, Engineering 22, Energy 21,
-  # Materials Science 25. Tuned by: S4 qualify rates per field/subfield (#34).
-  openalex_fields: ["17", "31", "26", "22", "21", "25"]
+  # math is paused (plan section 13); q-bio and stat hold pharma-and-health and stat.ML papers.
+  # What's harvested here but matches no active group is dropped by groups.py before triage.
+  arxiv_sets: [cs, physics, eess, q-bio, stat]
   # Publishers or venues never accepted (paper mills, predatory). Start small; grows from triage junk
   # flags and Retraction Watch data.
   publisher_blocklist: []
@@ -147,6 +179,24 @@ triage:
   reject_below: 3.0
   # Subtracted from the prior score when the hype flag is set (hype is penalised, junk rejected).
   hype_penalty: 1.0
+
+# ---- Junk filter (requirements §8 step 5; #54) ---------------------------------------------------
+# Haiku on the abstract, short prompt, no related papers (#33). Drops junk and off-scope papers and
+# flags hype; never assigns a field (groups.py does, from metadata).
+junk_filter:
+  model: claude-haiku-5-5
+  effort: low               # a classification; low effort keeps thinking tokens small
+  max_tokens: 2048
+  prompt: junk_v1.txt
+  # Fewer than 40 characters of abstract: dropped for free, before any model call.
+  drop_without_abstract: true
+  # Nightly look-back for the journal lane and preprints, by publication date: OpenAlex's
+  # created-date filter needs a paid plan (measured 2026-12-07: HTTP 403 "Plan upgrade required"),
+  # and journals are indexed late. The seen list (job bucket) stops a paper being triaged twice.
+  journal_lookback_days: 14
+  # arXiv OAI datestamp days harvested each night (a missed night is caught up; seen drops repeats)
+  arxiv_stamp_days: 3
+  seen_keep_days: 45        # longer than the look-back, so nothing in the window is forgotten
 
 # ---- Cards (requirements §8 steps 9-12; V7, #24) -------------------------------------------------
 cards:

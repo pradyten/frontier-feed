@@ -47,6 +47,12 @@ class Candidate:
     venue: str = ""
     categories: list[str] = field(default_factory=list)   # arXiv categories, primary first
     topics: list[str] = field(default_factory=list)       # OpenAlex field / subfield names
+    # OpenAlex topics (#54): ids like "T10653" and their subfield ids like "1702", primary first
+    topic_ids: list[str] = field(default_factory=list)
+    topic_subfields: list[str] = field(default_factory=list)
+    venue_type: str = ""                 # OpenAlex source type: journal, repository ...
+    versions: int = 1                    # arXiv versions (a nightly harvest keeps v1-only papers)
+    group: str = ""                      # focus-field group from metadata (groups.py), "" = none
     work_type: str = ""                  # article, review, preprint ...
     in_firehose: bool = False            # came from the arXiv / journal harvest
     signals: list[Signal] = field(default_factory=list)

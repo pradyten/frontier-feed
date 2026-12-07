@@ -56,10 +56,30 @@ def http(offline: bool = False) -> Http:
     return Http(cache_dir=CACHE, min_interval=INTERVALS, offline=offline)
 
 
+def legacy_config(cfg: dict) -> dict:
+    """S4 ran with the hand-written field list and its arXiv map, which #54 replaced with the
+    focus-field groups; they're frozen in s4_legacy_fields.yaml so this spike still re-runs."""
+    import yaml
+    leg = yaml.safe_load((Path(__file__).with_name("s4_legacy_fields.yaml")).read_text(encoding="utf-8"))
+    return {**cfg, "fields": leg["legacy_fields"], "arxiv_field_map": leg["legacy_arxiv_field_map"],
+            "scope": {**cfg["scope"], **leg["legacy_scope"]}}
+
+
+def arxiv_field(categories: list[str], cfg: dict) -> str:
+    """Field for an arXiv paper from its primary category (longest matching prefix)."""
+    if not categories:
+        return "Other"
+    best, best_len = "Other", -1
+    for prefix, fld in cfg["arxiv_field_map"].items():
+        if categories[0].startswith(prefix) and len(prefix) > best_len:
+            best, best_len = fld, len(prefix)
+    return best
+
+
 def pre_field(c: Candidate, cfg: dict) -> str:
     """Field before triage: arXiv category map; journal items by OpenAlex field."""
     if c.categories:
-        return cfgmod.arxiv_field(c.categories, cfg)
+        return arxiv_field(c.categories, cfg)
     if c.topics:
         return "journal: " + c.topics[0]
     return "unknown"
@@ -583,7 +603,7 @@ def main(argv=None):
                                   logging.FileHandler(OUT / "run.log", encoding="utf-8")])
     # httpx logs full request URLs at INFO, which would include API keys: keep it quiet.
     logging.getLogger("httpx").setLevel(logging.WARNING)
-    cfg = cfgmod.load()
+    cfg = legacy_config(cfgmod.load())
     {"ingest": cmd_ingest, "related": cmd_related, "triage": cmd_triage,
      "review": cmd_review, "report": cmd_report}[a.cmd](a, cfg)
 
