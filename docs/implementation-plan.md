@@ -586,7 +586,7 @@ cases.
 | Scheduled workflow not fired | The watchdog run raises an issue (section 9) |
 | Actions minutes run out (no payment method → blocked, never billed) | Designed for ≤ 1,500 a month; measured per run; alert at a 1,300 projection; cut polling, then sparser collect runs (section 2) |
 | R2 free tier exceeded | The job meters operations and storage; alert at 50% of a limit (section 4) |
-| Thin supply in the space and aerospace slot | Measured ≈ 75 matching journal papers and ≈ 10 arXiv papers a week (section 13). The empty-field fallback fills its turn; the run log counts how often |
+| Thin supply in the small slot | No longer expected for space: astrophysics and cosmology gives ≈ 730 arXiv and ≈ 700 journal papers a week (measured, section 13). The empty-field fallback still fills a turn if a group runs dry; the run log counts how often |
 | The phone's storage credentials leak | Two bucket-scoped tokens, revocable, 1-year expiry, never in the APK; weekly backups out of the phone's reach (Q2) |
 | Watch list grows large | Refresh in bulk: OpenAlex `|` filters of up to 100 IDs (verified), each list call metered at $0.10 per 1,000 against the free daily allowance (S4 code); Semantic Scholar batch lookups; rows expire at the window |
 | Wikipedia licence (CC BY-SA) on background text | Background citations carry title and URL; the source sheet shows them |
@@ -636,7 +636,7 @@ candidate to one active group, or drops it if it matches none:
 | AI and ML (⅓ of the main share) | cs.LG, cs.AI, cs.CL, cs.CV, stat.ML, cs.NE, cs.MA, cs.IR | Subfields Artificial Intelligence (1702), Computer Vision and Pattern Recognition (1707) |
 | Robotics and self-driving (⅓) | cs.RO | Robotics topics (e.g. T10653 Robot Manipulation and Learning, T10586 Robotic Path Planning) and T11099 Autonomous Vehicle Technology |
 | AI in pharma and health (⅓) | q-bio (BM, QM, GN, MN, TO, CB) or physics.med-ph, **together with** an AI category above. Not eess.IV: it's general image processing, so it would pull ordinary vision papers out of AI and ML | Subfields Health Informatics (2718), Radiology (2741), Drug Discovery (3002), Pharmaceutical Science (3003), Pharmacology (3004), Biomedical Engineering (2204), **with** a topic in subfield 1702 or 1707 |
-| Space and aerospace (part of the ~15% slot) | physics.space-ph, astro-ph.IM | Spacecraft and propulsion topics (e.g. T11082, T12449, T12513, T11701) |
+| Space, astrophysics and cosmology (part of the ~15% slot; scope changed on PR #63) | astro-ph.CO, astro-ph.HE, astro-ph.GA, astro-ph.SR, astro-ph.EP, gr-qc (hep-th only when cross-listed into those) | Subfield Astronomy and Astrophysics (3103); topics T10025 Black Holes and Theoretical Physics, T11090 Dark Matter and Cosmic Phenomena, T10325 Astro and Planetary Science, T10406 Planetary Science and Exploration |
 | Quantum (part of the ~15% slot) | quant-ph | Topics T10682 Quantum Computing Algorithms and Architecture, T10020 Quantum Information and Cryptography |
 
 - **Precedence**, when a paper matches several groups: pharma and health → robotics → quantum →
@@ -655,9 +655,12 @@ candidate to one active group, or drops it if it matches none:
   replaced by the per-group subfields and topics above. All IDs are in config with their source
   (api.openalex.org, checked 2026-12-06).
 - **Quantum and space get the same scope check.** quant-ph also holds foundations and quantum
-  optics, but the scope is "quantum computing and information". physics.space-ph is mostly space
-  plasma and heliophysics, and astro-ph.IM is astronomy instrumentation, but the scope is
-  "propulsion, spacecraft, instrumentation". The junk filter checks both, like pharma and health.
+  optics, but the scope is "quantum computing and information". The space group is astrophysics
+  and cosmology (product decision on PR #63): astro-ph and gr-qc also hold formal gravity, plasma
+  and instrument papers, and the check keeps what's out there and how it works (black holes, dark
+  matter and energy, cosmic expansion, the CMB, gravitational waves, galaxies, stars, exoplanets,
+  planets and moons, mission discoveries; theory too), and drops spacecraft and instrument
+  engineering, space plasma and heliophysics. The junk filter checks both, like pharma and health.
   The group still comes from metadata.
 
 **Volumes (measured, OpenAlex counts for 16–22 Nov 2026, $0.025 of the free allowance):**
@@ -668,7 +671,8 @@ candidate to one active group, or drops it if it matches none:
 | Robotics and self-driving (topics above) | 485 | 206 |
 | AI in pharma and health | 58–83 (health subfield + AI topic, or the reverse) | 279 (+250 the other way round, mostly already counted in AI and ML) |
 | Quantum (topics above) | 275 | 172 |
-| Space and aerospace (topics above) | 10 | 74 |
+| Space and aerospace (old scope, replaced on PR #63) | 10 | 74 |
+| Space, astrophysics and cosmology (PR #63, measured) | 728 (S4's week, by category) | 697 (OpenAlex count) |
 | **Active total, de-duplicated** | **≈ 2,800** | **≈ 3,000** |
 
 - **The rows overlap,** so they add up to more than the total. Some robotics topics sit in the AI
@@ -689,7 +693,8 @@ candidate to one active group, or drops it if it matches none:
   107. Pharma and health is broader than the 58–83 above: an AI paper with a health topic anywhere
   in its OpenAlex topics qualifies, and the scope check then drops about a third of the group. At
   ≈ $0.0001 a paper (measured in the #54 eval), arXiv plus the journal lane (≈ 7,500 a week)
-  is ≈ $3 a month of junk filtering (estimated).
+  is ≈ $3 a month of junk filtering (estimated). After the space change on PR #63 the space group
+  is 728 arXiv and 697 journal papers a week (measured), adding ≈ $0.6 a month (estimated).
 - **Abstracts:** 98 of 279 pharma-and-health journal articles that week had no abstract in OpenAlex
   (35%, measured), so they're dropped for free. Publisher abstract sources are a later question.
 

@@ -47,7 +47,7 @@ not a career tool.
 | ~⅓ of the main share | AI and machine learning | ML, LLMs and language, vision, learning theory, AI systems |
 | ~⅓ of the main share | Robotics and self-driving | Robot learning, manipulation, locomotion, autonomous driving, embodied AI |
 | ~⅓ of the main share | AI in pharma and health | Drug discovery, clinical and health data, medical AI: papers where AI or ML is the core contribution, applied to pharma or health |
-| Small slot, starting ~15% of the feed | Space and aerospace; quantum | Propulsion, spacecraft, instrumentation; quantum computing and information |
+| Small slot, starting ~15% of the feed | Space, astrophysics and cosmology; quantum | What's out there: black holes (incl. Hawking radiation and their thermodynamics), dark matter and dark energy, the universe's expansion (incl. the Hubble tension), the CMB and early universe, gravitational waves, galaxies and stars, exoplanets, planets and moons, discoveries from missions and telescopes; theory as well as observation; missions themselves when the mission is the story. Not spacecraft or instrument engineering, space plasma or heliophysics. Quantum computing and information |
 
 **Paused fields** (in scope, not fetched until the reader adds them): the rest of the table below.
 
@@ -59,7 +59,7 @@ In scope overall: tech, physics and maths.
 | Electrical engineering | Chips and semiconductors, telecom and signal processing |
 | Physics | All branches incl. quantum, condensed matter, astrophysics, high-energy, energy physics |
 | Maths | Pure and applied |
-| Space and aerospace | Propulsion, spacecraft, instrumentation, planetary defence |
+| Space and aerospace | Propulsion, spacecraft, instrumentation, planetary defence (paused; the active space group is astrophysics and cosmology, above) |
 | Infrastructure and construction tech | Small bucket |
 
 **Interfaces rule:** a biology or chemistry paper qualifies only when its core idea is

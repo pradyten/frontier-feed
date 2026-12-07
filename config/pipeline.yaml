@@ -58,21 +58,27 @@ fields:
         or medicine. Out: biology or medicine that merely uses ML as a tool; AI work with no health
         application; surveys of attitudes to AI, commentary and policy pieces.
     space:
-      name: Space and aerospace
+      # Product decision on PR #63 (owner agreed): astrophysics and cosmology, what's out there;
+      # not spacecraft or instrument engineering. hep-th counts only when cross-listed into
+      # astro-ph or gr-qc, which the categories below already catch.
+      name: Space, astrophysics and cosmology
       share: 0.075
-      arxiv: [physics.space-ph, astro-ph.IM]
+      arxiv: [astro-ph.CO, astro-ph.HE, astro-ph.GA, astro-ph.SR, astro-ph.EP, gr-qc]
+      primary_subfields: ["3103"]   # Astronomy and Astrophysics
       primary_topics:
-        - T11082   # Spacecraft Dynamics and Control
-        - T12449   # Spacecraft Design and Technology
-        - T12513   # Rocket and propulsion systems research
-        - T11701   # Space Satellite Systems and Control
-        - T14214   # Space Exploration and Technology
-        - T13200   # Spacecraft and Cryogenic Technologies
+        - T10025   # Black Holes and Theoretical Physics (subfield 3106)
+        - T11090   # Dark Matter and Cosmic Phenomena (subfield 3106)
+        - T10325   # Astro and Planetary Science (subfield 1912)
+        - T10406   # Planetary Science and Exploration (subfield 1912)
       scope_check: >-
-        The paper's main contribution is propulsion, a spacecraft or satellite, orbital
-        operations, or an instrument (a telescope, detector or the methods that make one work, on
-        the ground or in space). Out: astronomy, space-plasma and heliophysics results that only
-        use an instrument's data.
+        Astrophysics and cosmology: what's out there and how it works. For example black holes
+        (including Hawking radiation and their thermodynamics), dark matter and dark energy, the
+        expansion of the universe and the Hubble tension, the cosmic microwave background and the
+        early universe, gravitational waves, galaxies and stars, exoplanets, planets and moons, and
+        discoveries from space missions and telescopes. Theory counts as well as observation. A
+        space mission itself is in when the mission is the story. Out: rocket and spacecraft
+        engineering, telescope and detector engineering or calibration, pure instrumentation, and
+        space plasma or heliophysics.
     quantum:
       name: Quantum
       share: 0.075

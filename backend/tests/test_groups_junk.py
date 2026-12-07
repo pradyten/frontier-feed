@@ -33,7 +33,12 @@ def ax(*cats, topics=(), subs=(), **kw):
     (ax("eess.IV", "cs.CV"), "ai_ml"),                    # eess.IV is not a health signal
     (ax("cs.RO", "cs.LG"), "robotics"),                   # precedence: robotics over AI and ML
     (ax("quant-ph", "cs.LG"), "quantum"),
-    (ax("physics.space-ph"), "space"),
+    (ax("astro-ph.CO"), "space"),                         # space: astrophysics and cosmology (PR #63)
+    (ax("hep-th", "gr-qc"), "space"),                     # hep-th cross-listed into gr-qc
+    (ax("hep-th"), None),                                 # hep-th alone: paused
+    (ax("physics.space-ph"), None),                       # heliophysics: out since PR #63
+    (ax("astro-ph.IM"), None),                            # instrumentation: out since PR #63
+    (Candidate("T", "openalex", topic_ids=["T10025"], topic_subfields=["3106"]), "space"),
     (ax("math.NT"), None),
     (ax("cs.DC"), None),
     (ax("cs.DC", topics=["T10653"], subs=["2207"]), "robotics"),   # OpenAlex primary topic
@@ -56,7 +61,9 @@ def test_config_shares_and_scope_checks():
 
 def test_journal_filters():
     f = groups.journal_filters(CFG, date(2026, 11, 16), date(2026, 11, 22))
-    assert set(f) == {"ai_ml", "robotics", "pharma_health", "space", "quantum", "preprints"}
+    assert set(f) == {"ai_ml", "robotics", "pharma_health", "quantum", "preprints",
+                      "space:primary_topic.subfield.id", "space:primary_topic.id"}
+    assert "primary_topic.subfield.id:3103" in f["space:primary_topic.subfield.id"]
     assert "primary_topic.subfield.id:1702|1707" in f["ai_ml"]
     assert "primary_location.source.type:journal" in f["pharma_health"]
     assert f["pharma_health"].endswith("topics.subfield.id:1702|1707")     # AND an AI topic

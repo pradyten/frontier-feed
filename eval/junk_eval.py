@@ -9,6 +9,10 @@ Non-card prompt rule (CLAUDE.md): compare with S4's triage (#28) on a sample of 
     python ../eval/junk_eval.py collect      # waits for the batch, stores verdicts
     python ../eval/junk_eval.py report       # counts only -> data/junk_eval/report.json
 
+After a group's sources change (PR #63: space became astrophysics and cosmology), redraw its part
+of the sample under the current config, then re-run that group only:
+    python ../eval/junk_eval.py regroup --group space
+
 A later run can re-check some groups only and keep an earlier run's verdicts for the rest:
     python ../eval/junk_eval.py submit --only pharma_health,quantum,space
     python ../eval/junk_eval.py collect --base ../data/junk_eval/run1
@@ -156,6 +160,63 @@ def cmd_prepare(a, cfg):
     print(json.dumps(dict(sorted(stats.items())), indent=1))
 
 
+def cmd_regroup(a, cfg):
+    """Redraw one group's sample from S4's week under the current config; report its volume."""
+    d = store.load(OUT / "sample.json")
+    rows = {r["key"]: r for r in store.iter_jsonl(S4 / "triage.jsonl") if r["variant"] == "main" and r["ok"]}
+    fills = {r["key"]: r.get("abstract_fill") for r in store.iter_jsonl(S4 / "related.jsonl") if r.get("abstract_fill")}
+    cands = [c for c in (store.candidate_from_dict(x) for x in store.load(S4 / "candidates.json")) if c.key in rows]
+    oa = OpenAlex(http())                       # cached from `prepare`: no new calls
+    ax = oa.topics_for_arxiv(sorted({c.arxiv_id for c in cands if c.arxiv_id}))
+    by_id = _topics_by_openalex_id(oa, sorted({c.openalex_id for c in cands if c.openalex_id and not c.arxiv_id}))
+    pool, vol = [], Counter()
+    for c in cands:
+        if not c.abstract and fills.get(c.key):
+            c.abstract = fills[c.key]
+        t = ax.get(c.arxiv_id) if c.arxiv_id else by_id.get(c.openalex_id)
+        if t:
+            c.topic_ids, c.topic_subfields = list(t[0]), list(t[1])
+        c.group = groups.assign(c, cfg) or ""
+        lane = "arxiv" if c.arxiv_id and c.categories else "journal"
+        if c.group == a.group:
+            vol[f"{lane}:in_group"] += 1
+            if junk.free_drop_reason(c, cfg):
+                vol[f"{lane}:no_abstract"] += 1
+            else:
+                pool.append((lane, c))
+    # papers already in the sample whose group changed under the current config
+    moved = Counter()
+    keep = {}
+    for cid, v in d["sample"].items():
+        c = store.candidate_from_dict(v["cand"])
+        g_now = groups.assign(c, cfg) or ""
+        if v["group"] == a.group or g_now == a.group:
+            moved[f"{v['group'] or 'none'}->{g_now or 'none'}"] += v["group"] != g_now
+            continue                                 # redrawn below
+        keep[cid] = v
+    rnd = random.Random(SEED + 1)
+    n = min(a.n, len(pool))
+    by_lane = defaultdict(list)
+    for lane, c in pool:
+        by_lane[lane].append(c)
+    new = {}
+    for lane, cs in sorted(by_lane.items()):
+        for c in rnd.sample(sorted(cs, key=lambda x: x.key), min(round(n * len(cs) / len(pool)), len(cs))):
+            t = triage.TriageResult.from_json(rows[c.key]["text"])
+            new[f"g{a.group}{len(new)}"] = {
+                "kind": "s4", "lane": lane, "group": a.group, "key": c.key, "cand": c,
+                "s4": {"junk": t.junk, "junk_reason": t.junk_reason, "in_scope": t.in_scope,
+                       "item_type": t.item_type, "hype": t.hype,
+                       "qualified": prior.rejected(t, s4_module().legacy_config(cfg)) is None}}
+    reps = [r for r in d["repeats"] if r in keep] + rnd.sample(sorted(new), min(a.repeats, len(new)))
+    d["sample"] = {**keep, **new}
+    d["repeats"] = reps
+    d.setdefault("regrouped", {})[a.group] = {"volume_s4_week": dict(vol), "moved_in_sample": dict(moved),
+                                              "drawn": len(new)}
+    store.dump(OUT / "sample.json", d)
+    print(json.dumps(d["regrouped"][a.group], indent=1))
+
+
 def _load_sample():
     d = store.load(OUT / "sample.json")
     for v in d["sample"].values():
@@ -235,6 +296,7 @@ def cmd_report(a, cfg):
     rep["errors"] = dict(errs)
     rep["usd_per_paper"] = round(state["usd"] / max(1, state["n"]), 6)
     rep["only"], rep["base"] = state.get("only"), state.get("base")
+    rep["regrouped"] = d.get("regrouped")
 
     kept, reasons, scope = defaultdict(Counter), defaultdict(Counter), defaultdict(Counter)
     agree, agree_q = defaultdict(list), defaultdict(list)
@@ -292,13 +354,17 @@ def cmd_report(a, cfg):
 
 def main(argv=None):
     ap = argparse.ArgumentParser()
-    ap.add_argument("cmd", choices=["prepare", "submit", "collect", "report"])
+    ap.add_argument("cmd", choices=["prepare", "regroup", "submit", "collect", "report"])
+    ap.add_argument("--group", help="regroup: the group to redraw")
+    ap.add_argument("--n", type=int, default=200, help="regroup: papers to draw")
+    ap.add_argument("--repeats", type=int, default=40, help="regroup: of those, sent twice")
     ap.add_argument("--only", help="submit: comma-separated groups to re-run")
     ap.add_argument("--base", help="collect: an earlier run's folder whose verdicts fill the other groups")
     a = ap.parse_args(argv)
     cfg = cfgmod.load()
     OUT.mkdir(parents=True, exist_ok=True)
-    {"prepare": cmd_prepare, "submit": cmd_submit, "collect": cmd_collect, "report": cmd_report}[a.cmd](a, cfg)
+    {"prepare": cmd_prepare, "regroup": cmd_regroup, "submit": cmd_submit, "collect": cmd_collect,
+     "report": cmd_report}[a.cmd](a, cfg)
 
 
 if __name__ == "__main__":
