@@ -175,9 +175,10 @@ Starting values, kept in config (not code), each with its reason and what tunes 
 | Reminders before *familiar* | ~3 | Same | Same |
 | Unseen gap before a concept drops back | ~2–3 months | Forgetting | Same |
 | Concepts per card | needs of the result, usually 2–3 | One screen per slide | Jargon gate failures, drop-off on concept slides |
-| Exploration share | ~20% | Variety; barely-met fields | Usage (M3) |
+| Exploration share | ~20%, inside active fields | Variety; barely-met subfields | Usage (M3) |
 | Firehose share | ~25% | Thin curated fields | S4 volumes, then usage |
-| Classics and reviews | ~1 in 5 | Breadth beyond new work | Usage (M3) |
+| Classics and reviews | ~1 in 15 | Surprising, still-relevant older work only; reader rarely dives into classics | Usage (M3) |
+| Field shares | AI/ML, robotics and self-driving, AI in pharma and health equal; space, aerospace and quantum ~15% together | Focus fields (DECISIONS 2026-12-06) | The reader, as fields are added or rebalanced |
 | Interest half-life | 1–2 months | Interests drift slowly | Usage (M3) |
 | Quick swipe-away | ~2 s | Glance vs read | Gesture tuning (M4) |
 | Unseen item expiry | ~90 days | No backlog | Design choice |

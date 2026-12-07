@@ -1,17 +1,23 @@
 # Requirements
 
 Source of truth for what frontier-feed is and why. Changes are logged in `DECISIONS.md`.
-Last updated: 2026-12-05 (alignment review; see `DECISIONS.md`).
+Last updated: 2026-12-06 (focus fields; see `DECISIONS.md`).
 
 ## 1. Goal and principles
 
 A personal Android app that feeds a steady stream of vetted, genuinely interesting papers
-across tech, physics and maths through an Instagram-style swipe feed. The aim is
-curiosity-driven breadth and learning, not industry news and not career needs.
+through an Instagram-style swipe feed, in a few **focus fields** at a time, adding fields as the
+reader's understanding grows. The aim is curiosity and learning: the feed surfaces papers worth
+a deep dive, and the deep dives (in Claude) are where most learning happens. Not industry news,
+not a career tool.
 
 - **Interesting over important.** Items are ranked on how surprising, substantive and
   consequential they are (what becomes possible if the result holds; for maths, what it
-  unlocks). No field is weighted above another.
+  unlocks). Within the active fields, no paper is favoured for being "foundational" or useful;
+  importance enters only through time-tested signals (the proven lane).
+- **Focus, then widen.** A few fields are active at a time, with set shares (§2). The reader adds
+  a field when they judge their understanding sufficient; the knowledge map (§5) shows where
+  they stand. Paused fields aren't fetched.
 - **Variety by design.** The feed rotates across fields, item types and sources.
 - **No hype.** Discovery leans on expert curation and time-tested signals, not headlines.
   Curation nominates; it never approves.
@@ -34,7 +40,18 @@ curiosity-driven breadth and learning, not industry news and not career needs.
 
 ## 2. Scope
 
-In scope: tech, physics and maths.
+**Active fields** (shares are starting values in config; the reader changes them):
+
+| Share | Field | Includes |
+|---|---|---|
+| ~⅓ of the main share | AI and machine learning | ML, LLMs and language, vision, learning theory, AI systems |
+| ~⅓ of the main share | Robotics and self-driving | Robot learning, manipulation, locomotion, autonomous driving, embodied AI |
+| ~⅓ of the main share | AI in pharma and health | Drug discovery, clinical and health data, medical AI: papers where AI or ML is the core contribution, applied to pharma or health |
+| Small slot, starting ~15% of the feed | Space and aerospace; quantum | Propulsion, spacecraft, instrumentation; quantum computing and information |
+
+**Paused fields** (in scope, not fetched until the reader adds them): the rest of the table below.
+
+In scope overall: tech, physics and maths.
 
 | Area | Includes |
 |---|---|
@@ -46,9 +63,11 @@ In scope: tech, physics and maths.
 | Infrastructure and construction tech | Small bucket |
 
 **Interfaces rule:** a biology or chemistry paper qualifies only when its core idea is
-computational, physical or mathematical.
+computational, physical or mathematical. **Pharma and health:** papers where AI or ML is the core
+contribution, applied to drug discovery, clinical or health data, or medicine, are in (active
+field). Plain biology or medicine without an AI focus stays out.
 
-Out: chemistry, biology and economics beyond the interfaces rule; consulting reports; company
+Out: chemistry, biology, medicine and economics beyond these rules; consulting reports; company
 filings and earnings calls; patents; telecom standards.
 
 ## 3. Content
@@ -63,7 +82,8 @@ filings and earnings calls; patents; telecom standards.
 - **Importance is not judged on day 0 alone.** Neither experts nor models can reliably tell how
   important a brand-new paper is (`docs/research/selection-quality.md`). Fresh papers enter only
   on strong day-0 evidence; most frontier papers enter once time has shown they matter.
-- Recency is not a filter. Classics and reviews start at about 1 in 5 items; the ranker adjusts.
+- Recency is not a filter, but classics are a small share: they start at about 1 in 15 items,
+  and only when they are surprising and still relevant; the ranker adjusts from reading.
 - Classics in the reader's strong areas are down-weighted at cold start until "already know
   this" feedback takes over.
 - **Junk, filtered:** incremental-only results, salami-sliced papers, paper mills and predatory
@@ -174,13 +194,13 @@ Runs on the phone.
 - **Per-subfield affinity** from gestures, combined with each item's prior score; a readable
   interest profile is maintained by the nightly job from synced gestures and informs which cards
   get written.
-- **Coverage is fixed, not learned:** fields rotate on a schedule; the ranker only chooses within
-  a field's turn. Item type and source also rotate.
+- **Coverage is fixed, not learned:** the active fields rotate by their shares (§2); the ranker
+  only chooses within a field's turn. Item type and source also rotate.
 - **Rotation groups come from the taxonomy,** not a hand-written list: groups of OpenAlex
   subfields and arXiv categories (config), covering everything in scope, with no catch-all
   "Other" for in-scope work. A paper's group comes from its metadata, never from a model.
-- **Exploration slots:** about 20% of items chosen outside current affinities, leaning slightly
-  toward fields the reader has barely met.
+- **Exploration slots:** about 20% of items chosen outside current affinities, inside the active
+  fields (subfields the reader has barely met). Paused fields never appear.
 - **Capped signals:** citations, recency and expert signals each have a ceiling.
 - **Fresh and proven:** no fixed split. Each item qualifies by its own bar; the ranker tunes the
   mix from usage.
