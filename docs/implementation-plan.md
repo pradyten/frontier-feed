@@ -1,10 +1,693 @@
 # Implementation plan
 
-Engineering choices for M1 onwards. The product channel reviews this against `requirements.md`.
-Sections are added as the spikes and tests finish; #5 completes the plan (schemas, API, Android
-architecture, build order).
+The engineer's plan for building M1–M4. The product channel reviews it against `requirements.md`.
+Labels: **measured** = from a run in this repo; **estimated** = calculated, not yet run;
+**verified** = checked against the provider's current docs on 2026-12-06. Code-level choices are
+recorded here; product decisions are in `DECISIONS.md` and the **Decisions and open questions**
+section below.
+
+Sections 1–13 are the plan (#5). The stage sections after them (card stage, ingestion, extraction,
+repo tooling) came from V7, S4, S1 and #29, and give the detail behind the backend modules.
 
 ---
+
+## Summary
+
+| Milestone | What ships | Done when | Open questions |
+|---|---|---|---|
+| **M1a** Nightly job | Private job repo; nightly runs produce card bundles in private storage. Ingestion for the active fields only (section 13) → junk filter → expert and proven picks → extraction → context → cards → checks → gate. Pacer, run log, failure alerts | 7 nights in a row with bundles; spend within the paced budget; zero card text in logs; contract test green; Actions minutes on track for ≤ 1,500 a month | – (Q1, Q2 decided) |
+| **M1b** Bare feed | APK: one-time set-up, sync, vertical feed of 5-slide carousels, plain LaTeX, tap a sentence for its source, gestures recorded and synced, backup and restore | A week of daily syncs on test bundles with no errors; restore onto a second device loses nothing | – |
+| **M1c** Real cards on the phone | #38 claims-vs-evidence check in the gate. Until it ships, real cards go to a review folder, not the feed | #38's eval passes; real bundles flow to the phone | #38 (open) |
+| **M2** Full app | Explore, Saved and collections, daily marker, end-of-feed line, offline cache and prefetch, concept tracker on the phone, concept state feeding the writer, status screen | Concept statuses change on reached slides; the writer gets full / reminder / skip; app works offline | – |
+| **M3** Ranking | Affinity, rotation of field, type and source, exploration slots, decay, spacing, why-picked; knowledge map; live card-quality A/B; embeddings (S2); proven picks at full strength (S5) | Ranker unit tests; A/B metrics in the run log; near-duplicate merge measured | S2, S5 |
+| **M4** Polish | Gesture tuning, figure handling, maths rendering (S3), faithfulness edge cases | S3 decision applied; gesture thresholds tuned from usage | S3 |
+
+Running cost **(estimated from measured unit costs and measured volumes, section 7):** about
+8.5–11 kept cards a day within the $25 cap until S5 switches on the day-0 judge, and about 7.5–10.7
+after. The range depends on triage spend and whether checks run as batches. The focus fields cut
+triage volume (section 13), which brings this back close to the 8.4–11 in `requirements.md` §10
+(Q4: §10 is updated once S5 and #38 have measured their costs).
+
+---
+
+## 1. Backend layout
+
+One Python package, `backend/frontier_feed/`, one module per pipeline stage (`requirements.md`
+§8). It already holds the S4 and V7 modules (stage sections below); M1 adds the rest.
+
+| Step (§8) | Module | Status |
+|---|---|---|
+| 1 Pull candidates, retractions | `ingest/` (arxiv, openalex, feeds, community, crossref, semantic_scholar) | Built in S4 |
+| 2 Merge | `merge.py` (exact keys; embeddings in M3) | Built in S4 |
+| 3 Signals, criticism | `signals.py` (commentary → paper links, LLM fallback; criticism classes) | M1 |
+| 4 Free filters | `filters.py` (+ `groups.py`: active-field group from metadata, section 13) | Built in S4; groups M1 |
+| 5 Junk filter | `triage.py` (short junk-filter prompt; no related papers, #33) | Built in S4; prompt shortened in M1 |
+| 6 Day-0 judge | `judge_day0.py` (short-list per group, authors hidden, k judgements, within-group pairwise) | M1, **off** until S5 sets it up; expert picks qualify meanwhile |
+| 7 Watch list | `watchlist.py` (store survivors, nightly refresh from free metadata, proven bar, expiry) | M1: collects from day one; bars from S5 |
+| 8 Prior score | `prior.py` | Built in S4 |
+| 9 Extraction | `cards/extract.py` (+ JATS via Unpaywall / Europe PMC in M1) | Built in S1/V7 |
+| 10 Context | `cards/context.py`, `cards/concept_state.py` | Built in V7 |
+| 11 Cards | `cards/documents.py`, `cards/parse.py`, `pacer.py` (how many) | Built in V7; pacer M1 |
+| 12 Faithfulness and gate | `cards/checks.py`; `cards/claims.py` (#38) | Built in V7; #38 open |
+| 13 Classics | `classics.py` (weekly) | M2 |
+| 14 Profile update, run log | `profile.py`, `runlog.py` | M1 |
+| Output | `bundle.py` (card JSON, section 3), `storage.py` (section 4), `jobstate.py` | M1 |
+
+**Source adapters.** Every source implements one small interface: `fetch(window) -> list[Candidate]`.
+A failing source is logged (counts and the error class, never content) and skipped; it never fails
+the run. Per-host politeness lives in the shared `http.py` client (built in S4).
+
+**Batch flow: submit, poll, resume.** A Message Batch takes up to 24 hours and usually under one
+**(verified)**, so no run waits for one. The night is a state machine kept in a job-state file in
+private storage:
+
+```
+submit run (evening)  : ingest → merge → signals → filters → watch-list refresh → submit triage batch
+collect runs (hourly) : for each stage whose batch has ended → read results → do the CPU work →
+                        submit the next stage's batch
+rounds (one batch each, in order):
+  1 triage (junk filter)
+  2 day-0 judge, from S5: k judgements + within-group pairwise in one batch
+  3 cards (Sonnet). Before it, in the run: pacer, extraction, concept picks (Haiku, sync: $0.0012 a paper)
+  4 checks + gate together: span check, uncited-sentence attach, Opus hook check, Haiku "understood",
+    #38 claims check. The gate runs even when faithfulness fails (V7), so nothing here waits on
+    anything else. After it, in the run: the uncited rule applied, the trim (rare, sync),
+    outcomes, publish of the passing cards
+  5 rewrites of failing cards
+  6 checks + gate for the rewrites, then publish
+```
+
+- **Five or six rounds a night.** Most batches finish within an hour (verified), so the chain
+  fits hourly collect runs in a ~9-hour window. A collect run that finds a batch still running
+  polls in-process for up to 5 minutes before exiting.
+- **Job state is kept per night.** If a night's chain is still open when the next evening's
+  submit run starts, the new night starts anyway. The old one publishes what has passed at its
+  deadline and closes.
+
+- Every request has a `custom_id` (already hashed to fit the 64-character limit, S4). Results are
+  keyed by it, never by position. A missing or `expired` result is resubmitted once.
+- Each run loads the state, advances what it can and saves it. A crashed run is simply picked up by
+  the next one. Actions `concurrency:` keeps runs from overlapping.
+- **Morning deadline** (private config): whatever has passed the gate by then is published, and the
+  rest waits for the next night.
+- **Checks as batch or sync:** checks run behind one interface with `cards.checks_mode: batch | sync`.
+  Default is batch, because cost is the binding constraint (V7: $0.059 vs $0.071 per kept card,
+  estimated vs measured). Near the deadline, rounds 4 and 6 run sync.
+
+**Budget pacer** (`pacer.py`, DECISIONS 2026-12-06, `requirements.md` §10):
+- Tonight's budget = (cap − spent this month) ÷ nights left, at most `budget.night_ceiling` × the
+  even share (starting 3×).
+- **Fixed costs first:** triage, the day-0 judge and checks for cards already in flight.
+- **Cards** = min(what the rest pays for at the running cost per kept card, the demand rule).
+  Demand rule: at cold start, as many as the budget allows; once there is usage, items reached per
+  day recently × `cards.margin` (1.5×).
+- **Spend is measured from token usage** in each batch result, times the prices in config. A
+  monthly ledger in job state is the source of truth.
+- The Anthropic console limit is set to the same cap as a backstop.
+- When the cap limits cards: a feed notice in the status file and an issue in the private job
+  repo (section 9). The `needs-decision` label is applied there.
+
+**Run log** (`runlog.py`): one JSON record per night with:
+- counts per stage, failures by class, tokens and cost per model and stage;
+- the nominating signal per shipped item, plus pacer inputs and outputs.
+
+It is written to the private job bucket and summarised in the Actions log as **counts only**. A
+logging helper refuses free text from card, profile or gesture objects (tested).
+
+---
+
+## 2. Private job repo
+
+| Public (this repo) | Private (job repo) |
+|---|---|
+| All code, prompts, `config/pipeline.yaml`, example configs, tests | `.github/workflows/nightly.yml` (submit and collect crons) |
+| CI on PRs (free for public repos, verified) | `config/reader_profile.local.yaml` and other `*.local.*` files |
+| | Run logs and alert issues |
+| | GitHub Secrets: Anthropic, OpenAlex and Semantic Scholar keys; the job's storage credential |
+
+- **The job checks out this repo at a pinned commit** (`ref:` in the private workflow). The owner
+  bumps it by merging a one-line PR in the private repo, so a bad merge on `main` never breaks the
+  night. `scripts/bump_job_ref.sh` prepares that PR.
+- **Secrets flow:** GitHub Secrets → environment variables of the run → read by the code. They
+  never go into files, logs or the bundle. `http.py` already redacts keys from error text (S4).
+- **Workflow permissions:** `contents: read`, plus `issues: write` for failure alerts. Nothing else.
+- **No data in Actions artifacts or caches.** Job state lives in private object storage.
+
+**Actions minutes (private repos).**
+
+Facts **(verified, GitHub docs, 2026-12-06)**:
+- Included per month: GitHub Free **$12**, GitHub Pro **$18** of compute, at **$0.006 a minute**
+  for a 2-core Linux runner. That's about 2,000 and 3,000 minutes (my calculation).
+- "If your account does not have a valid payment method on file, usage is blocked once you consume
+  the included compute usage."
+- A job may run up to **6 hours**.
+
+**Budget (decided on #48): ≤ ~1,500 minutes a month.** That's inside Free's included amount with
+headroom. No payment method goes on the GitHub account, so runs can never bill: the worst case is
+blocked runs, which the alerts catch (section 9).
+
+| Run | Each | Per month (estimated) |
+|---|---|---|
+| Submit run: ingestion for the active fields, merge, filters, watch-list refresh | 12–18 min | 360–540 |
+| Collect runs: 7 a night (hourly from submit to the morning deadline), ≤ 2 min of in-process polling | 1–3 min | 210–630 |
+| Watchdog run, mid-morning | ~1 min | 30 |
+| Classics (weekly) | ~10 min | 40 |
+| **Total** | | **≈ 640–1,240** |
+
+- The design keeps the night at **≤ 50 minutes**. A collect run polls for at most 2 minutes (was
+  5); the chain has 5–6 rounds, so 7 collect runs leave a spare round for a slow batch.
+- **Measurement:** every run records its own duration, rounded up to the minute, in the run log.
+  The monthly total and the projection for the month go in `status.json` and the run log.
+  (GitHub's per-run timing API is closing down, verified, so the job doesn't rely on it.)
+- **Alert:** when the month's projection passes 1,300 minutes, the job opens an issue (section 9).
+- **If it runs high,** in this order: cut in-process polling first, then collect runs every
+  2 hours after the third round.
+
+---
+
+## 3. Card JSON schema (described here; the schema file and contract test are M1's first code PR)
+
+One card is one JSON object. A nightly **bundle** is `{schema_version, run_date, cards: [...]}`.
+Field names are final; constraints are enforced by `schemas/card.schema.json` (JSON Schema
+2020-12) and a contract test that every bundle the job writes validates.
+
+```
+card
+  schema_version      "1"
+  id                  stable hash of the paper's primary key (arXiv ID > DOI > OpenAlex ID)
+  paper               {title, authors[≤3 + "et al."], venue, year, arxiv_id?, doi?, openalex_id?, url}
+  group, subfield     rotation group and OpenAlex subfield (from metadata, never the model)
+  type                "paper" | "review" | "classic"
+  lane                "fresh" | "proven"
+  why_picked          {kind: "expert" | "day0_judge" | "proven" | "classic", reason: "Editors' Suggestion"}
+  evidence            {level: "preprint" | "peer-reviewed", criticism: null | "caveat" | "contested" | "disputed"}
+  claims_note         null | short text from #38 when claims outrun the evidence
+  abstract_only       bool   (labelled on the card; ranking penalty)
+  prior_score         number
+  created, expires    dates (expires = created + 90 days)
+  figure              {url, caption} | null       (from arXiv HTML; else key_statement)
+  key_statement       LaTeX string | null
+  slides[5]
+    kind              "hook" | "idea" | "how" | "result" | "doors"
+    hook only:        headline {sentence}, line {sentence}
+    others:           sentences[]
+    doors only:       connects[], questions[], source {url, expert_coverage[]}
+  sentence            {text, citations[]}
+  citation            {doc_kind: "paper" | "metadata" | "commentary" | "background",
+                       doc_title, doc_url, start, end, cited_text}
+  concepts[]          {id, name, slide, status_used: "full" | "reminder" | "skip"}
+  topics[]            OpenAlex topic IDs
+  checks              {span: {supported, partial}, uncited_attached, uncited_deleted,
+                       trimmed_slides, rewritten: bool, gate_model, hook_model}
+  prompt_version      "card_v7"
+```
+
+- **Limits** come from `cards.word_caps` × (1 + `cards.cap_tolerance`). JSON Schema can only limit
+  characters, not words, so the contract test counts the words. The schema has generous character
+  ceilings as a backstop. A slide can never ship over its tolerance.
+- **Concept IDs** are the Wikipedia article title of the background used, normalised (stable and
+  already the cache key), else a slug of the name. The phone counts an explanation only when the
+  reader reaches `slide`.
+- **`cited_text` holds paper and Wikipedia passages.** It lives only in private storage and on the
+  phone, never in this repo. Background citations carry `doc_title` and `doc_url`, so the source
+  sheet can show the attribution Wikipedia's licence asks for.
+- **Versioning:** additive changes keep `schema_version`; anything else bumps it. The app renders
+  every version it knows and skips cards with a newer one (no crash).
+
+---
+
+## 4. Storage layout
+
+Three **separate buckets** in Cloudflare R2 (decided on #48: Q1). Separate
+buckets, because storage tokens are scoped by bucket, not by folder. Keys are paths:
+
+```
+cards/                       written by the job, read by the phone
+  index.json                 list of bundles with dates and sizes
+  bundles/YYYY-MM-DD.json    the night's cards
+  figures/<card-id>.<ext>
+  app-config.json            phone-side tunables (section 6)
+  status.json                last run: time, cards published, failures, cap notice
+  concept-index.jsonl        card id → concept ids and the slide explaining each (kept forever)
+sync/                        written by the phone, read by the job
+  gestures/<device>/YYYY-MM-DD-<n>.jsonl   append-only segments
+  state/<device>/latest.json               snapshot: concept state, saves, collections, ranker state
+  state/<device>/YYYY-Www.json             weekly snapshots, last 8 kept
+job/                         job only; the phone has no access
+  state.sqlite               job state: watch list, seen items, per-night stage machines, monthly ledger
+  runlog/YYYY-MM-DD.json
+  backup/                    weekly copies of sync/ snapshots and gesture segments
+```
+
+**Retention:**
+- A bundle older than 90 days is deleted by the job, except cards the reader engaged with, which
+  the job copies to `cards/kept/` from the synced gestures.
+- Watch-list rows expire at their group's window (S5).
+- Run logs are kept for 1 year.
+- Gesture segments, the latest snapshot and `concept-index.jsonl` are kept indefinitely (a few KB
+  a day, estimated): they are what a restore rebuilds from.
+
+**Expected size (estimated):** bundles ≈ 10 cards × ~15 KB ≈ 150 KB a night, ≈ 15 MB for 90
+days. Job state stays under 50 MB. Figures are the largest part, ≈ 100–300 KB each. All of it fits
+easily in R2's free tier: 10 GB-month of storage, 1 million Class A (writes, lists) and 10 million
+Class B (reads) operations a month **(verified)**.
+
+**R2 usage is metered, so there's no silent bill** (decided on #48):
+- R2's docs say enabling it goes through a checkout flow that adds an R2 subscription, and usage
+  is billed monthly **(verified)**. They don't say whether a payment method is needed on the free
+  tier; it may be, so set-up assumes one.
+- The job counts its own Class A and B operations and the bytes it stores. The phone counts its
+  own operations and uploads the counts with its gesture segments.
+- The job adds both up each night against the free limits, writes them to `status.json` and the
+  run log, and alerts at **50%** of any limit (status screen and an issue, section 9).
+- **Expected use (estimated):** under 1% of the operation limits and under 1 GB of storage.
+
+**How the phone authenticates:**
+- **No Anthropic key on the phone, ever.** The phone only talks to storage.
+- It holds storage credentials only: read-only on `cards`, read-write on `sync`, nothing on
+  `job`. They are scoped and revocable (Q2).
+- The credential is entered once on a set-up screen, pasted or scanned as a QR code from the
+  owner's computer. It is never built into the APK, which is published on GitHub Releases.
+- On the phone it is stored encrypted with an AES key held in the Android Keystore (the key
+  material can't be extracted, verified), with the ciphertext in app storage.
+
+---
+
+## 5. Android architecture
+
+Kotlin, Jetpack Compose, Room, WorkManager, Coil, kotlinx.serialization (`requirements.md` §9).
+
+| Gradle module | Holds |
+|---|---|
+| `:app` | Navigation, set-up screen, status screen, DI wiring |
+| `:core:model` | Card schema types (generated from or tested against `card.schema.json`) |
+| `:core:data` | Room database, repositories, the R2 client (S3-compatible API) |
+| `:core:sync` | WorkManager workers: download bundles, upload gestures, snapshots, restore |
+| `:core:ranking` | Pure Kotlin, no Android: M1 rotation and prior; M3 affinity and exploration (unit-tested) |
+| `:core:concepts` | Pure Kotlin: concept state machine (new → learning → familiar, resets, decay) |
+| `:ui` | Theme (design.md), the generic slide renderer, feed, Explore, Saved |
+
+**Room schema (M1, grows in M2):**
+
+| Table | Columns |
+|---|---|
+| `card` | id PK, json (the card), group, lane, prior, created, expires, bundle_date, abstract_only |
+| `card_state` | card_id, first_seen, last_slide_reached, finished, saved, dismissed |
+| `gesture` | id, card_id, kind, slide, at, duration_ms, synced |
+| `concept` | id, name, status, full_count, reminder_count, last_seen, resets (M2) |
+| `collection`, `saved_item` | Saved and collections (M2) |
+| `ranker_state` | key, json (M3: affinities, rotation position) |
+| `sync_state` | last bundle, last uploaded gesture id, last snapshot |
+
+**Sync with WorkManager:**
+- A periodic worker runs every few hours; the minimum interval is 15 minutes (verified). It needs
+  a network connection and is retried with backoff.
+- It downloads new bundles from `cards/index.json` and uploads unsynced gesture segments.
+- A one-time expedited sync also runs when the app opens, and an upload when it goes to the
+  background.
+
+**Generic slide renderer:**
+- Renders any `slides[]` from the schema with no per-content code, so card changes never need an
+  app update.
+- Nothing scrolls inside a slide: text size steps down once if needed, and the tolerance in the
+  schema keeps that rare. M1 measures on-phone fit and logs slides that needed the step-down.
+- LaTeX is shown as plain text in M1 (S3 in M4).
+- Tapping a sentence opens a bottom sheet with its `cited_text` and the source.
+
+**Gesture capture:** from page changes of `VerticalPager` and the per-card `HorizontalPager`, with
+timestamps; double-tap; the long-press sheet; save; open paper; share to Claude.
+- Quick swipe-away is "left the hook within `quick_swipe_s` (2 s)".
+- Dwell time is recorded only to apply that threshold. It is never a ranking or quality target
+  (§6).
+
+**Ranking:**
+- **M1:** prior score + rotation over groups from `app-config.json` + 90-day expiry. Unseen cards
+  are served best first.
+- **M3:** per-subfield affinity (half-life config), rotation of field, type and source,
+  exploration share, empty-field fallback, spacing, why-picked.
+- All of it is in `:core:ranking`, with unit tests for rotation and expiry (CLAUDE.md, Testing).
+
+**Concept tracker (M2):**
+- Counts an explanation when `last_slide_reached ≥ concept.slide`.
+- Moves concept status by the config thresholds, and drops a concept back one step after the
+  unseen gap.
+- "Explain this again" → new; "Already know this" → familiar.
+- The state syncs in the snapshot. The job reads it into `concept_state` (built in V7) and the
+  per-field summary.
+
+**Distribution:** a signed APK on GitHub Releases, built by a release workflow that runs on version
+tags only. The signing key is in GitHub Secrets and never reachable from PR builds. The public APK
+holds no secret.
+
+---
+
+## 6. Config: where tunables live
+
+- **Job side:** `config/pipeline.yaml` (public, generic) plus private `*.local.*` files in the job
+  repo. Read by `config.py` (built in S4); every value has its reason and what tunes it.
+- **Phone side:** an `app:` section of `pipeline.yaml`, written by the job to `cards/app-config.json`
+  each night, so phone tunables change without a new APK. The phone falls back to built-in defaults.
+
+| Tunable (architecture brief) | Key | Read by |
+|---|---|---|
+| Full explanations before learning (~3) | `app.concepts.full_to_learning` | phone |
+| Reminders before familiar (~3) | `app.concepts.reminders_to_familiar` | phone |
+| Unseen gap before a concept drops back | `app.concepts.decay_days` | phone |
+| Concepts per card | `cards.max_concepts` | job (exists) |
+| Active fields and their shares | `fields.active.<group>.share` (+ `fields.paused`) | job (what's fetched) and phone (rotation) |
+| Exploration share (~20%, inside active fields) | `app.ranking.exploration_share` | phone |
+| Firehose share (~25%) | `selection.firehose_share` | job |
+| Classics and reviews (~1 in 15) | `app.ranking.classics_every` | phone |
+| Interest half-life | `app.ranking.half_life_days` | phone |
+| Quick swipe-away (~2 s) | `app.gestures.quick_swipe_s` | phone |
+| Unseen item expiry (~90 days) | `app.retention.unseen_days` (+ job deletion) | both |
+| Card margin over recent reading (1.5×) | `cards.margin` | job |
+| Word-cap tolerance (+15%) | `cards.cap_tolerance` | job (exists) |
+| Per-night spend ceiling (3×) | `budget.night_ceiling` | job |
+| Journal lane per active field: subfields and topics | `fields.active.<group>.openalex` | job |
+| arXiv categories per active field | `fields.active.<group>.arxiv` | job |
+| Watch-list window, proven bar, per group | `watchlist.groups.<group>.{window_days, bar}` | job (S5) |
+| Day-0 judge k, short-list size | `judge_day0.{k, shortlist}` | job (S5) |
+
+---
+
+## 7. Cost model
+
+**Unit costs (measured):**
+- Triage $0.000165 a paper (S4).
+- A kept card $0.071 all-in with checks at list price (V7 held-out). The same with checks batched
+  is ≈ $0.059 (estimated from measured tokens).
+- Context (concept picks, background) $0.0012 a paper (V7).
+
+**Triage volume for the active fields (measured, OpenAlex, 16–22 Nov 2026; section 13):**
+≈ 2,800 arXiv and ≈ 3,000 journal papers a week. I allow up to ≈ 4,000 arXiv papers, because
+assigning groups by arXiv category catches more than OpenAlex's subfields (estimated). That's
+≈ 25,000–30,000 papers a month, ≈ $4.1–5.0 at $0.000165 each **(estimated)**. Before the focus
+fields it was $5–7.
+
+| Monthly line, $25 cap | Until S5 (judge off) | After S5 |
+|---|---|---|
+| Junk-filter triage, active fields only | ≈ $4–5 | ≈ $4–5 |
+| Day-0 judge | $0 | ≈ $1–2 if Haiku (below) |
+| Claims vs evidence (#38) | ≈ $1–2 reserved | ≈ $1–2 reserved |
+| Classics (weekly, ~1 in 15) | within the card count | within the card count |
+| **Left for cards** | **≈ $18–20** | **≈ $16–19** |
+| **Cards a day at $0.071 (checks at list price)** | **≈ 8.5–9.4** | **≈ 7.5–8.9** |
+| **Cards a day at $0.059 (checks batched)** | **≈ 10.2–11.3** | **≈ 9.0–10.7** |
+
+**Day-0 judge estimate:**
+- k = 3 judgements of 10 short-listed papers in each of the 5 active groups each night is 4,500 a
+  month. At the measured triage rate per paper ($0.000165) that's ≈ $0.75, as a floor: a judging
+  prompt is likely longer.
+- Within-group pairwise comparisons of the top 5 add ≈ 10 pairs × 2 orders × 5 groups a night,
+  ≈ $0.5–1 a month at a similar rate.
+- A Sonnet-class judge costs ~20× this (config prices), about $25–35 a month, which the budget
+  can't carry. S5 has to pick a setup that fits this line.
+- All of this is **estimated**. Adding a field adds a group and its judge and triage cost; the
+  pacer takes it from cards.
+
+Monthly pacing lets light days carry over to heavy ones; the average stays the same. M1 replaces
+every estimate here with run-log numbers after two weeks.
+
+---
+
+## 8. Backup and restore of reading state
+
+Gestures, saves, collections, concept state and ranker state are made on the phone. Losing the
+phone must not lose them.
+
+- **Gestures are the source of truth.** They are appended locally and uploaded as daily segments
+  to `sync/gestures/` (several times a day, and when the app goes to the background). Concept
+  state and ranker state can be rebuilt from the full gesture log plus `cards/concept-index.jsonl`.
+  Bundles expire after 90 days, so the job keeps that small index of which slide explains which
+  concept, for every card ever published.
+- **Snapshots** speed up a restore: `sync/state/latest.json` after every sync, plus a weekly
+  snapshot, with the last 8 kept.
+- **Restore on a new phone:** enter the credential → the app downloads the latest snapshot and the
+  gesture segments after it, replays them, and fetches unexpired bundles plus `cards/kept/`.
+  Tested in M1b with a wipe-and-restore check: the state after restore must equal the state
+  before.
+- **A second copy** guards against a lost or misbehaving phone and against bad writes: each week
+  the job copies the snapshots and gesture segments into the `job` bucket, which the phone's
+  credentials can't reach. In M1 I'll check whether the chosen provider has object versioning
+  and turn it on if so.
+- The job only reads `sync/`. The phone can't write to `cards` or `job` at all.
+
+---
+
+## 9. Failure alerts
+
+A stale feed should never be the first sign of a problem.
+
+- **Each run writes `cards/status.json`:** last successful publish, cards published, failures by
+  stage, cap notice.
+- **The phone's status screen** shows it, and the feed shows a quiet line (no notification, §5)
+  when:
+  - the last publish is older than 36 hours;
+  - the last night published zero cards;
+  - the cap limited cards;
+  - R2 use or Actions minutes are near their limits (the status screen shows both meters).
+- **The job opens an issue in the private job repo** (`gh issue create`, with `issues: write`)
+  when:
+  - a run fails;
+  - the night ends with zero cards;
+  - a source fails 3 nights running;
+  - the cap limits cards (labelled `needs-decision`);
+  - R2 use passes 50% of a free-tier limit (section 4);
+  - the month's Actions minutes are projected past 1,300 (section 2).
+
+  Issues are deduplicated by title per day and closed automatically by the next good run. GitHub
+  notifies the owner of new issues according to their notification settings; that's outside the
+  app, so it doesn't break "no notifications".
+- **A watchdog workflow** in the private repo runs mid-morning. It opens an issue if
+  `status.json` wasn't updated overnight, which catches a run that never started.
+
+---
+
+## 10. Build order and acceptance
+
+**M1a: nightly job (backend; no phone yet).**
+1. Card schema file + contract test (first code PR).
+2. `storage.py` and `jobstate.py` (stage machine, ledger); private job repo with submit and
+   collect workflows at a pinned ref.
+3. **Focus fields** (section 13): active groups from arXiv categories and OpenAlex subfields and
+   topics, replacing `pipeline.yaml`'s hand-written field list, its "Other" catch-all and
+   triage-assigned fields (requirements §7). Paused fields aren't fetched. Junk-filter prompt
+   shortened, with the "AI or ML is the core contribution" rule for pharma and health; triage
+   switched to the night flow.
+4. Watch list collecting, signals and criticism; day-0 judge built but off.
+5. Pacer, run log, status file, alerts, watchdog.
+6. Cards end to end via the V7 code, with JATS extraction for journal papers not on arXiv.
+
+**Done when:**
+- 7 consecutive nights publish bundles that pass the contract test;
+- spend stays within the paced budget (ledger vs console);
+- a test confirms no card text, profile or gesture content appears in Actions logs;
+- an injected failure produces an issue and a status line.
+
+**M1b: bare feed (Android).** Set-up screen and encrypted credential, sync worker, feed with the
+generic slide renderer, source sheet, gesture capture and upload, snapshots, restore, status screen,
+release workflow.
+
+**Done when:**
+- a week of daily syncs on test bundles runs without errors;
+- the wipe-and-restore test passes on a second device;
+- the slide step-down rate is logged;
+- unit tests cover rotation and expiry, and UI tests cover the main gestures.
+
+**M1c: real cards reach the phone.** Until #38 ships, real bundles go to `cards/review/`, which the
+app doesn't read. M1b is developed on bundles from the eval sets, which stay private.
+**Done when:** #38's eval passes and its output (`claims_note`, downgrade or drop) is in the bundle.
+
+**M2: full app.** Explore, Saved and collections, daily marker, end-of-feed line, offline cache and
+prefetch, concept tracker, concept state feeding the writer, weekly classics.
+**Done when:** concept statuses move only on reached slides (unit tests), the writer receives
+statuses, and the app works offline with prefetched bundles.
+
+**M3: ranking.** Affinity, rotation, exploration, decay, spacing, why-picked; knowledge map
+(concept levels from a cached Haiku tag made by the job); live A/B of card prompts; S2 embeddings
+for near-duplicate merge and spacing; proven picks at full strength once S5 has set the bars.
+**Done when:** ranker unit tests pass, A/B metrics appear in the run log, and the near-duplicate
+merge is measured.
+
+**M4: polish.** Gesture tuning from usage, figure handling, maths rendering (S3), faithfulness edge
+cases.
+
+---
+
+## 11. Risks and deferred items
+
+| Risk | Plan |
+|---|---|
+| Batch API slow on a night | The stage machine resumes; the morning deadline publishes what's ready; the feed keeps serving unexpired cards |
+| Scheduled workflow not fired | The watchdog run raises an issue (section 9) |
+| Actions minutes run out (no payment method → blocked, never billed) | Designed for ≤ 1,500 a month; measured per run; alert at a 1,300 projection; cut polling, then sparser collect runs (section 2) |
+| R2 free tier exceeded | The job meters operations and storage; alert at 50% of a limit (section 4) |
+| Thin supply in the space and aerospace slot | Measured ≈ 75 matching journal papers and ≈ 10 arXiv papers a week (section 13). The empty-field fallback fills its turn; the run log counts how often |
+| The phone's storage credentials leak | Two bucket-scoped tokens, revocable, 1-year expiry, never in the APK; weekly backups out of the phone's reach (Q2) |
+| Watch list grows large | Refresh in bulk: OpenAlex `|` filters of up to 100 IDs (verified), each list call metered at $0.10 per 1,000 against the free daily allowance (S4 code); Semantic Scholar batch lookups; rows expire at the window |
+| Wikipedia licence (CC BY-SA) on background text | Background citations carry title and URL; the source sheet shows them |
+| A bad merge on `main` breaks the night | The job runs a pinned ref; bumping it is a reviewed PR in the private repo |
+
+**Deferred:**
+- an on-demand card proxy (only if end-of-feed hits show the need, §8);
+- the VPS;
+- a database server;
+- near-duplicate merge (M3, S2);
+- maths rendering (M4, S3);
+- live A/B (M3).
+
+---
+
+## 12. Evaluation harness
+
+- **Paper sets** (#17): dev, held-out and retired sets in `eval/`. Paper lists are committed; texts,
+  cards and outputs stay in `eval/out/` (gitignored). The held-out set is for lock decisions only.
+- **Runner:** `eval/v7_eval.py` runs the real pipeline code (`backend/frontier_feed/cards/`) on a
+  set, with the Opus judge (`eval/judge.py`, yes/no criteria, pairwise in both orders), limit
+  checks, gate agreement with the judge, and cost per kept card. The nightly job and the eval
+  share code, so an eval measures what ships.
+- **Prompt changes** carry an eval summary in the PR description, enforced by the hard-rules
+  check (#29). Card prompts use the card eval on the dev set; other prompts use the eval named in
+  their issue. Evals run on the engineer's machine within the issue's budget, never in CI.
+- **#38** adds its own eval (claims vs evidence on papers with known overclaims). M1c waits on it.
+- **Selection evals** (S5): backtests of the watch list against later outcomes, and blind agreement
+  of the day-0 judge with expert picks. They use the job state's history.
+- **Live A/B (M3):** the job assigns a prompt version per paper at random and records it in the
+  card (`prompt_version`). The phone's synced gestures give completion and drop-off per version.
+  The run log reports them weekly. Quality is learned live; the owner is never asked to rate
+  cards (DECISIONS 2026-12-05).
+
+---
+
+## 13. Focus fields: groups, sources and volumes
+
+DECISIONS 2026-12-06 (focus fields): the feed draws from a few active fields, and paused fields
+aren't fetched.
+
+**Groups come from metadata, never from a model** (requirements §7). `groups.py` assigns each
+candidate to one active group, or drops it if it matches none:
+
+| Group (share) | arXiv categories | Journal lane (OpenAlex primary topic) |
+|---|---|---|
+| AI and ML (⅓ of the main share) | cs.LG, cs.AI, cs.CL, cs.CV, stat.ML, cs.NE, cs.MA, cs.IR | Subfields Artificial Intelligence (1702), Computer Vision and Pattern Recognition (1707) |
+| Robotics and self-driving (⅓) | cs.RO | Robotics topics (e.g. T10653 Robot Manipulation and Learning, T10586 Robotic Path Planning) and T11099 Autonomous Vehicle Technology |
+| AI in pharma and health (⅓) | q-bio (BM, QM, GN, MN, TO, CB) or physics.med-ph, **together with** an AI category above. Not eess.IV: it's general image processing, so it would pull ordinary vision papers out of AI and ML | Subfields Health Informatics (2718), Radiology (2741), Drug Discovery (3002), Pharmaceutical Science (3003), Pharmacology (3004), Biomedical Engineering (2204), **with** a topic in subfield 1702 or 1707 |
+| Space and aerospace (part of the ~15% slot) | physics.space-ph, astro-ph.IM | Spacecraft and propulsion topics (e.g. T11082, T12449, T12513, T11701) |
+| Quantum (part of the ~15% slot) | quant-ph | Topics T10682 Quantum Computing Algorithms and Architecture, T10020 Quantum Information and Cryptography |
+
+- **Precedence**, when a paper matches several groups: pharma and health → robotics → quantum →
+  space → AI and ML. The more specific group wins, so an ML paper on drug discovery lands in
+  pharma and health. An arXiv paper also gets its OpenAlex topics, so a cs.LG health paper with no
+  q-bio cross-list still reaches pharma and health.
+- **"AI or ML is the core contribution"** can't be read from metadata. Metadata makes the paper a
+  candidate, and the junk filter checks the rule as a scope check, as it already does for the
+  interfaces rule. The group still comes from metadata.
+- **Scope config changes:** `scope.arxiv_sets` becomes `[cs, physics, eess, q-bio, stat]`. `math`
+  is dropped, because it's a paused field. `groups.py` drops everything in those sets that matches no
+  active group before triage, so paused fields cost nothing. `arxiv_out_of_scope_primary`
+  no longer drops q-bio papers that are cross-listed into an AI category; `scope.openalex_fields` is
+  replaced by the per-group subfields and topics above. All IDs are in config with their source
+  (api.openalex.org, checked 2026-12-06).
+- **Quantum and space get the same scope check.** quant-ph also holds foundations and quantum
+  optics, but the scope is "quantum computing and information". physics.space-ph is mostly space
+  plasma and heliophysics, and astro-ph.IM is astronomy instrumentation, but the scope is
+  "propulsion, spacecraft, instrumentation". The junk filter checks both, like pharma and health.
+  The group still comes from metadata.
+
+**Volumes (measured, OpenAlex counts for 16–22 Nov 2026, $0.025 of the free allowance):**
+
+| Group | arXiv a week | Journal articles a week |
+|---|---|---|
+| AI and ML (primary subfield 1702 or 1707) | 2,185 | 2,232 |
+| Robotics and self-driving (topics above) | 485 | 206 |
+| AI in pharma and health | 58–83 (health subfield + AI topic, or the reverse) | 279 (+250 the other way round, mostly already counted in AI and ML) |
+| Quantum (topics above) | 275 | 172 |
+| Space and aerospace (topics above) | 10 | 74 |
+| **Active total, de-duplicated** | **≈ 2,800** | **≈ 3,000** |
+
+- **The rows overlap,** so they add up to more than the total. Some robotics topics sit in the AI
+  and Computer Vision subfields, and "AI primary with a health topic" is already in AI and ML. The
+  arXiv total is a measured union: 2,185 (AI and CV subfields) + 544 (active topics outside them) +
+  58 (health primary with an AI topic). The journal total is the rows summed (≈ 2,960), which
+  slightly overcounts.
+- For comparison, all arXiv that week was 8,676 in OpenAlex, which matches S4's 8,649 from arXiv
+  itself (16–22 Nov). The active fields are about a third of it.
+- S4's journal-lane rates (#34) only partly apply: that lane was six whole OpenAlex fields
+  (≈ 23,000 a week); this one is about 3,000.
+- arXiv's own category counts weren't measured: the arXiv API rate-limited the counting script
+  (HTTP 429). M1a's first nights measure them from the OAI-PMH harvest; section 7 allows for
+  up to ≈ 4,000 arXiv papers a week.
+
+**Sources for AI in pharma and health:**
+- **arXiv:** q-bio, physics.med-ph and eess.IV papers cross-listed with an AI category, plus
+  AI-category papers whose OpenAlex topics are in a health subfield.
+- **Journals:** the OpenAlex filter above covers medical-AI journals without a hand-written list.
+  The top venues that week were mostly broad or clinical journals, e.g. Scientific Reports, Journal of
+  Medical Internet Research, npj Digital Medicine. The largest was Annals of Oncology (42), most
+  likely conference abstracts, which the junk filter has to catch; M1a checks this.
+- **Preprint servers:** medRxiv (31 of 312 works with an AI topic that week) and bioRxiv (36 of
+  1,196), measured in OpenAlex. Adding them is a source decision, so it's open question Q5 (#50).
+- **Curated lane:** no health-AI commentary source has been added yet; the existing Nature News &
+  Views and Research Highlights cover some. New curated sources are also a source decision, in Q5.
+
+**Rotation (phone):** turns follow `fields.active.<group>.share`. Exploration slots pick subfields
+inside the active groups that the reader has barely met; paused groups never appear (requirements
+§7). Classics start at ~1 in 15, only when surprising and still relevant.
+
+---
+
+## Decisions and open questions for the product channel
+
+**Decided on #48** (owner agreed in the product channel):
+- **Q1, storage: Cloudflare R2**, with three buckets:
+  - `ff-cards`: the job writes, the phone reads;
+  - `ff-sync`: the phone writes, the job reads;
+  - `ff-job`: job state and backups, with no phone access.
+
+  R2 tokens are scoped by bucket, so separate buckets are what give each credential only what it
+  needs. R2 may need a payment method even on the free tier, so the job meters its own use and
+  alerts at 50% of the free limits (section 4). No silent bill.
+- **Q2, the phone's credentials: two tokens:**
+  - "Object Read only" on `ff-cards`;
+  - "Object Read & Write" on `ff-sync`.
+
+  One QR code carries both, they expire after 1 year, and the status screen reminds 30 days before
+  expiry. They're Keystore-encrypted on the phone (section 4).
+
+  If the phone is lost: someone could read cards, gestures and state, and write or delete in
+  `ff-sync`. They can't change the published cards or touch the job's state and backups.
+  Revoking both tokens in the Cloudflare dashboard is enough, and the weekly backups in `ff-job`
+  restore anything deleted.
+- **Q4, cards a day:** `requirements.md` §10 is updated once S5 and #38 have measured their costs,
+  not now. With the focus fields the estimate is ≈ 8.5–11 a day until S5 and ≈ 7.5–10.7 after
+  (section 7).
+- **Actions minutes:** budget ≤ ~1,500 a month, with no payment method on GitHub, measured in M1
+  (section 2).
+
+**Q5 (open, #50). Sources for AI in pharma and health.** Measured in section 13:
+- medRxiv and bioRxiv together add ≈ 67 AI-topic preprints a week. That's about as many as arXiv
+  gives the group.
+- No curated health-AI commentary source exists yet.
+
+Adding sources is a product decision (how-we-work §8). My recommendation:
+- add medRxiv and bioRxiv through OpenAlex, filtered like the journal lane (AI topic plus a health
+  subfield), at ≈ $0.05 a month of triage (estimated);
+- pick curated health-AI sources in a small follow-up issue, verified the way S4 verified the
+  others.
+
+Until then, M1a ships the group with arXiv and the journal lane only.
+
+**Q3. Architecture brief §18 (decided on #5):** prompt PRs don't run the eval in CI. The PR
+description carries the eval summary (#29's rule), and no API key goes into public-repo CI. The
+brief is corrected in this PR.
+
+Other open items are tracked by their own issues: S2 (#3), S3 (#4), S5 (#35), #38 claims vs
+evidence, and #17 eval sets.
+
+---
+
+# Stage details (from the spikes and tests)
 
 ## Card stage (V7, #24)
 

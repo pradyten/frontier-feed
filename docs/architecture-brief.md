@@ -155,8 +155,12 @@ PaperScroll does arXiv HTML figure extraction and OpenAlex enrichment. Only vers
 - No slide scrolls internally. Distribution: signed APK on GitHub Releases, built by CI.
 
 ### 18. CI (Settled)
-- GitHub Actions on every PR: backend lint + tests, Android build + unit tests.
-- PRs touching `prompts/` run the eval on the dev set and post the judge summary.
+- GitHub Actions on every PR: backend tests and the hard-rules check (built, #29); Android build +
+  unit tests from M1b.
+- PRs touching `prompts/` carry an eval summary in their description (card prompts: the card eval
+  on the dev set; other prompts: the eval named in their issue), enforced by the hard-rules check
+  (#29). The eval is not run in CI: no API key goes into public-repo CI and no spend per PR
+  (decided on #5: https://github.com/pradyten/frontier-feed/issues/5#issuecomment-7473226608).
 - Secrets only in GitHub Secrets (and the private job repo).
 
 ---
