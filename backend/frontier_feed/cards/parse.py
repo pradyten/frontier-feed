@@ -15,6 +15,19 @@ SLIDE = {"HEADLINE": "hook", "LINE": "hook", "IDEA": "idea", "HOW": "how", "RESU
 
 LABEL_RE = re.compile(r"^[ \t*#]*(" + "|".join(FIELDS) + r")[ \t*]*:[ \t*]*", re.M)
 SENT_RE = re.compile(r"(?<=[.!?])[\"”')\]]?\s+(?=[A-Z0-9\"“(])")
+# A split after one of these is not a sentence end ("Fig. 2", "vs. GPT-4", "U.S. Navy", "et al. 2024").
+ABBREV_RE = re.compile(r"(?:\b(?:Fig|Figs|Eq|Eqs|Ref|Refs|Sec|Tab|vs|al|approx|cf|e\.g|i\.e|Dr|Prof)\."
+                       r"|\b(?:[A-Z]\.){2,})$")
+
+
+def split_sentences(body: str) -> list[str]:
+    out, start = [], 0
+    for m in SENT_RE.finditer(body):
+        if not ABBREV_RE.search(body[start:m.start()]):
+            out.append(body[start:m.start()])
+            start = m.end()
+    out.append(body[start:])
+    return out
 
 
 def parse(blocks: list) -> dict:
@@ -39,7 +52,7 @@ def parse(blocks: list) -> dict:
         if f not in CHECKED or not body:
             continue
         pos = s + (len(text[s:e]) - len(text[s:e].lstrip()))
-        for sent in SENT_RE.split(body):
+        for sent in split_sentences(body):
             a = text.index(sent, pos)
             b = a + len(sent)
             pos = b

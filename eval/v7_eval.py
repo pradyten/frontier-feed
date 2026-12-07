@@ -149,7 +149,7 @@ def prepare(client, p: dict, state: dict, usage: dict) -> dict:
     commentary, outlet = t2.commentary_for(p)
     ask = make_ask(client, CC["checker_model"], usage, "context")
     concepts = context.pick_concepts(ask, ce.load_reader_profile(), m["title"], m["abstract"],
-                                     key_text.split("\n\n[", 1)[0])
+                                     key_text.split("\n\n[", 1)[0], CC["max_concepts"])
     bg = context.background_for(ask, m["title"], concepts, ce.OUT / "concepts")
     names = [c["concept"] for c in bg]
     docs, kinds = documents.build(m, key_text, (outlet, commentary) if commentary else None, bg)
@@ -181,9 +181,15 @@ def run_gates(client, pid: str, inp: dict, a: dict, usage: dict, gate_models: li
     shown_before = a.get("shown")
     a["card"] = parse.as_card(a["parsed"], inp["tags"])
     a["shown"] = parse.shown(a["card"])
+    a["limits"] = ce.limit_issues({**a["card"], "concepts_outside_profile": [c for c, _ in a["parsed"]["explains"]]})
     if shown_before and a["shown"] != shown_before:
         a["judge_stale"] = True               # the trim changed what the reader sees
-    hook = make_ask(client, CC["hook_model"], own, "hook", effort=CC["hook_effort"])
+    hook_ask, hook_seen = make_ask(client, CC["hook_model"], own, "hook", effort=CC["hook_effort"]), {}
+
+    def hook(system, body, schema):           # one hook call per version, even with several gate models
+        if body not in hook_seen:
+            hook_seen[body] = hook_ask(system, body, schema)
+        return hook_seen[body]
     a["gates"] = {}
     for gm in gate_models:
         a["gates"][gm] = checks.gate(make_ask(client, gm, own, f"gate:{gm}"), hook, a["card"], a["shown"],
@@ -274,6 +280,9 @@ def main():
         # understood). Versions scored under an older gate keep that result as outcome_v<n>.
         for p in papers:
             r = R[p["id"]]
+            # rewrites made with the #24 first instruction are archived unscored (#40)
+            while len(r["attempts"]) > 1 and r["attempts"][1].get("rewrite_version") != 2:
+                r.setdefault("old_rewrites", []).append(r["attempts"].pop(1))
             for a in r["attempts"]:
                 if a.get("gate_version") != 3:
                     v = a.get("gate_version", 1)
@@ -281,9 +290,6 @@ def main():
                     run_gates(client, p["id"], r["input"], a, r["usage"], gate_models, args.gate_model)
                     save()
                     print(f"  {p['id']} scored: pass {a['outcome']['passed']}", flush=True)
-            # rewrites made with the #24 first instruction are archived (#40)
-            while len(r["attempts"]) > 1 and r["attempts"][1].get("rewrite_version") != 2:
-                r.setdefault("old_rewrites", []).append(r["attempts"].pop(1))
             # a first attempt that now passes needs no rewrite: a saved one goes unused (not counted)
             while len(r["attempts"]) > 1 and r["attempts"][0]["outcome"]["passed"]:
                 r.setdefault("unused_rewrites", []).append(r["attempts"].pop(1))
@@ -347,7 +353,7 @@ def main():
                     bl["judge"] = judge_card(client, p["id"], judge.card_for_judge(bl["raw"]), r["usage"])
                     save()
                 final = r["attempts"][-1] if r["attempts"] else None
-                if final and final["outcome"]["passed"] and "pair" not in r:
+                if final and "pair" not in r:      # every paper, kept or dropped: same papers as T1
                     r["pair"] = judge_pair(client, p["id"], final["shown"], judge.card_for_judge(bl["raw"]), r["usage"])
                     save()
 
@@ -496,27 +502,39 @@ def report(papers, R, args) -> str:
               f"{(CAP_MONTH - t) / 30 / per_kept_b:.1f}" for t in TRIAGE_MONTH) +
           " cards/day** (triage $5 / $7 a month; estimated from the measured tokens)"]
 
-    # judge
+    # judge: v7 and T1 on the same papers. Dropped papers get no v7 card in the feed; their final
+    # (failed) version is still judged and compared, so "no regressions vs T1" covers every paper.
     kept_finals = [f for f in finals if f["outcome"]["passed"] and "judge" in f]
-    L += ["", "## Opus judge (yes rate)", "", "| Criterion | First attempt | Final kept cards |" +
-          (" T1 baseline |" if args.baseline else ""), "|---|---|---|" + ("---|" if args.baseline else "")]
+    kept_ids = {id(r) for r, f in zip(rows, finals) if f["outcome"]["passed"]}
+    hdr = "| Criterion | First attempt | Final, all papers | Final kept cards |"
+    if args.baseline:
+        hdr += " T1, all papers | T1, kept papers |"
+    L += ["", "## Opus judge (yes rate)", "", hdr, "|" + "---|" * (hdr.count("|") - 1)]
     for c in judge.CRITERIA:
         row = (f"| {c} | {pct(sum(a.get('judge', {}).get(c) == 'yes' for a in firsts), sum('judge' in a for a in firsts))} "
+               f"| {pct(sum(f.get('judge', {}).get(c) == 'yes' for f in finals), sum('judge' in f for f in finals))} "
                f"| {pct(sum(f['judge'][c] == 'yes' for f in kept_finals), len(kept_finals))} |")
         if args.baseline:
-            bj = [r["baseline"]["judge"] for r in rows if "judge" in r.get("baseline", {})]
-            row += f" {pct(sum(j[c] == 'yes' for j in bj), len(bj))} |"
+            for ids in (None, kept_ids):
+                bj = [r["baseline"]["judge"] for r in rows if "judge" in r.get("baseline", {})
+                      and (ids is None or id(r) in ids)]
+                row += f" {pct(sum(j[c] == 'yes' for j in bj), len(bj))} |"
         L.append(row)
     if args.baseline:
-        pairs = [r["pair"] for r in rows if "pair" in r]
-        L += ["", f"### v7 vs T1 baseline, pairwise (both orders; {len(pairs)} papers with a kept v7 card)", "",
-              "| Criterion | v7 | T1 | tie | inconsistent |", "|---|---|---|---|---|"]
-        for k in judge.PAIR_KEYS:
-            c = Counter(x[k] for x in pairs)
-            L.append(f"| {k} | {c['v7']} | {c['t1']} | {c['tie']} | {c['inconsistent']} |")
-    lim = Counter(i.split(" ")[0] for f in finals for i in f["limits"] if "words" in i)
-    L += ["", f"Limit checks on final versions (word caps now fail the gate): {dict(lim) or 'none'}; "
-              f"more than 3 concepts: {sum(any('concepts' in i for i in f['limits']) for f in finals)}"]
+        for label, ids in (("kept v7 card", kept_ids), ("v7 card dropped by the gate", None)):
+            pairs = [r["pair"] for r in rows if "pair" in r and
+                     ((id(r) in ids) if ids is not None else (id(r) not in kept_ids))]
+            L += ["", f"### v7 vs T1 baseline, pairwise (both orders): {len(pairs)} papers with a {label}", "",
+                  "| Criterion | v7 | T1 | tie | inconsistent |", "|---|---|---|---|---|"]
+            for k in judge.PAIR_KEYS:
+                c = Counter(x[k] for x in pairs)
+                L.append(f"| {k} | {c['v7']} | {c['t1']} | {c['tie']} | {c['inconsistent']} |")
+        L.append(f"\nDropped papers ({n - len(kept_ids)}) get no card in the feed; T1 had no gate and kept every card.")
+    tol = Counter(o.split(" ")[0] for f in finals for o in checks.overflows(f["parsed"], CC["word_caps"], 0.0))
+    over = sum(bool(checks.overflows(f["parsed"], CC["word_caps"], CC["cap_tolerance"])) for f in finals)
+    L += ["", f"Final versions, after the trim: over the bare cap {dict(tol) or 'none'} (allowed up to "
+              f"+{CC['cap_tolerance']:.0%}); over the tolerance: {over}; more than {CC['max_concepts']} concepts: "
+              f"{sum(len(f['parsed']['explains']) > CC['max_concepts'] for f in finals)}"]
     return "\n".join(L) + "\n"
 
 

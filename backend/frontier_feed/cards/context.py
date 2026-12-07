@@ -23,9 +23,7 @@ WIKI_UA = {"User-Agent": "frontier-feed/0.1 (https://github.com/pradyten/frontie
 # the rest of the article costs tokens the card can't use. Tuning signal: background sentences
 # the span check can't support.
 LEAD_MAX = 2_500
-# Concepts per card: "the concepts the result needs, usually 2-3" (DECISIONS 2026-12-05).
-# Reason: one screen per slide can only teach so much. Tuning signal: jargon-gate failures and
-# drop-off on concept slides (architecture brief, tunable values).
+# Default for config cards.max_concepts ("the concepts the result needs, usually 2-3").
 MAX_CONCEPTS = 3
 
 CONCEPTS_SYSTEM = """You prepare background for a card that explains one paper to one reader.
@@ -48,10 +46,11 @@ is its clear main subject), not a namesake, a different field's meaning, or a li
 MATCH_SCHEMA = _obj({"reason": STR, "match": {"type": "boolean"}})
 
 
-def pick_concepts(ask: Ask, profile: str, title: str, abstract: str, intro: str) -> list[dict]:
+def pick_concepts(ask: Ask, profile: str, title: str, abstract: str, intro: str,
+                  max_concepts: int = MAX_CONCEPTS) -> list[dict]:
     r = ask(CONCEPTS_SYSTEM.format(profile=profile),
             f"Title: {title}\n\nABSTRACT\n{abstract}\n\nINTRODUCTION\n{intro[:7000]}", CONCEPTS_SCHEMA)
-    return r["concepts"][:MAX_CONCEPTS]
+    return r["concepts"][:max_concepts]
 
 
 def _wiki_get(params: dict) -> dict:

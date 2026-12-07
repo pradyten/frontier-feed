@@ -162,6 +162,10 @@ cards:
   # (provisional, DECISIONS 2026-12-05; V7 dev: Haiku 83% vs Sonnet 32% on "understood", hook 48% both).
   # Tuned by: agreement re-checks, live drop-off on hooks.
   gate_model: claude-haiku-5-5
+  # Concepts explained per card: "the concepts the result needs, usually 2-3" (DECISIONS 2026-12-05).
+  # Reason: one screen per slide can only teach so much. Tuned by: jargon failures, drop-off on
+  # concept slides (architecture brief, tunable values).
+  max_concepts: 3
   # Rewrites before a failing card is dropped. Reason: T2 took 1/10 -> 7/10 with one rewrite;
   # a second costs another card for little gain. Tuned by: pass rate after the rewrite.
   max_rewrites: 1

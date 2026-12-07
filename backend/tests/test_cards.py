@@ -171,6 +171,31 @@ def test_trim_reverts_a_changed_sentence_that_fails_the_span_check():
     assert not out["passed"] and any("over the word cap" in r for r in out["reasons"])
 
 
+def test_trim_ignores_bad_answers():
+    p = parse.parse(LONG)
+    stats = Counter()
+    ask = fake_ask([{"sentences": [{"source": 7, "text": "Out of range."}, {"source": 0, "text": "  "}]}])
+    left = checks.trim_slides(ask, p, CAPS, 0.15, ["paper"], stats)
+    assert stats["trim_failed"] == 1 and left == ["idea 12/8 words"]
+    assert not any(s.get("deleted") for s in p["sentences"])          # slide left as it was
+
+
+def test_hook_check_sees_concept_statuses():
+    card = parse.as_card(parse.parse(CARD), {})
+    systems = []
+
+    def hook(system, body, schema):
+        systems.append(system)
+        return hook_answer()
+    checks.gate(fake_ask([gate_answers()]), hook, card, "card", "profile", "- sorting: skip", Counter())
+    assert "- sorting: skip" in systems[0]
+
+
+def test_sentences_dont_split_after_abbreviations():
+    assert parse.split_sentences("See Fig. 2 here. It beats A vs. B. The U.S. Navy too. Smith et al. 2024 agree.") == [
+        "See Fig. 2 here.", "It beats A vs. B.", "The U.S. Navy too.", "Smith et al. 2024 agree."]
+
+
 def test_rewrite_says_replace_not_explain():
     turns = checks.rewrite_turns("orig", ["[hook] not readable"], ["[idea] \"SysID\": x"], CAPS)
     msg = turns[1]["content"]

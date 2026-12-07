@@ -88,6 +88,9 @@ hook is what the reader sees first, before deciding to swipe into the card.
 THE READER
 {profile}
 
+CONCEPT STATUS (skip = the reader knows it and needs no definition)
+{statuses}
+
 You get the paper's metadata and abstract, so you know what it found, and the hook. \
 hook_readable: can this reader follow the headline and the line before reading the rest of the \
 card? Any symbol, unit, notation or term in them that this reader would need defined makes the \
@@ -240,7 +243,7 @@ def gate(ask_understood: Ask, ask_hook: Ask, card: dict, shown_card: str, profil
     pre = f"{paper}\n\n" if paper else ""
     r = ask_understood(GATE_SYSTEM.format(profile=profile, statuses=statuses), f"{pre}CARD\n{shown_card}",
                        GATE_SCHEMA)
-    h = ask_hook(HOOK_SYSTEM.format(profile=profile),
+    h = ask_hook(HOOK_SYSTEM.format(profile=profile, statuses=statuses),
                  f"{pre}HOOK\nHeadline: {card['hook']['headline']}\nLine: {card['hook']['line']}", HOOK_SCHEMA)
     body_terms = [t for t in r.get("undefined_terms") or [] if t["slide"] not in HOOK_SLIDES]
     hook_ok = h["hook_readable"]["verdict"] == "yes"                         # (a)
