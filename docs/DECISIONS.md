@@ -5,6 +5,21 @@ anywhere else in the repo.
 
 ---
 
+## 2026-12-06: v7 locked; limitations come from the claims-vs-evidence check
+**Decision (#45):**
+- **v7 is locked as the card approach.** Held-out run: 16 of 20 cards kept, 97% of sentences cited,
+  1 of 595 unsupported, about 9–11 cards a day at $25.
+- The Opus judge preferred the older T1 cards, mainly because they stated more limitations and
+  described the method more concretely. T1 cards were never fact-checked, and the judge sees only
+  the abstract. v7 deletes statements it can't trace to the paper, including absences the paper
+  never states. No cause diagnostic: no outcome would make us drop fact-checking (truth first).
+- **The limitations gap goes to #38:** cards must carry the limitations the paper itself states,
+  cited, plus a note when the paper's claims outrun its evidence. #38 stays required before cards
+  reach the phone.
+- From here, card quality changes come from live reading signals (§12), not more prompt experiments.
+**Why:** truth first is the first principle. A judge that can't verify claims prefers cards with more
+claims. The gap is real but narrow (stated limitations), and #38 addresses it with cited content.
+
 ## 2026-12-06: Card gate repairs instead of dropping; budget is monthly, not daily
 **Decision (#43):**
 - **Hook check by Opus, on the hook only** (headline and line, about $0.003 a card). Haiku and Sonnet
