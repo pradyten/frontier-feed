@@ -1,0 +1,44 @@
+# The repo's hard rules (docs/how-we-work.md section 9), on every commit a PR or a push to main
+# adds: no personal data, secrets or eval outputs; on PRs, an eval summary for prompt changes.
+# Mirrors the local hooks and also covers changes made on the web or a phone, where they don't run.
+name: Hard rules
+
+on:
+  pull_request:
+    # "edited": re-check the prompt rule when the PR description changes
+    types: [opened, synchronize, reopened, edited]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  hard-rules:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Check every new commit (and the PR description)
+        env:
+          # passed through the environment, never pasted into the script, so the PR text can't
+          # inject shell commands
+          EVENT: ${{ github.event_name }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.sha }}
+        run: |
+          if [ "$EVENT" = "pull_request" ]; then
+            printf '%s' "$PR_BODY" > "$RUNNER_TEMP/pr_body.md"
+            python scripts/check_staged.py --range "$BASE_SHA..$HEAD_SHA" --pr-body "$RUNNER_TEMP/pr_body.md"
+          elif [ -z "$BEFORE" ] || [ "$BEFORE" = "0000000000000000000000000000000000000000" ]; then
+            python scripts/check_staged.py --range "$AFTER~1..$AFTER"
+          else
+            python scripts/check_staged.py --range "$BEFORE..$AFTER"
+          fi

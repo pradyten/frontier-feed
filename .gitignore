@@ -7,6 +7,7 @@ config/*.local.*
 *.jks
 *.keystore
 local.properties
+.claude/settings.local.json
 
 # Paper text, generated cards, eval outputs (copyrighted or derived)
 eval/out/
@@ -18,7 +19,7 @@ texts/
 cards.json
 cards.html
 state.json
-data/
+/data/
 
 # Python
 __pycache__/
