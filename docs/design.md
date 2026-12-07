@@ -40,6 +40,8 @@ No slide scrolls internally.
 - Primary action (Deep dive in Claude) is an ink-filled button; others are outlined.
 - Touch targets ≥ 44 px. Text contrast ≥ 4.5:1.
 
+Active fields first (AI and ML, Robotics and self-driving, AI in pharma and health, Space and aerospace, Quantum); the others are paused (DECISIONS 2026-12-06). AI in pharma and health needs its own colour by the rules below.
+
 Starting groups. The final rotation groups are derived from the taxonomy (requirements §7); groups
 added that way (e.g. security, systems and software, signal processing, optics and photonics,
 fluids and plasma) get colours by the same rules: a distinct hue, and a darker shade for text that
