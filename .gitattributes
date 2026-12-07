@@ -1,3 +1,4 @@
 # Shell scripts and git hooks must keep LF line endings: sh fails on CRLF (Windows checkouts).
 *.sh text eol=lf
 .githooks/* text eol=lf
+schemas/**/*.json text eol=lf
