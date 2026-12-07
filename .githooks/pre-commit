@@ -1,0 +1,5 @@
+#!/bin/sh
+# Hard-rule check on the staged changes (docs/how-we-work.md §9).
+# Enable once per clone:  git config core.hooksPath .githooks
+root=$(git rev-parse --show-toplevel) || exit 1
+exec sh "$root/scripts/check_staged.sh"

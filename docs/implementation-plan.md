@@ -198,3 +198,21 @@ parsers would be slower still on 4 vCPUs.
   available (structured like the HTML route). Not measured in this spike.
 - Check LaTeXML conversion quality per paper (`ltx_ERROR` count) and fall back to the LaTeX
   source above a threshold.
+
+## Repo tooling: hard-rule hooks and CI (#29)
+
+- **One script, three triggers.** `scripts/check_staged.py` uses only the standard library, so a
+  hook never needs an install. The git hook, the Claude Code hook and CI all call it, so the
+  three can't drift apart.
+- **Its forbidden-path list repeats `.gitignore`'s "never commit" entries** on purpose:
+  `.gitignore` is bypassed by `git add -f`. Add new never-commit paths to both.
+- **Secret patterns:** known key formats, private-key blocks, and `*_API_KEY` / `*_TOKEN` /
+  `*_SECRET` / `PASSWORD` set to a literal. The script never prints the matched text.
+- **Prompt rule:** the PR description needs an `## Eval summary` heading followed by content. Any
+  eval counts (the card eval, or the one named in the issue); the section says which.
+- **Each commit is checked on its own** in CI, so a file added and then deleted later in the
+  same PR is still caught: it would stay in the public history.
+- **`data/` is anchored to the repo root** in both `.gitignore` and the check. App data lives
+  there; a code package named `data` (the usual Android layer) must stay committable.
+- **Python wrapper:** `scripts/check_staged.sh` picks `python3` or `python`, so the hooks work on
+  Windows (Git Bash), macOS and Linux.

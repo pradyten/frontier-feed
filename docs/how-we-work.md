@@ -147,5 +147,19 @@ When unsure, it's a `needs-decision`.
 - A `prompts/` change ships only with an eval summary (card prompts: the card eval; other
   prompts: the eval named in their issue).
 
-These are being turned into Claude Code hooks (pre-commit checks), so they hold even when a rule
-is forgotten.
+**Enforcement (#29).** A single script, `scripts/check_staged.py`, holds the rules. It blocks:
+- files that must never be committed, even when added with `git add -f`;
+- added lines that look like secrets;
+- on a PR, a change to `prompts/*.txt` without an `## Eval summary` section in the description.
+
+It runs in three places:
+
+| Where | Covers | Set-up |
+|---|---|---|
+| Git pre-commit hook (`.githooks/pre-commit`) | Every local commit, by anyone | Once per clone: `git config core.hooksPath .githooks` |
+| Claude Code hook (`.claude/settings.json`, before `git commit`) | Claude Code sessions. Also blocks `--no-verify` / `-n`. When the command stages files itself (`git add … && git commit`, `commit -a`), it checks everything those could pick up | None; Claude Code may ask to approve the project's hooks once |
+| CI: `hard-rules.yml` | Every commit a PR or a push to main adds, one by one, including changes made on the web or a phone. On PRs, also the eval-summary rule | Actions enabled on the repo (owner) |
+| CI: `ci.yml` | Backend tests on every PR and every push to main | Actions enabled on the repo (owner) |
+
+The log rule (no card text, gestures or reader profile in logs) can't be checked mechanically. It
+stays a review item.
