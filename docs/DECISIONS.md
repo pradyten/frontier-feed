@@ -6,9 +6,16 @@ anywhere else in the repo.
 ---
 
 ## 2026-12-06: Implementation plan approved; prompt evals stay out of CI
-**Decision (#5):**
+**Decision (#5, #48):**
 - The implementation plan's outline was approved; `docs/implementation-plan.md` now holds the full
-  plan. Its open questions (storage provider, the phone's credential) are decided separately.
+  plan.
+- **Storage: Cloudflare R2,** three buckets (`ff-cards`, `ff-sync`, `ff-job`). The job meters R2
+  use and alerts well before the free limits; no silent bill (#48).
+- **Phone credentials:** two tokens in one QR code, read-only on `ff-cards` and read-write on
+  `ff-sync`, 1-year expiry with a 30-day reminder, Keystore-encrypted (#48).
+- **Actions minutes:** designed for ≤ ~1,500 a month, no payment method on GitHub, measured in M1.
+  If it runs high: cut in-process polling first, then make collect runs sparser (#48).
+- **Cards a day:** `requirements.md` §10 is updated once S5 and #38 have measured their costs (#48).
 - **Prompt PRs don't run the eval in CI.** The PR description carries the eval summary (card
   prompts: the card eval on the dev set; other prompts: the eval named in their issue), enforced by
   the hard-rules check (#29). No API key goes into public-repo CI.
