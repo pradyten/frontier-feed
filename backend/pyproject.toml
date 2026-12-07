@@ -11,6 +11,7 @@ dependencies = [
     "beautifulsoup4>=4.12",
     "lxml>=5.0",
     "jsonschema>=4.26",        # card bundle contract; MIT (COPYING checked at 4.26.0)
+    "boto3>=1.44",             # R2 over the S3 API; Apache-2.0 (LICENSE checked in the 1.44.19 wheel)
 ]
 
 [project.optional-dependencies]

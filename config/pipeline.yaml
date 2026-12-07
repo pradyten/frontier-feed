@@ -180,6 +180,28 @@ cards:
   hook_model: claude-opus-5-5
   hook_effort: low
 
+# ---- Nightly job (#53; plan sections 1, 2, 9) ----------------------------------------------------
+# Times are relative to the submit run, so no time zone is committed: the cron times live in the
+# private job repo only.
+job:
+  # Hours after the submit run when the night publishes what's done and closes ("morning deadline").
+  # Reason: cards should be on the phone by morning. Tuned by: batch times in the run log.
+  deadline_hours: 10
+  # Actions minutes a month (DECISIONS #48: design for <= ~1,500, inside GitHub Free's included
+  # amount; no payment method, so runs can never bill). Alert when the month's projection passes
+  # minutes_alert, from day min_days_for_projection (earlier projections swing too much).
+  minutes_target: 1500
+  minutes_alert: 1300
+  min_days_for_projection: 3
+  # Alert when R2 use passes this share of any free-tier limit (DECISIONS #48: well before it).
+  r2_alert_share: 0.5
+  # The watchdog alerts when no night has been published for this long (a run that never started).
+  watchdog_stale_hours: 30
+  # A stage that raises this many times is marked failed and its night closes (no endless retries).
+  max_stage_failures: 3
+  # Dry-run nights (#53): fake batches that end after these minutes, no LLM calls.
+  dry_run_batch_minutes: {triage: 20, cards: 20}
+
 # ---- Model prices (USD per million tokens, Batch API = 50% of list) -----------------------------
 # Haiku 5.5 list: $0.10 in / $0.50 out (prompts up to 100k tokens). Checked 2026-12-05.
 prices:
