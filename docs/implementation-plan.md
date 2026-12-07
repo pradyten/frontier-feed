@@ -118,6 +118,17 @@ logging helper refuses free text from card, profile or gesture objects (tested).
 
 ## 2. Private job repo
 
+**Built in #53:**
+- `storage.py`: R2 over the S3 API, plus folder and in-memory versions, with conditional puts and
+  an R2 usage meter.
+- `jobstate.py`: nights and the ledger as JSON files, not SQLite. They're small, readable, and
+  written with conditional puts.
+- `job.py`: the `submit`, `collect` and `watchdog` runs.
+- `alerts.py`: issues in the private repo.
+- `deploy/job-repo/`: the workflow templates, and the owner's set-up steps in its README.
+- `scripts/bump_job_ref.sh` isn't built yet: bumping `job-ref` is a one-line edit until it's
+  needed.
+
 | Public (this repo) | Private (job repo) |
 |---|---|
 | All code, prompts, `config/pipeline.yaml`, example configs, tests | `.github/workflows/nightly.yml` (submit and collect crons) |
@@ -253,8 +264,10 @@ sync/                        written by the phone, read by the job
   state/<device>/latest.json               snapshot: concept state, saves, collections, ranker state
   state/<device>/YYYY-Www.json             weekly snapshots, last 8 kept
 job/                         job only; the phone has no access
-  state.sqlite               job state: watch list, seen items, per-night stage machines, monthly ledger
-  runlog/YYYY-MM-DD.json
+  nights/YYYY-MM-DD.json     per-night stage machine (built in #53)
+  ledger/YYYY-MM.json        the month: R2 operations and stored bytes, Actions minutes, spend (#53)
+  runlog/YYYY-MM.json        one record per run: stage events, minutes, R2 operations (#53)
+  (watch list, seen items)   storage decided in #55
   backup/                    weekly copies of sync/ snapshots and gesture segments
 ```
 
