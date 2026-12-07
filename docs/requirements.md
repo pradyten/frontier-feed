@@ -289,20 +289,21 @@ How many cards the cap pays for is measured, not assumed:
   ~$0.045 including rewrites at T2's rewrite rate.
 - **Triage (measured, S4):** $0.000165 per paper. Estimate after narrowing journals and shortening
   the junk-filter prompt: ~$5–7/month. Watch-list refreshes use free metadata.
-- **Measured (V7 dev, #24, #43):** $0.020 per card at first attempt, $0.028 per rewrite; the
-  cost per *kept* card depends on how many cards the gate drops.
-- **Estimate:** with the 2026-12-06 gate (Opus hook check, cap tolerance, trim instead of drop),
-  roughly 10–12 cards/day on average; V7 re-measures it before the lock.
+- **Measured (V7 held-out, #24):** 16 of 20 cards kept; $0.071 per kept card with checks at list
+  price, which is ≈ 8.4–9.4 cards/day at $25. With checks on the Batch API (estimated): $0.059,
+  ≈ 10–11 cards/day.
 - The reader's real demand is learned from usage (items reached per day, end-of-feed hits).
 
 ## 11. Card prompt
 
-Locked version on `main`: `prompts/card_v4.txt`, until v7 replaces it. v5/v6 were explored and
-not adopted (see `DECISIONS.md`). **The card approach is locked (2026-12-04):** v7 = v5's
+Locked version: **`prompts/card_v7.txt` (locked 2026-12-06, #24, #45)**; it replaces v4 when
+V7's PR merges. v5/v6 were explored and not adopted (see `DECISIONS.md`). **The card approach is locked (2026-12-04):** v7 = v5's
 principles (without the evidence-level sentence, now set in code) + expert commentary + concept
 background + live concept state + Citations with the per-sentence check + the jargon gate. No further prompt experiments before M1. v7 gets one
 confirmation run on the dev set and one lock decision on the held-out set; after that, real usage
-drives changes (live comparisons, §12). Principles: truth first (every sentence traces to the input); inform, don't sell;
+drives changes (live comparisons, §12). **Limits:** each card carries the limitations the paper
+itself states, cited, plus a note when its claims outrun its evidence; this is ensured by the
+claims-vs-evidence check (#38), not by uncited statements. Principles: truth first (every sentence traces to the input); inform, don't sell;
 explain why, not only what; mechanism, not apparatus; explain with the field's real concepts,
 using the supplied background; only the concepts the result needs (usually 2–3); numbers only when they carry the result
 and the reader can interpret them; limits and debate are part of the result; rules state their
