@@ -264,7 +264,7 @@ Figures: from arXiv HTML. Papers without HTML show the typeset key statement ins
   repo); private object storage for cards and synced gestures. A small VPS only if a later need
   requires a live endpoint.
 - Models: Claude Haiku 5.5 (triage, concept picking, faithfulness), Claude Sonnet 5.5 (cards,
-  effort `medium`), Claude Opus 5.5 (evaluation judge only, never per card). The quality-gate
+  effort `medium`), Claude Opus 5.5 (evaluation judge; per card only for the two-line hook check). The quality-gate
   model is the cheapest one that agrees well enough with the Opus judge (chosen in V7). Embeddings from Semantic Scholar where
   available.
 - Maths rendering: on the phone natively or on the server (decided by spike).
@@ -273,8 +273,12 @@ Figures: from arXiv HTML. Papers without HTML show the typeset key statement ins
 ## 10. Budget
 
 **Hard cap: $25/month**, never exceeded:
-- The nightly job paces spending: (cap − spent) ÷ days left; fixed costs (triage, checks) first,
-  the rest decides how many cards are written.
+- The nightly job paces spending against the **monthly** cap, not a fixed daily amount:
+  (cap − spent) ÷ days left, fixed costs (triage, checks) first. Budget a light day doesn't use stays
+  available, so after a heavy reading day the next night writes more. One night can spend at most a
+  multiple of the even daily share (config, starting 3×), so one binge can't empty the month.
+- Cards not read on a light day stay in the feed until they expire, so a heavy day keeps going
+  into them, best first.
 - The Anthropic console spend limit is set to the same amount as a backstop.
 - When the cap limits cards, the feed continues with already-written items, and the reader is told
   through a quiet feed line and the status screen, plus a `needs-decision` issue. The owner decides
@@ -285,9 +289,10 @@ How many cards the cap pays for is measured, not assumed:
   ~$0.045 including rewrites at T2's rewrite rate.
 - **Triage (measured, S4):** $0.000165 per paper. Estimate after narrowing journals and shortening
   the junk-filter prompt: ~$5–7/month. Watch-list refreshes use free metadata.
-- **Estimate:** at cold start the cap pays for roughly 15–20 cards/day. Setting the evidence
-  level in code and the new uncited-sentence rule should cut rewrites; V7 re-measures the cost
-  per card and this section is updated.
+- **Measured (V7 dev, #24, #43):** $0.020 per card at first attempt, $0.028 per rewrite; the
+  cost per *kept* card depends on how many cards the gate drops.
+- **Estimate:** with the 2026-12-06 gate (Opus hook check, cap tolerance, trim instead of drop),
+  roughly 10–12 cards/day on average; V7 re-measures it before the lock.
 - The reader's real demand is learned from usage (items reached per day, end-of-feed hits).
 
 ## 11. Card prompt
@@ -317,9 +322,17 @@ reasons. Reader profile is injected from `config/reader_profile.local.yaml` (nev
   they drop off, "explain this again", and quick swipe-aways. Prompt versions are compared by
   randomising per paper and measuring completion and drop-off inside entered carousels (a few
   weeks per comparison).
-- **Quality gate in the pipeline:** the hook and jargon checks run on every card, using the
-  cheapest model that agrees well enough with the Opus judge (chosen in V7, provisional). A card
-  with an undefined term or notation (in the headline especially) gets one rewrite, then is dropped.
+- **Quality gate in the pipeline:** runs on every card, using the cheapest model that agrees well
+  enough with the Opus judge (chosen in V7, provisional), except the hook: **Opus checks the hook
+  (headline and line) only**, which costs about $0.003 a card, because the cheaper models agreed with
+  Opus on hooks only about half the time. It hard-fails only on what blocks understanding: (a) the
+  hook isn't readable before the card, including any undefined term or notation in the headline or
+  line; (b) the card doesn't convey what was found and why it matters; (c) a slide that wouldn't fit
+  one screen. Word caps allow a tolerance (config, starting +15%); a slide beyond it is trimmed
+  (citations kept, the changed sentences re-checked) rather than dropped. The caps are tuned in M1
+  from how slides actually fit on the phone. Other undefined terms become rewrite hints: the rewrite **replaces
+  unneeded terms with plain words** and explains only the concepts the result needs. A failing card
+  gets one rewrite, then is dropped. Terms per card are logged as a metric.
 - Prompt optimisation tools (e.g. DSPy GEPA) may be used after M1, against live signals.
 - **Selection quality** is measured without relying on the reader's expertise: a backtest against
   later outcomes (field-normalised citations, expert commentary, top-venue acceptance), and
