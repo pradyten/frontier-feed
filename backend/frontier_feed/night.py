@@ -22,7 +22,7 @@ import hashlib
 from collections import Counter
 from datetime import date, datetime, timedelta, timezone
 
-from . import filters, groups, junk, merge, triage
+from . import curated, filters, groups, junk, merge, triage
 from .jobstate import WAIT, JobState, iso, parse_iso
 from .models import Candidate
 from .storage import PreconditionFailed, Storage
@@ -76,13 +76,25 @@ def ingest(cfg: dict, night: date, http=None, oa=None) -> tuple[list[Candidate],
         n0 = len(jr)
         jr.extend(oa.works(f))
         stats[f"openalex:{lane}"] = len(jr) - n0
+    merged = merge.merge(ax + jr)
+    # the curated lane: commentary, editor picks, blogs, community, linked to papers (#55)
+    try:
+        refs, st = curated.signals(http, cfg, y - timedelta(days=cfg["curated"]["window_days"] - 1), y)
+        stats.update(st)
+        merged, st = curated.attach(merged, refs, cfg, http, oa)
+        stats.update({f"curated:{k}": v for k, v in st.items()})
+        merged = merge.merge(merged)
+    except Exception as e:                                  # noqa: BLE001 - the firehose still runs
+        stats[f"curated_failed:{type(e).__name__}"] += 1
     stats["openalex_usd_x1e4"] = round(oa.cost_usd * 1e4)
-    return merge.merge(ax + jr), stats
+    return merged, stats
 
 
-def screen(cands: list[Candidate], cfg: dict, seen: dict) -> tuple[list[Candidate], Counter]:
-    """Free steps before the model: filters, groups (paused fields dropped), no abstract, seen."""
-    out, stats = [], Counter()
+def screen(cands: list[Candidate], cfg: dict, seen: dict) -> tuple[list[Candidate], Counter, dict]:
+    """Free steps before the model: filters, groups (paused fields dropped), no abstract, seen.
+    Papers already judged on an earlier night aren't sent again, but their new signals are
+    returned ({key: [signal dicts]}) for the watch list."""
+    out, stats, updates = [], Counter(), {}
     for c in cands:
         reason = filters.free_filter_reason(c, cfg)
         if not reason:
@@ -91,12 +103,19 @@ def screen(cands: list[Candidate], cfg: dict, seen: dict) -> tuple[list[Candidat
         reason = reason or junk.free_drop_reason(c, cfg)
         if not reason and c.key in seen:
             reason = "seen"
+            if c.signals:
+                updates[c.key] = [_sig(s) for s in c.signals]
         if reason:
             stats[f"dropped:{reason}"] += 1
             continue
         stats[f"to_junk_filter:{c.group}"] += 1
         out.append(c)
-    return out, stats
+    return out, stats, updates
+
+
+def _sig(s) -> dict:
+    return {"tier": s.tier, "source": s.source, "url": s.url,
+            "seen": s.seen.isoformat() if s.seen else None, "weight": s.weight}
 
 
 # ---- the stage ------------------------------------------------------------------------------
@@ -127,8 +146,9 @@ class Triage:
         nd = date.fromisoformat(night["night"])
         cands, stats = self.ingest_fn(self.cfg, nd)
         seen, _ = self.s.get_json("job", SEEN_KEY)
-        keep, st2 = screen(cands, self.cfg, seen or {})
+        keep, st2, updates = screen(cands, self.cfg, seen or {})
         stats.update(st2)
+        self.s.put_json("job", _prefix(night) + "signals.json", updates)
         items = {cid_for(c): c for c in keep}
         stage["counts"] = {k: v for k, v in sorted(stats.items())}
         if not items:
@@ -198,7 +218,7 @@ class Triage:
             errored.discard(cid)
             if v.keep:
                 counts[f"kept:{c.group}"] += 1
-                survivors[cid] = {**_cand_dict(c), "item_type": v.item_type, "hype": v.hype}
+                survivors[cid] = {**_cand_dict(c), "key": c.key, "item_type": v.item_type, "hype": v.hype}
             else:
                 counts[f"dropped:{v.drop_reason}"] += 1
         self.s.put_json("job", _prefix(night) + "survivors.json", survivors)

@@ -155,9 +155,8 @@ signals:
   tier_bonus: {1: 1.0, 2: 0.7, 3: 0.7, 4: 0.5, 5: 0.25}
   # Capped signals (requirements §7): the bonus never exceeds this.
   cap: 1.5
-  # Community-only items can't nominate alone: they need a second independent signal. Two
-  # distinct community sources (e.g. HF and HN) count as independent.
-  community_min_sources: 2
+  # Community signals (tier 5) never nominate, however many sources (requirements §4; PR #65
+  # review). S4's `community_min_sources: 2` rule was removed; S4's recorded results used it.
   # A curation signal attaches to a linked paper only if the paper is at most this old when the
   # item appears. Reason: commentary also cites background papers (measured in S4: a Viewpoint
   # citing 1976 work); those aren't nominations (old landmark papers are the classics job's).
@@ -197,6 +196,39 @@ junk_filter:
   # arXiv OAI datestamp days harvested each night (a missed night is caught up; seen drops repeats)
   arxiv_stamp_days: 3
   seen_keep_days: 45        # longer than the look-back, so nothing in the window is forgotten
+
+# ---- Curated lane, watch list, day-0 judge (requirements §8 steps 3, 6, 7; #55) ----------------
+curated:
+  # Feed and community items dated in the last N days are read each night. Signals are
+  # deduplicated on the watch list by (source, url), so the overlap between nights is harmless.
+  window_days: 2
+
+watchlist:
+  # Until S5 (#35) sets per-group windows and bars, every survivor is kept this long and the list
+  # only collects (no proven picks). Reason: long enough for S5 to measure how signals grow.
+  default_window_days: 120
+  bar: null                 # S5: e.g. {cited_gain: N, influential: N, commentary: N, reuse: N}
+  groups: {}                # S5: <group>: {window_days: N, bar: {...}}
+  # Refresh cadence (free metadata): rows younger than young_days nightly, older every 3rd night;
+  # Crossref (criticism) and Hugging Face (reuse) weekly per row, spread over the week.
+  young_days: 30
+  refresh_every_days: {young: 1, old: 3}
+  crossref_every_days: 7
+  hf_every_days: 7
+  hf_max_per_night: 300     # one HF call per paper; capped to keep the run short
+  hf_groups: [ai_ml, robotics, pharma_health]
+
+judge_day0:
+  # Built in #55, off until S5 sets it up: it runs only when enabled AND a bar is set.
+  enabled: false
+  bar: null
+  model: claude-haiku-5-5
+  effort: low
+  max_tokens: 2048
+  prompt: judge_day0_v0.txt
+  k: 3                      # judgements averaged per short-listed paper
+  shortlist: 10             # papers per group
+  pairwise_top: 5           # of the short-list, compared in pairs (both orders)
 
 # ---- Cards (requirements §8 steps 9-12; V7, #24) -------------------------------------------------
 cards:

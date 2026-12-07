@@ -10,7 +10,7 @@ import pytest
 from frontier_feed import config, groups, job, jobstate, junk, night
 from frontier_feed.cards import evidence
 from frontier_feed.ingest import openalex
-from frontier_feed.models import Candidate
+from frontier_feed.models import Candidate, Signal
 from frontier_feed.storage import MemoryStorage
 
 CFG = config.load()
@@ -137,7 +137,9 @@ def test_free_drop_without_abstract():
 def test_screen_drops_paused_seen_and_abstractless():
     cs = [ax("cs.LG", aid="1"), ax("math.NT", aid="2"), ax("cs.LG", aid="3"),
           Candidate("T", "arxiv", arxiv_id="4", categories=["cs.LG"]), ax("cs.LG", aid="5", is_retracted=True)]
-    out, st = night.screen(cs, CFG, seen={"arxiv:3": "2026-12-01"})
+    cs[2].signals = [Signal(1, "quanta", "https://q/1")]
+    out, st, updates = night.screen(cs, CFG, seen={"arxiv:3": "2026-12-01"})
+    assert list(updates) == ["arxiv:3"] and updates["arxiv:3"][0]["source"] == "quanta"
     assert [c.arxiv_id for c in out] == ["1"] and out[0].group == "ai_ml"
     assert st == Counter({"to_junk_filter:ai_ml": 1, "dropped:paused_field": 1, "dropped:seen": 1,
                           "dropped:no_abstract": 1, "dropped:retracted": 1})
@@ -255,7 +257,7 @@ def test_wait_keeps_the_stage_pending():
 
 
 def test_real_night_stages():
-    assert [s.name for s in job.stages(MemoryStorage(), CFG, dry_run=False)] == ["triage", "cards", "publish"]
+    assert [s.name for s in job.stages(MemoryStorage(), CFG, dry_run=False)] == ["triage", "judge", "watchlist", "cards", "publish"]
 
 
 def test_losing_the_claim_race_waits():

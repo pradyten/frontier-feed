@@ -4,7 +4,8 @@ Verified against help.openalex.org (2026-12-05):
 - key as `api_key` query param; a free key gives $1/day of usage.
 - single entity by ID/DOI: free; list+filter: $0.10 per 1,000 calls (one call per page of <= 100).
 - usage is reported in `meta.cost_usd` and X-RateLimit-* headers; we sum `meta.cost_usd` per call.
-- retracted works are "pulled" from lists by default; single lookups carry `is_retracted`.
+- `is_retracted` is on every work. Measured 2026-12-07: a list call filtered by DOI returns a
+  retracted work with is_retracted true (an earlier note here said lists drop them; not so).
 - abstracts only as `abstract_inverted_index`.
 """
 
@@ -133,7 +134,7 @@ class OpenAlex:
         try:
             w = self._get(f"/works/https://doi.org/{doi}", select=SELECT)
         except HttpError as e:
-            log.info("openalex doi lookup failed: %s", e)
+            log.info("openalex doi lookup failed: %s", str(e).split(":", 1)[0])   # no paper id in logs
             return None
         return work_to_candidate(w, firehose=False)
 
