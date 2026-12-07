@@ -305,9 +305,9 @@ def main():
             reqs = []
             for p in todo:
                 r = R[p["id"]]
-                last = r["attempts"][-1]
+                last = r["attempts"][-1] if n else None
                 extra = (checks.rewrite_turns(last["text"], last["outcome"]["reasons"], last["outcome"]["hints"],
-                                              CC["word_caps"]) if n else None)
+                                              CC["word_caps"]) if last else None)
                 reqs.append({"custom_id": f"{p['id']}-a{n + 1}", "params": documents.card_params(
                     CC["model"], CC["max_tokens"], CC["effort"], r["input"]["system"], r["input"]["docs"], extra)})
             out = run_batch(client, reqs)
