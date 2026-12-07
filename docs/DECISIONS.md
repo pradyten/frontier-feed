@@ -5,6 +5,31 @@ anywhere else in the repo.
 
 ---
 
+## 2026-12-06: Focus fields: a few active fields, widened over time
+**Decision:**
+- The goal is unchanged: curiosity, interesting over important, not a career tool. The feed
+  surfaces papers worth a deep dive; deep dives (in Claude) are where most learning happens.
+- **The feed draws from a few active fields at a time.**
+  - **Equal shares:** AI and machine learning; robotics and self-driving; AI in pharma and health.
+  - **A small slot:** space and aerospace, and quantum; starting ~15% of the feed together.
+  - **Everything else in scope is paused,** not fetched until the reader adds it.
+  - Shares are config, and the reader changes them.
+- **Adding a field** is the reader's call, informed by the knowledge map's levels.
+- **"AI in pharma and health"** = drug discovery, clinical and health data, medical AI: papers where
+  AI or ML is the core contribution. Plain biology or medicine without an AI focus stays out.
+- **Classics drop to ~1 in 15**, and only when surprising and still relevant; the ranker adjusts.
+  Prerequisite ladders stay out of scope.
+- **Exploration slots stay inside the active fields.**
+**Why:** depth in a few fields within a couple of years beats thin coverage of every field over
+many years; papers in the focus fields are the ones the reader wants to dive into. Narrowing also
+concentrates the ~9 cards a day, cuts triage cost, and leaves S5 fewer fields to tune.
+**Replaces:** "no field weighted above another" across all of scope; equal rotation over all
+fields; classics at ~1 in 5; exploration toward barely-met fields anywhere.
+**Follow-ups:**
+- the implementation plan (#48): field groups, ingestion categories, journal lane;
+- S5 (#35): active fields only;
+- the private reader profile carries the reader's own context (never the repo).
+
 ## 2026-12-06: v7 locked; limitations come from the claims-vs-evidence check
 **Decision (#45):**
 - **v7 is locked as the card approach.** Held-out run: 16 of 20 cards kept, 97% of sentences cited,
