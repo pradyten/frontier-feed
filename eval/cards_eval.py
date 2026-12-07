@@ -71,7 +71,7 @@ OUT = HERE / "out"
 TEXT_DIR = OUT / "texts"
 LOCAL_PDFS = HERE / "papers"   # eval/papers/<id>.pdf overrides the source (gitignored)
 STATE_FILE = OUT / "state.json"
-PROMPT_FILE = ROOT / "prompts" / "card_v4.txt"   # the locked prompt; --prompt overrides
+PROMPT_FILE = ROOT / "prompts" / "card_v4.txt"   # the M0 prompt (v7, locked, runs via v7_eval.py); --prompt overrides
 SETS_FILE = HERE / "paper_sets.yaml"
 PAPER_SET = "m0"      # --set; m0 is the PAPERS list below, the others come from SETS_FILE
 def out_stem(effort: str) -> str:

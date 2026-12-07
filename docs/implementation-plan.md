@@ -10,6 +10,13 @@ architecture, build order).
 
 Real M1 code in `backend/frontier_feed/cards/`; `eval/v7_eval.py` runs it on the paper sets.
 
+**Locked 2026-12-06 (#45).** Held-out: 16/20 kept, 1 of 595 sentences unsupported, $0.071 per kept
+card (≈ 8.4–9.4 cards/day at $25; ≈ 10–11 with the checks on the Batch API, estimated). The Opus
+judge preferred the unchecked T1 cards on stated limitations; that gap is #38's (cited limitations,
+plus a note when claims outrun evidence), required before cards reach the phone.
+- **M1 note:** run the trim, hook check and gate as batches in the nightly job (they ran
+  synchronously in the eval); it halves their cost and doesn't change which cards are kept.
+
 | Module | Does |
 |---|---|
 | `extract.py` | S1 extractors (arXiv HTML, LaTeX source) moved from the spike; `key_sections` picks introduction, results (a results heading, else the body sections between introduction and conclusion, else the unheaded main text) and conclusion |
