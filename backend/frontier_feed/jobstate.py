@@ -94,7 +94,7 @@ def _step(st: dict, handler: Stage, night: dict, now: datetime, past_deadline: b
             return False
         if batch is None:
             st.update(status="done", done_at=iso(now))
-            events.append(f"{st['name']}: done")
+            events.append(f"{st['name']}: done" + (f" ({st['note']})" if st.get("note") else ""))
             return True
         st.update(status="submitted", batch=batch, submitted_at=iso(now))
         events.append(f"{st['name']}: submitted")

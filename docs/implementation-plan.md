@@ -155,6 +155,57 @@ logging helper refuses free text from card, profile or gesture objects (tested).
   seen list stops repeats. arXiv: the last 3 OAI datestamp days (a missed night is caught up),
   papers still at v1 only. A paper counts as seen once it has a verdict, so failed requests retry.
 
+**Built in #55 (curated lane, watch list, day-0 judge):**
+- `curated.py`: the curated lane, moved from S4. Feeds (`sources`), HF Daily Papers and HN for
+  the last `curated.window_days` (2) become signals on the papers they link to. Missing papers
+  are looked up (arXiv, OpenAlex by DOI) and grouped like the firehose. Then they go through the
+  same screen and junk filter. A paper already judged on an earlier night isn't sent again; its
+  new signals go to `nights/<night>/signals.json` for the watch list.
+- `watchlist.py`, a stage after triage:
+  - Every survivor joins the list for its group's window (`watchlist.default_window_days`,
+    120 until S5).
+  - Each night it attaches signals, expires old rows and refreshes due rows from free metadata:
+    - OpenAlex (100 per call): the cited-by count kept as a series; journal or conference
+      acceptance; retraction.
+    - Semantic Scholar batch (500 per call): influential citations.
+    - Crossref weekly: criticism.
+    - Hugging Face weekly, capped at 300 a night: models, datasets and Spaces that link the paper.
+  - Rows younger than 30 days refresh nightly, older ones every third night. A row a source
+    doesn't know is dated too, so it isn't asked again every night.
+  - Hugging Face's nightly cap goes to rows never checked (newest first), then to the longest
+    unchecked.
+  - A source failing 3 calls in a row is skipped for the rest of the night, so an outage costs
+    minutes, not the night.
+  - Only shards whose content changed are rewritten.
+  - Picks go to `nights/<night>/picks.json`:
+    - **expert** picks (`filters.nominated`: tiers 1–4, or two community sources) are fresh picks,
+      made once;
+    - **proven** picks only when a bar is in config (none until S5), so the list only collects.
+- **Criticism from free metadata:**
+  - Retraction, withdrawal or removal (Crossref), or OpenAlex `is_retracted` → the row leaves the
+    list for good and its key goes to `watchlist/retracted.json`.
+  - Expression of concern or partial retraction → disputed.
+  - A published comment or reply (Crossref `has-comment` / `has-reply`) → contested.
+  - Correction → caveat.
+
+  A row is never downgraded. Reading
+  commentary *text* for criticism needs a model and is left to the card-stage claims check (#38).
+- `judge_day0.py`, with the draft prompt `prompts/judge_day0_v0.txt`:
+  - It's a stage after triage that runs only when `judge_day0.enabled` is true and a bar is set,
+    so it's off now.
+  - The short-list per group puts papers with any signal first, then a seeded shuffle (a
+    placeholder for S5).
+  - Requests carry the title, source and abstract only (no authors). Each paper gets k scores,
+    and the top of the short-list is compared in pairs, both orders, in one batch.
+- **Measured 2026-12-07 (live, no model calls):**
+  - The refresher returned cited-by counts, acceptance, influential citations, Crossref relations
+    and HF reuse for three known papers in 7 s.
+  - Two days of feeds and community gave 3 linked signals (2 feed items unlinked).
+  - A known retracted paper was flagged by OpenAlex (`is_retracted` in a DOI-filtered list call;
+    S4's note that lists drop retracted works was wrong) and by Crossref.
+  - Made-up ids came back as misses from OpenAlex and Semantic Scholar, and as zero reuse (HTTP 404)
+    from Hugging Face.
+
 | Public (this repo) | Private (job repo) |
 |---|---|
 | All code, prompts, `config/pipeline.yaml`, example configs, tests | `.github/workflows/nightly.yml` (submit and collect crons) |
@@ -295,10 +346,15 @@ job/                         job only; the phone has no access
   runlog/YYYY-MM.json        one record per run: stage events, minutes, R2 operations (#53)
   nights/YYYY-MM-DD/         the night's working files (#54): candidates.json (sent to the junk
                              filter), triage-claim.json (batch id, claimed before sending),
-                             survivors.json (kept papers with group, item type, hype flag)
-  seen.json                  paper key → night first sent to the junk filter, kept 45 days (#54;
-                             #55 may fold it into the watch-list store)
-  (watch list)               storage decided in #55
+                             survivors.json (kept papers with group, item type, hype flag),
+                             signals.json (new signals for papers judged earlier, #55),
+                             picks.json (expert / proven / day-0 picks for the cards stage, #55),
+                             judge-index.json (day-0 judge, when on)
+  seen.json                  paper key → night first sent to the junk filter, kept 45 days (#54)
+  watchlist/YYYY-MM-DD.json  the watch list, one shard per entry night (#55): paper key → ids,
+                             group, signals, cited-by series, influential, reuse, acceptance,
+                             criticism, last checks, picked. Expired shards are deleted.
+  watchlist/retracted.json   keys of papers removed for retraction (#55)
   backup/                    weekly copies of sync/ snapshots and gesture segments
 ```
 
@@ -429,8 +485,9 @@ holds no secret.
 | Per-night spend ceiling (3×) | `budget.night_ceiling` | job |
 | Journal lane per active field: subfields and topics | `fields.active.<group>.openalex` | job |
 | arXiv categories per active field | `fields.active.<group>.arxiv` | job |
-| Watch-list window, proven bar, per group | `watchlist.groups.<group>.{window_days, bar}` | job (S5) |
-| Day-0 judge k, short-list size | `judge_day0.{k, shortlist}` | job (S5) |
+| Watch-list window, proven bar, per group | `watchlist.groups.<group>.{window_days, bar}` (default `watchlist.default_window_days`, `watchlist.bar`) | job (S5) |
+| Watch-list refresh cadence, HF cap | `watchlist.{young_days, refresh_every_days, crossref_every_days, hf_every_days, hf_max_per_night}` | job (#55) |
+| Day-0 judge on/off, bar, k, short-list size | `judge_day0.{enabled, bar, k, shortlist, pairwise_top}` | job (S5) |
 
 ---
 

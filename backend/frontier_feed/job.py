@@ -79,7 +79,10 @@ class Publish:
 def stages(storage: Storage, cfg: dict, dry_run: bool) -> list:
     if not dry_run:
         from . import night
-        return [night.Triage(storage, cfg), night.NotBuilt("cards"), Publish(storage, cfg)]
+        from .judge_day0 import Judge
+        from .watchlist import Watchlist
+        return [night.Triage(storage, cfg), Judge(storage, cfg), Watchlist(storage, cfg),
+                night.NotBuilt("cards"), Publish(storage, cfg)]
     m = cfg["job"]["dry_run_batch_minutes"]
     return [DryBatch("triage", m["triage"]), DryBatch("cards", m["cards"]), Publish(storage, cfg)]
 
