@@ -5,6 +5,23 @@ anywhere else in the repo.
 
 ---
 
+## 2026-12-06: Implementation plan approved; prompt evals stay out of CI
+**Decision (#5):**
+- The implementation plan's outline was approved; `docs/implementation-plan.md` now holds the full
+  plan. Its open questions (storage provider, the phone's credential) are decided separately.
+- **Prompt PRs don't run the eval in CI.** The PR description carries the eval summary (card
+  prompts: the card eval on the dev set; other prompts: the eval named in their issue), enforced by
+  the hard-rules check (#29). No API key goes into public-repo CI.
+- **No Anthropic key on the phone, ever.** The phone's only credential is for storage, scoped to
+  this app's buckets and revocable.
+- **Reading state must survive losing the phone:** gestures, saves, concept state and ranker state
+  sync to private storage and restore onto a new phone.
+- **Failures are visible:** a failed night, or one that publishes no cards, shows on the status
+  screen and opens an issue in the private job repo.
+**Why:** a public repo's CI can't safely hold the key or spend per PR; the phone is the device most
+likely to be lost.
+**Replaces:** architecture brief §18's "PRs touching `prompts/` run the eval on the dev set".
+
 ## 2026-12-06: v7 locked; limitations come from the claims-vs-evidence check
 **Decision (#45):**
 - **v7 is locked as the card approach.** Held-out run: 16 of 20 cards kept, 97% of sentences cited,
