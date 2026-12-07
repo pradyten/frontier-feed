@@ -89,7 +89,9 @@ def test_expert_picks_are_fresh_and_made_once():
     st, _ = run_night(s, "2026-12-07", [surv(1, signals=[sig(1, "quanta")]), surv(2, signals=[sig(5, "hn")]),
                                         surv(3, signals=[sig(5, "hn"), sig(5, "hf", "https://hf/1")])])
     picks = s.get_json("job", "nights/2026-12-07/picks.json")[0]
-    assert set(picks) == {"arxiv:2612.00001", "arxiv:2612.00003"}        # one community source alone isn't enough
+    assert set(picks) == {"arxiv:2612.00001"}            # community never nominates, even HF + HN (§4)
+    rows = shard(s, "2026-12-07")
+    assert len(rows["arxiv:2612.00003"]["signals"]) == 2 and rows["arxiv:2612.00003"]["picked"] is None
     assert picks["arxiv:2612.00001"]["lane"] == "fresh"
     assert picks["arxiv:2612.00001"]["why_picked"] == {"kind": "expert", "reason": "commentary: quanta"}
     run_night(s, "2026-12-08", [])

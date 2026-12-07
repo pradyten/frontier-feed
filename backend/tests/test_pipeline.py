@@ -72,7 +72,8 @@ def test_community_cannot_nominate_alone():
     one.in_firehose = True
     assert filters.lane(one, CFG) == "firehose"
     two = Candidate("T", "x", signals=[Signal(TIER_COMMUNITY, "hf"), Signal(TIER_COMMUNITY, "hn")])
-    assert filters.lane(two, CFG) == "curated"
+    assert not filters.nominated(two, CFG)                    # two community sources: still community
+    assert filters.lane(two, CFG) is None
     same_twice = Candidate("T", "x", signals=[Signal(TIER_COMMUNITY, "hn"), Signal(TIER_COMMUNITY, "hn")])
     assert not filters.nominated(same_twice, CFG)
     blog = Candidate("T", "x", signals=[Signal(TIER_BLOG, "blog_tao")])

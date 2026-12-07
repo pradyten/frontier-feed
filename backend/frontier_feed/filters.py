@@ -46,12 +46,10 @@ def signal_fresh(c: Candidate, seen, cfg: dict) -> bool:
 
 
 def nominated(c: Candidate, cfg: dict) -> bool:
-    """Does the curated lane nominate this item? Tiers 1-4 nominate alone; community signals need
-    `community_min_sources` distinct community sources (requirements §4: capped, can't nominate alone)."""
-    if any(s.tier < TIER_COMMUNITY for s in c.signals):
-        return True
-    community = {s.source for s in c.signals if s.tier == TIER_COMMUNITY}
-    return len(community) >= cfg["signals"]["community_min_sources"]
+    """Does the curated lane nominate this item? Only an expert source (tiers 1-4) nominates.
+    Community signals (tier 5) are capped and cannot nominate alone (requirements §4); two
+    community sources are still community alone (PR #65 review). They count as capped signals."""
+    return any(s.tier < TIER_COMMUNITY for s in c.signals)
 
 
 def lane(c: Candidate, cfg: dict) -> str | None:

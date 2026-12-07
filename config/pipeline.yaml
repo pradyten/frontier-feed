@@ -155,9 +155,8 @@ signals:
   tier_bonus: {1: 1.0, 2: 0.7, 3: 0.7, 4: 0.5, 5: 0.25}
   # Capped signals (requirements §7): the bonus never exceeds this.
   cap: 1.5
-  # Community-only items can't nominate alone: they need a second independent signal. Two
-  # distinct community sources (e.g. HF and HN) count as independent.
-  community_min_sources: 2
+  # Community signals (tier 5) never nominate, however many sources (requirements §4; PR #65
+  # review). S4's `community_min_sources: 2` rule was removed; S4's recorded results used it.
   # A curation signal attaches to a linked paper only if the paper is at most this old when the
   # item appears. Reason: commentary also cites background papers (measured in S4: a Viewpoint
   # citing 1976 work); those aren't nominations (old landmark papers are the classics job's).

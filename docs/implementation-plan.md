@@ -178,7 +178,8 @@ logging helper refuses free text from card, profile or gesture objects (tested).
     minutes, not the night.
   - Only shards whose content changed are rewritten.
   - Picks go to `nights/<night>/picks.json`:
-    - **expert** picks (`filters.nominated`: tiers 1–4, or two community sources) are fresh picks,
+    - **expert** picks (`filters.nominated`: at least one tier 1–4 source; community sources never
+      nominate, however many, PR #65 review) are fresh picks,
       made once;
     - **proven** picks only when a bar is in config (none until S5), so the list only collects.
 - **Criticism from free metadata:**
