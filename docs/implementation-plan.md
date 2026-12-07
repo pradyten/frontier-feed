@@ -128,6 +128,13 @@ logging helper refuses free text from card, profile or gesture objects (tested).
 - `deploy/job-repo/`: the workflow templates, and the owner's set-up steps in its README.
 - `scripts/bump_job_ref.sh` isn't built yet: bumping `job-ref` is a one-line edit until it's
   needed.
+- **Dry-run night on real R2 and Actions (measured, 2026-12-07).** One submit and two collect runs,
+  started by hand about 20 minutes apart, closed the night (complete) and published an empty
+  bundle. A watchdog run then read the publish back from R2. Details are on PR #62.
+  - **Minutes:** each run took 22–29 seconds, counted as 1 minute.
+  - **R2:** 5–10 Class A and 10–12 Class B operations per run.
+  - **Checksums:** boto3 1.44's default request checksums work with R2, so no
+    `R2_CHECKSUMS=when_required` fallback is needed.
 
 | Public (this repo) | Private (job repo) |
 |---|---|
