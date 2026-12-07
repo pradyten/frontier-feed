@@ -1,0 +1,426 @@
+{
+  "schema_version": "1",
+  "run_date": "2026-12-07",
+  "cards": [
+    {
+      "schema_version": "1",
+      "id": "c1-c57226d1c69854ac",
+      "paper": {
+        "title": "A synthetic example of faster sorting",
+        "authors": [
+          "A. Author",
+          "B. Author"
+        ],
+        "et_al": false,
+        "venue": "arXiv",
+        "year": 2026,
+        "url": "https://example.org/paper/sorting",
+        "arxiv_id": "2612.00001"
+      },
+      "group": "AI and ML",
+      "subfield": "1703",
+      "type": "paper",
+      "lane": "fresh",
+      "why_picked": {
+        "kind": "expert",
+        "reason": "Covered by an example outlet"
+      },
+      "evidence": {
+        "level": "preprint",
+        "criticism": null
+      },
+      "claims_note": null,
+      "abstract_only": true,
+      "prior_score": 3.4,
+      "created": "2026-12-07",
+      "expires": "2027-03-07",
+      "figure": null,
+      "key_statement": null,
+      "slides": [
+        {
+          "kind": "hook",
+          "headline": [
+            {
+              "text": "Sorting gets a step faster.",
+              "citations": [
+                {
+                  "doc_kind": "paper",
+                  "doc_title": "A synthetic example of faster sorting",
+                  "doc_url": "https://example.org/paper/sorting",
+                  "start": 9,
+                  "end": 63,
+                  "cited_text": "This synthetic paper sorts lists in fewer comparisons."
+                }
+              ],
+              "support": "supported"
+            }
+          ],
+          "line": [
+            {
+              "text": "Large lists now finish in half the time.",
+              "citations": [
+                {
+                  "doc_kind": "paper",
+                  "doc_title": "A synthetic example of faster sorting",
+                  "doc_url": "https://example.org/paper/sorting",
+                  "start": 172,
+                  "end": 218,
+                  "cited_text": "On large inputs the method runs twice as fast."
+                }
+              ],
+              "support": "supported"
+            }
+          ]
+        },
+        {
+          "kind": "idea",
+          "sentences": [
+            {
+              "text": "A sorting algorithm puts a list in order.",
+              "citations": [
+                {
+                  "doc_kind": "background",
+                  "doc_title": "Sorting algorithm",
+                  "doc_url": "https://en.wikipedia.org/wiki/Sorting_algorithm",
+                  "start": 0,
+                  "end": 62,
+                  "cited_text": "A sorting algorithm puts the elements of a list into an order."
+                }
+              ],
+              "support": "supported"
+            },
+            {
+              "text": "A limit on how fast that can go had stood since 1984.",
+              "citations": [
+                {
+                  "doc_kind": "paper",
+                  "doc_title": "A synthetic example of faster sorting",
+                  "doc_url": "https://example.org/paper/sorting",
+                  "start": 64,
+                  "end": 105,
+                  "cited_text": "A bound unchanged since 1984 is improved."
+                }
+              ],
+              "support": "supported"
+            },
+            {
+              "text": "That makes this a real change.",
+              "citations": [
+                {
+                  "doc_kind": "background",
+                  "doc_title": "Sorting algorithm",
+                  "doc_url": "https://en.wikipedia.org/wiki/Sorting_algorithm",
+                  "start": 0,
+                  "end": 62,
+                  "cited_text": "A sorting algorithm puts the elements of a list into an order."
+                },
+                {
+                  "doc_kind": "paper",
+                  "doc_title": "A synthetic example of faster sorting",
+                  "doc_url": "https://example.org/paper/sorting",
+                  "start": 64,
+                  "end": 105,
+                  "cited_text": "A bound unchanged since 1984 is improved."
+                }
+              ],
+              "support": "supported",
+              "inherited": true
+            }
+          ]
+        },
+        {
+          "kind": "how",
+          "sentences": [
+            {
+              "text": "The list is cut into blocks, and blocks are merged two at a time.",
+              "citations": [
+                {
+                  "doc_kind": "paper",
+                  "doc_title": "A synthetic example of faster sorting",
+                  "doc_url": "https://example.org/paper/sorting",
+                  "start": 106,
+                  "end": 171,
+                  "cited_text": "The method splits each list into blocks that are merged in pairs."
+                }
+              ],
+              "support": "supported"
+            }
+          ]
+        },
+        {
+          "kind": "result",
+          "sentences": [
+            {
+              "text": "Large inputs run twice as fast.",
+              "citations": [
+                {
+                  "doc_kind": "paper",
+                  "doc_title": "A synthetic example of faster sorting",
+                  "doc_url": "https://example.org/paper/sorting",
+                  "start": 172,
+                  "end": 218,
+                  "cited_text": "On large inputs the method runs twice as fast."
+                }
+              ],
+              "support": "supported"
+            },
+            {
+              "text": "Small inputs gain nothing.",
+              "citations": [
+                {
+                  "doc_kind": "paper",
+                  "doc_title": "A synthetic example of faster sorting",
+                  "doc_url": "https://example.org/paper/sorting",
+                  "start": 219,
+                  "end": 245,
+                  "cited_text": "Small inputs show no gain."
+                }
+              ],
+              "support": "supported"
+            }
+          ]
+        },
+        {
+          "kind": "doors",
+          "connects": [
+            "merge sort",
+            "lower bounds"
+          ],
+          "questions": [
+            "Is the new bound tight?",
+            "Does it help on GPUs?"
+          ],
+          "source": {
+            "text": "Synthetic example, 2026",
+            "url": "https://example.org/paper/sorting",
+            "expert_coverage": [
+              {
+                "outlet": "Example Outlet",
+                "url": "https://example.org/commentary/sorting"
+              }
+            ]
+          }
+        }
+      ],
+      "concepts": [
+        {
+          "id": "wikipedia:Sorting_algorithm",
+          "name": "Sorting algorithm",
+          "slide": "idea",
+          "status_used": "full"
+        },
+        {
+          "id": "slug:merging",
+          "name": "merging",
+          "slide": "how",
+          "status_used": "reminder"
+        }
+      ],
+      "topics": [
+        "T00000"
+      ],
+      "checks": {
+        "span_supported": 7,
+        "span_partial": 0,
+        "uncited_attached": 1,
+        "uncited_deleted": 0,
+        "trimmed_slides": 0,
+        "rewritten": false,
+        "gate_model": "claude-haiku-5-5",
+        "hook_model": "claude-opus-5-5"
+      },
+      "prompt_version": "card_v7"
+    },
+    {
+      "schema_version": "1",
+      "id": "c1-3cdcf2c98572ab35",
+      "paper": {
+        "title": "A synthetic example of a quieter qubit",
+        "authors": [
+          "C. Author",
+          "D. Author",
+          "E. Author"
+        ],
+        "et_al": true,
+        "venue": "Synthetic Journal",
+        "year": 2026,
+        "url": "https://example.org/paper/qubit",
+        "doi": "10.0000/synthetic.0001"
+      },
+      "group": "Quantum",
+      "subfield": "3107",
+      "type": "paper",
+      "lane": "proven",
+      "why_picked": {
+        "kind": "proven",
+        "reason": "Cited widely in its first months"
+      },
+      "evidence": {
+        "level": "peer-reviewed",
+        "criticism": "caveat"
+      },
+      "claims_note": "Shown on one device only; the paper's claim is about qubits in general.",
+      "abstract_only": false,
+      "prior_score": 4.1,
+      "created": "2026-12-07",
+      "expires": "2027-03-07",
+      "figure": {
+        "url": "https://example.org/figures/qubit.png",
+        "caption": "A synthetic figure caption."
+      },
+      "key_statement": null,
+      "slides": [
+        {
+          "kind": "hook",
+          "headline": [
+            {
+              "text": "A qubit that stays quiet ten times longer.",
+              "citations": [
+                {
+                  "doc_kind": "paper",
+                  "doc_title": "A synthetic example of a quieter qubit",
+                  "doc_url": "https://example.org/paper/qubit",
+                  "start": 9,
+                  "end": 84,
+                  "cited_text": "This synthetic paper reports a qubit that keeps its state ten times longer."
+                }
+              ],
+              "support": "supported"
+            }
+          ],
+          "line": [
+            {
+              "text": "Longer-lived qubits mean longer calculations before errors creep in.",
+              "citations": [
+                {
+                  "doc_kind": "paper",
+                  "doc_title": "A synthetic example of a quieter qubit",
+                  "doc_url": "https://example.org/paper/qubit",
+                  "start": 9,
+                  "end": 84,
+                  "cited_text": "This synthetic paper reports a qubit that keeps its state ten times longer."
+                }
+              ],
+              "support": "supported"
+            }
+          ]
+        },
+        {
+          "kind": "idea",
+          "sentences": [
+            {
+              "text": "Qubits lose their state when stray heat reaches them.",
+              "citations": [
+                {
+                  "doc_kind": "paper",
+                  "doc_title": "A synthetic example of a quieter qubit",
+                  "doc_url": "https://example.org/paper/qubit",
+                  "start": 85,
+                  "end": 142,
+                  "cited_text": "The qubit is shielded by a layer that absorbs stray heat."
+                }
+              ],
+              "support": "supported"
+            }
+          ]
+        },
+        {
+          "kind": "how",
+          "sentences": [
+            {
+              "text": "A shielding layer soaks up the heat before it arrives.",
+              "citations": [
+                {
+                  "doc_kind": "paper",
+                  "doc_title": "A synthetic example of a quieter qubit",
+                  "doc_url": "https://example.org/paper/qubit",
+                  "start": 85,
+                  "end": 142,
+                  "cited_text": "The qubit is shielded by a layer that absorbs stray heat."
+                }
+              ],
+              "support": "supported"
+            }
+          ]
+        },
+        {
+          "kind": "result",
+          "sentences": [
+            {
+              "text": "The qubit kept its state ten times longer.",
+              "citations": [
+                {
+                  "doc_kind": "paper",
+                  "doc_title": "A synthetic example of a quieter qubit",
+                  "doc_url": "https://example.org/paper/qubit",
+                  "start": 9,
+                  "end": 84,
+                  "cited_text": "This synthetic paper reports a qubit that keeps its state ten times longer."
+                }
+              ],
+              "support": "supported"
+            },
+            {
+              "text": "It was one device, and others want to see it repeated.",
+              "citations": [
+                {
+                  "doc_kind": "paper",
+                  "doc_title": "A synthetic example of a quieter qubit",
+                  "doc_url": "https://example.org/paper/qubit",
+                  "start": 143,
+                  "end": 173,
+                  "cited_text": "The test used a single device."
+                },
+                {
+                  "doc_kind": "commentary",
+                  "doc_title": "Example Outlet",
+                  "doc_url": "https://example.org/commentary/qubit",
+                  "start": 0,
+                  "end": 60,
+                  "cited_text": "Others will want to see the result repeated on more devices."
+                }
+              ],
+              "support": "partial"
+            }
+          ]
+        },
+        {
+          "kind": "doors",
+          "connects": [
+            "quantum error correction"
+          ],
+          "questions": [
+            "Does it hold for many qubits?"
+          ],
+          "source": {
+            "text": "Synthetic Journal, 2026",
+            "url": "https://example.org/paper/qubit",
+            "expert_coverage": []
+          }
+        }
+      ],
+      "concepts": [
+        {
+          "id": "slug:qubit",
+          "name": "qubit",
+          "slide": "idea",
+          "status_used": "skip"
+        }
+      ],
+      "topics": [
+        "T10682"
+      ],
+      "checks": {
+        "span_supported": 5,
+        "span_partial": 1,
+        "uncited_attached": 0,
+        "uncited_deleted": 0,
+        "trimmed_slides": 0,
+        "rewritten": true,
+        "gate_model": "claude-haiku-5-5",
+        "hook_model": "claude-opus-5-5"
+      },
+      "prompt_version": "card_v7"
+    }
+  ]
+}

@@ -1,0 +1,180 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/pradyten/frontier-feed/schemas/card.schema.json",
+  "title": "frontier-feed card bundle, schema version 1",
+  "description": "One night's cards, written by the nightly job and read by the phone (implementation plan section 3). Additive changes keep schema_version; anything else bumps it. Word caps can't be expressed in JSON Schema: backend/frontier_feed/bundle.py check_bundle() checks them, together with citation spans and unique ids.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "run_date", "cards"],
+  "properties": {
+    "schema_version": {"const": "1"},
+    "run_date": {"type": "string", "format": "date"},
+    "cards": {"type": "array", "items": {"$ref": "#/$defs/card"}}
+  },
+  "$defs": {
+    "text": {"type": "string", "minLength": 1, "maxLength": 2000},
+    "url": {"type": "string", "pattern": "^https://", "maxLength": 2000},
+    "card": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema_version", "id", "paper", "group", "subfield", "type", "lane", "why_picked",
+                   "evidence", "claims_note", "abstract_only", "prior_score", "created", "expires",
+                   "figure", "key_statement", "slides", "concepts", "topics", "checks", "prompt_version"],
+      "properties": {
+        "schema_version": {"const": "1"},
+        "id": {"type": "string", "pattern": "^c1-[0-9a-f]{16}$",
+               "description": "Stable: a hash of the paper's primary key (arXiv ID > DOI > OpenAlex ID)."},
+        "paper": {"$ref": "#/$defs/paper"},
+        "group": {"$ref": "#/$defs/text",
+                  "description": "The focus field (rotation group), from metadata, never from a model. Values are config (fields.active), so not an enum here."},
+        "subfield": {"type": ["string", "null"], "description": "OpenAlex subfield id, e.g. \"1702\"."},
+        "type": {"enum": ["paper", "review", "classic"]},
+        "lane": {"enum": ["fresh", "proven"]},
+        "why_picked": {
+          "type": "object", "additionalProperties": false, "required": ["kind", "reason"],
+          "properties": {
+            "kind": {"enum": ["expert", "day0_judge", "proven", "classic"]},
+            "reason": {"$ref": "#/$defs/text", "description": "Shown on the hook, e.g. \"Editors' Suggestion\"."}
+          }
+        },
+        "evidence": {
+          "type": "object", "additionalProperties": false, "required": ["level", "criticism"],
+          "properties": {
+            "level": {"enum": ["preprint", "peer-reviewed"], "description": "Set in code from metadata."},
+            "criticism": {"enum": [null, "caveat", "contested", "disputed"]}
+          }
+        },
+        "claims_note": {"type": ["string", "null"], "maxLength": 600,
+                        "description": "Filled by the claims-vs-evidence check (#38) when the claims outrun the evidence; null otherwise."},
+        "abstract_only": {"type": "boolean", "description": "Written from the abstract only; labelled on the card."},
+        "prior_score": {"type": "number"},
+        "created": {"type": "string", "format": "date"},
+        "expires": {"type": "string", "format": "date"},
+        "figure": {
+          "oneOf": [
+            {"type": "null"},
+            {"type": "object", "additionalProperties": false, "required": ["url", "caption"],
+             "properties": {"url": {"$ref": "#/$defs/url"}, "caption": {"type": "string", "maxLength": 600}}}
+          ]
+        },
+        "key_statement": {"type": ["string", "null"], "maxLength": 1000, "description": "LaTeX, shown when there is no figure."},
+        "slides": {
+          "type": "array", "minItems": 5, "maxItems": 5,
+          "prefixItems": [
+            {"$ref": "#/$defs/hook_slide"},
+            {"$ref": "#/$defs/body_slide", "properties": {"kind": {"const": "idea"}}},
+            {"$ref": "#/$defs/body_slide", "properties": {"kind": {"const": "how"}}},
+            {"$ref": "#/$defs/body_slide", "properties": {"kind": {"const": "result"}}},
+            {"$ref": "#/$defs/doors_slide"}
+          ],
+          "items": false
+        },
+        "concepts": {"type": "array", "items": {"$ref": "#/$defs/concept"}},
+        "topics": {"type": "array", "items": {"type": "string"}},
+        "checks": {"$ref": "#/$defs/checks"},
+        "prompt_version": {"$ref": "#/$defs/text"}
+      }
+    },
+    "paper": {
+      "type": "object", "additionalProperties": false,
+      "required": ["title", "authors", "et_al", "venue", "year", "url"],
+      "properties": {
+        "title": {"$ref": "#/$defs/text"},
+        "authors": {"type": "array", "maxItems": 3, "items": {"type": "string"}},
+        "et_al": {"type": "boolean", "description": "More authors than listed."},
+        "venue": {"type": "string", "maxLength": 300},
+        "year": {"type": ["integer", "null"]},
+        "arxiv_id": {"type": "string"},
+        "doi": {"type": "string"},
+        "openalex_id": {"type": "string"},
+        "url": {"$ref": "#/$defs/url"}
+      }
+    },
+    "sentence": {
+      "type": "object", "additionalProperties": false, "required": ["text", "citations", "support"],
+      "properties": {
+        "text": {"type": "string", "minLength": 1, "maxLength": 600},
+        "citations": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/citation"},
+                      "description": "Every shipped sentence is cited (uncited sentences are attached to their slide's citations or deleted)."},
+        "support": {"enum": ["supported", "partial"], "description": "The checks' verdict (span check, or the attach step for inherited citations). Sentences that didn't pass never ship."},
+        "inherited": {"type": "boolean", "description": "Citations taken from its slide by the uncited-sentence rule."}
+      }
+    },
+    "citation": {
+      "type": "object", "additionalProperties": false,
+      "required": ["doc_kind", "doc_title", "doc_url", "start", "end", "cited_text"],
+      "if": {"properties": {"doc_kind": {"const": "background"}}},
+      "then": {"properties": {"doc_title": {"minLength": 1}, "doc_url": {"$ref": "#/$defs/url"}},
+               "description": "Background text is Wikipedia's: the source sheet shows the article title and link (attribution)."},
+      "properties": {
+        "doc_kind": {"enum": ["paper", "metadata", "commentary", "background"]},
+        "doc_title": {"type": "string", "description": "Plain title: the paper's, the outlet's, or the Wikipedia article's."},
+        "doc_url": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/url"}],
+                    "description": "Background citations carry the Wikipedia page (CC BY-SA attribution)."},
+        "start": {"type": "integer", "minimum": 0},
+        "end": {"type": "integer", "minimum": 1},
+        "cited_text": {"type": "string", "minLength": 1, "maxLength": 4000}
+      }
+    },
+    "sentences": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/sentence"}},
+    "hook_slide": {
+      "type": "object", "additionalProperties": false, "required": ["kind", "headline", "line"],
+      "properties": {
+        "kind": {"const": "hook"},
+        "headline": {"$ref": "#/$defs/sentences"},
+        "line": {"$ref": "#/$defs/sentences"}
+      }
+    },
+    "body_slide": {
+      "type": "object", "additionalProperties": false, "required": ["kind", "sentences"],
+      "properties": {
+        "kind": {"enum": ["idea", "how", "result"]},
+        "sentences": {"$ref": "#/$defs/sentences"}
+      }
+    },
+    "doors_slide": {
+      "type": "object", "additionalProperties": false, "required": ["kind", "connects", "questions", "source"],
+      "properties": {
+        "kind": {"const": "doors"},
+        "connects": {"type": "array", "items": {"type": "string", "minLength": 1, "maxLength": 200}},
+        "questions": {"type": "array", "items": {"type": "string", "minLength": 1, "maxLength": 300}},
+        "source": {
+          "type": "object", "additionalProperties": false, "required": ["text", "url", "expert_coverage"],
+          "properties": {
+            "text": {"type": "string", "maxLength": 600},
+            "url": {"$ref": "#/$defs/url"},
+            "expert_coverage": {"type": "array", "items": {
+              "type": "object", "additionalProperties": false, "required": ["outlet", "url"],
+              "properties": {"outlet": {"$ref": "#/$defs/text"}, "url": {"$ref": "#/$defs/url"}}}}
+          }
+        }
+      }
+    },
+    "concept": {
+      "type": "object", "additionalProperties": false, "required": ["id", "name", "slide", "status_used"],
+      "properties": {
+        "id": {"type": "string", "pattern": "^(wikipedia|slug):.+$",
+               "description": "wikipedia:<article title, spaces as underscores> when a background page was used, else slug:<name>."},
+        "name": {"$ref": "#/$defs/text"},
+        "slide": {"enum": ["hook", "idea", "how", "result"],
+                  "description": "The slide that explains it; the phone counts the explanation only when the reader reaches it."},
+        "status_used": {"enum": ["full", "reminder", "skip"]}
+      }
+    },
+    "checks": {
+      "type": "object", "additionalProperties": false,
+      "required": ["span_supported", "span_partial", "uncited_attached", "uncited_deleted", "trimmed_slides",
+                   "rewritten", "gate_model", "hook_model"],
+      "properties": {
+        "span_supported": {"type": "integer", "minimum": 0},
+        "span_partial": {"type": "integer", "minimum": 0},
+        "uncited_attached": {"type": "integer", "minimum": 0},
+        "uncited_deleted": {"type": "integer", "minimum": 0},
+        "trimmed_slides": {"type": "integer", "minimum": 0},
+        "rewritten": {"type": "boolean"},
+        "gate_model": {"type": "string"},
+        "hook_model": {"type": "string"}
+      }
+    }
+  }
+}
