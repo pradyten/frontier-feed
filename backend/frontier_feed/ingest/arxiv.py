@@ -27,16 +27,18 @@ NS = {"oai": "http://www.openarchives.org/OAI/2.0/", "raw": "http://arxiv.org/OA
 MIN_INTERVAL = 3.1   # seconds between arXiv requests
 
 
-def harvest(http: Http, sets: list[str], day_from: date, day_to: date, until: date | None = None):
+def harvest(http: Http, sets: list[str], day_from: date, day_to: date, until: date | None = None,
+            stamp_from: date | None = None):
     """New papers (v1 date in [day_from, day_to]) from each set. A datestamp is the record's
     *last* change, so a paper revised after the window carries a later stamp: datestamps are
     harvested from day_from up to `until` (default: today), and the v1 filter bounds the window.
-    The nightly job harvests yesterday's stamps and keeps v1 papers only.
+    The nightly job harvests yesterday's stamps (stamp_from = until = yesterday) and keeps papers
+    still at v1 whose v1 date is recent.
     Yields Candidates; the caller dedupes cross-listed papers."""
     until = until or date.today()
     for s in sets:
         params = {"verb": "ListRecords", "metadataPrefix": "arXivRaw", "set": s,
-                  "from": day_from.isoformat(), "until": until.isoformat()}
+                  "from": (stamp_from or day_from).isoformat(), "until": until.isoformat()}
         pages = 0
         while True:
             xml = http.get(OAI, params=params)
@@ -77,8 +79,9 @@ def _text(el, path: str) -> str:
 
 
 def raw_to_candidate(raw) -> Candidate:
-    v1 = None
+    v1, versions = None, 0
     for v in raw.iterfind("raw:version", NS):
+        versions += 1
         if v.get("version") == "v1":
             d = _text(v, "raw:date")
             try:
@@ -97,6 +100,7 @@ def raw_to_candidate(raw) -> Candidate:
         work_type="preprint",
         in_firehose=True,
         withdrawn=bool(re.search(r"\bwithdrawn\b", comments, re.I)),
+        versions=max(1, versions),
     )
 
 

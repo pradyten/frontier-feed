@@ -12,6 +12,15 @@ from frontier_feed.models import (TIER_BLOG, TIER_COMMENTARY, TIER_COMMUNITY, Ca
 CFG = config.load()
 
 
+def _s4():
+    """The S4 spike module (it keeps the pre-#54 field list for re-runs)."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("s4", config.ROOT / "backend" / "spikes" / "s4_selection.py")
+    s4 = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(s4)
+    return s4
+
+
 def tr(**kw):
     base = dict(field="Quantum", subfield="error correction", item_type="frontier", idea_clarity=4,
                 surprise=4, consequence=4, substance=4, hype=False, junk=False, junk_reason="none",
@@ -46,11 +55,14 @@ def test_free_filters():
     assert filters.free_filter_reason(ok, CFG) is None
     assert filters.free_filter_reason(Candidate("T", "x", is_retracted=True), CFG) == "retracted"
     assert filters.free_filter_reason(Candidate("T", "x", withdrawn=True), CFG) == "withdrawn"
+    # since #54 the live config has no out-of-scope primaries (groups.py decides scope); S4's had
+    legacy = _s4().legacy_config(CFG)
     bio_only = Candidate("T", "arxiv", categories=["q-bio.NC"])
-    assert filters.free_filter_reason(bio_only, CFG) == "out_of_scope_category"
+    assert filters.free_filter_reason(bio_only, CFG) is None
+    assert filters.free_filter_reason(bio_only, legacy) == "out_of_scope_category"
     bio_cross = Candidate("T", "arxiv", categories=["q-bio.NC", "physics.bio-ph"])
-    assert filters.free_filter_reason(bio_cross, CFG) is None
-    assert filters.interfaces_candidate(bio_cross, CFG)
+    assert filters.free_filter_reason(bio_cross, legacy) is None
+    assert filters.interfaces_candidate(bio_cross, legacy)
 
 
 def test_community_cannot_nominate_alone():
@@ -101,7 +113,7 @@ def test_reject_rules():
 
 
 def test_triage_schema_and_parse():
-    s = triage.schema(CFG["fields"])
+    s = triage.schema(_s4().legacy_config(CFG)["fields"])
     assert set(s["required"]) == set(s["properties"]) and s["additionalProperties"] is False
     good = {k: v for k, v in tr().__dict__.items() if k != "usage"}
     assert triage.TriageResult.from_json(json.dumps(good)).surprise == 4
@@ -128,13 +140,15 @@ def test_build_requests_uses_config():
     assert p["output_config"]["effort"] == CFG["triage"]["effort"]
 
 
-def test_arxiv_field_map_longest_prefix():
-    assert config.arxiv_field(["math-ph"], CFG) == "Applied maths"
-    assert config.arxiv_field(["math.NT"], CFG) == "Pure maths"
-    assert config.arxiv_field(["math.NA"], CFG) == "Applied maths"
-    assert config.arxiv_field(["hep-th"], CFG) == "High-energy physics"
-    assert config.arxiv_field(["cs.DC"], CFG) == "Other"
-    assert set(CFG["arxiv_field_map"].values()) <= set(CFG["fields"])
+def test_s4_spike_keeps_its_legacy_fields():
+    """#54 replaced the field list; the S4 spike re-runs with its frozen copy."""
+    s4 = _s4()
+    cfg = s4.legacy_config(CFG)
+    assert s4.arxiv_field(["math-ph"], cfg) == "Applied maths"
+    assert s4.arxiv_field(["math.NT"], cfg) == "Pure maths"
+    assert s4.arxiv_field(["cs.DC"], cfg) == "Other"
+    assert set(cfg["arxiv_field_map"].values()) <= set(cfg["fields"])
+    assert "math" in cfg["scope"]["arxiv_sets"]
 
 
 def test_cost():

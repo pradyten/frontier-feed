@@ -136,6 +136,25 @@ logging helper refuses free text from card, profile or gesture objects (tested).
   - **Checksums:** boto3 1.44's default request checksums work with R2, so no
     `R2_CHECKSUMS=when_required` fallback is needed.
 
+**Built in #54 (focus fields, ingestion, junk filter):**
+- `groups.py`: a paper's group from its arXiv categories and OpenAlex topics, with the precedence
+  from section 13; everything matching no active group is dropped before any model call. Config
+  `fields.active` replaces the hand-written field list, its arXiv map and "Other" (S4's copy is
+  frozen in `backend/spikes/s4_legacy_fields.yaml`).
+- `ingest/openalex.py`: topics for arXiv papers by DOI (100 per list call); the group lanes and
+  medRxiv/bioRxiv (#50) as one OpenAlex filter each.
+- `junk.py` and `prompts/junk_v1.txt`: the junk filter, with the group's scope check.
+- `night.py`: the real `triage` stage on #53's stage machine. Submission is claimed before sending
+  (create-only put), so a lost save can't send a night twice; a stage may now answer `WAIT` (it
+  stays pending until the next run). Real nights run triage, then a placeholder cards stage until
+  #57, then publish an empty bundle. The workflows still run `--dry-run`.
+- `cards/evidence.py`: medRxiv and bioRxiv mint their own DOIs; a repository source now means
+  preprint (it was tagged peer-reviewed).
+- **The nightly windows (measured 2026-12-07):** OpenAlex's created-date filter needs a paid plan
+  (HTTP 403), so the journal lane and preprints use a 14-day publication-date look-back and the
+  seen list stops repeats. arXiv: the last 3 OAI datestamp days (a missed night is caught up),
+  papers still at v1 only. A paper counts as seen once it has a verdict, so failed requests retry.
+
 | Public (this repo) | Private (job repo) |
 |---|---|
 | All code, prompts, `config/pipeline.yaml`, example configs, tests | `.github/workflows/nightly.yml` (submit and collect crons) |
@@ -274,7 +293,12 @@ job/                         job only; the phone has no access
   nights/YYYY-MM-DD.json     per-night stage machine (built in #53)
   ledger/YYYY-MM.json        the month: R2 operations and stored bytes, Actions minutes, spend (#53)
   runlog/YYYY-MM.json        one record per run: stage events, minutes, R2 operations (#53)
-  (watch list, seen items)   storage decided in #55
+  nights/YYYY-MM-DD/         the night's working files (#54): candidates.json (sent to the junk
+                             filter), triage-claim.json (batch id, claimed before sending),
+                             survivors.json (kept papers with group, item type, hype flag)
+  seen.json                  paper key → night first sent to the junk filter, kept 45 days (#54;
+                             #55 may fold it into the watch-list store)
+  (watch list)               storage decided in #55
   backup/                    weekly copies of sync/ snapshots and gesture segments
 ```
 
@@ -618,7 +642,9 @@ candidate to one active group, or drops it if it matches none:
 - **Precedence**, when a paper matches several groups: pharma and health → robotics → quantum →
   space → AI and ML. The more specific group wins, so an ML paper on drug discovery lands in
   pharma and health. An arXiv paper also gets its OpenAlex topics, so a cs.LG health paper with no
-  q-bio cross-list still reaches pharma and health.
+  q-bio cross-list still reaches pharma and health. The health signal may be any of a paper's OpenAlex topics
+  (#54), so an AI-primary journal article with a secondary health topic also moves to pharma and
+  health; the journal lane's fetch still asks for a health primary topic.
 - **"AI or ML is the core contribution"** can't be read from metadata. Metadata makes the paper a
   candidate, and the junk filter checks the rule as a scope check, as it already does for the
   interfaces rule. The group still comes from metadata.
@@ -657,9 +683,18 @@ candidate to one active group, or drops it if it matches none:
 - arXiv's own category counts weren't measured: the arXiv API rate-limited the counting script
   (HTTP 429). M1a's first nights measure them from the OAI-PMH harvest; section 7 allows for
   up to ≈ 4,000 arXiv papers a week.
+- **#54 re-measured on S4's triaged week with `groups.py` (measured):** the active groups hold
+  4,479 of S4's 9,070 arXiv papers (49%), more than the ≈ 2,800 above, because cross-listed
+  categories count too. AI and ML 2,917, robotics 651, quantum 543, pharma and health 261, space
+  107. Pharma and health is broader than the 58–83 above: an AI paper with a health topic anywhere
+  in its OpenAlex topics qualifies, and the scope check then drops about a third of the group. At
+  ≈ $0.0001 a paper (measured in the #54 eval), arXiv plus the journal lane (≈ 7,500 a week)
+  is ≈ $3 a month of junk filtering (estimated).
+- **Abstracts:** 98 of 279 pharma-and-health journal articles that week had no abstract in OpenAlex
+  (35%, measured), so they're dropped for free. Publisher abstract sources are a later question.
 
 **Sources for AI in pharma and health:**
-- **arXiv:** q-bio, physics.med-ph and eess.IV papers cross-listed with an AI category, plus
+- **arXiv:** q-bio and physics.med-ph papers cross-listed with an AI category (not eess.IV, see the table), plus
   AI-category papers whose OpenAlex topics are in a health subfield.
 - **Journals:** the OpenAlex filter above covers medical-AI journals without a hand-written list.
   The top venues that week were mostly broad or clinical journals, e.g. Scientific Reports, Journal of

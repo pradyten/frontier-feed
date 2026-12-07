@@ -104,6 +104,16 @@ The night makes no LLM calls and costs nothing. Its run log goes in the PR.
 After the dry run, the product channel and the owner choose the cron times and uncomment the
 `schedule:` blocks, in the private repo only.
 
+## Later: before the first real night
+
+Not needed for dry runs. When the product channel switches the workflows from `--dry-run` to real
+nights, two more repository secrets are needed (same form as step 5):
+
+| Name | Value |
+|---|---|
+| `ANTHROPIC_API_KEY` | an API key from a Claude Console workspace with a monthly spend limit set |
+| `OPENALEX_API_KEY` | a free OpenAlex key (openalex.org); it gives $1 a day of list calls |
+
 ## What the job writes
 
 | Bucket | Keys |

@@ -8,8 +8,9 @@ Every run records its Actions minutes and R2 operations in the month's ledger, w
 cards/status.json, and raises alerts (plan section 9). Output is counts, stage names and error
 classes only: never card text, gestures or the reader profile (CLAUDE.md).
 
-Until M1a-3..6 build the real stages, only --dry-run nights exist: fake batches that end after a
-set time and an empty bundle that passes check_bundle (#52). No LLM calls.
+Real nights run ingestion and the junk filter (`triage`, #54, night.py); the cards stage comes in
+#57, so until then a real night publishes an empty bundle. --dry-run nights use fake batches that
+end after a set time and make no network or LLM calls (#53).
 """
 
 from __future__ import annotations
@@ -77,7 +78,8 @@ class Publish:
 
 def stages(storage: Storage, cfg: dict, dry_run: bool) -> list:
     if not dry_run:
-        raise SystemExit("only --dry-run nights exist until M1a-3..6 build the real stages")
+        from . import night
+        return [night.Triage(storage, cfg), night.NotBuilt("cards"), Publish(storage, cfg)]
     m = cfg["job"]["dry_run_batch_minutes"]
     return [DryBatch("triage", m["triage"]), DryBatch("cards", m["cards"]), Publish(storage, cfg)]
 

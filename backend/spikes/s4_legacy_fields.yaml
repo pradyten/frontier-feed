@@ -1,0 +1,64 @@
+# The field list and arXiv map S4 (#28) ran with, frozen here when #54 replaced them with the
+# focus-field groups (config/pipeline.yaml `fields`). Only spikes/s4_selection.py reads this.
+legacy_fields:
+  - AI and ML
+  - Theory of computation
+  - Quantum
+  - Condensed matter
+  - Astrophysics
+  - High-energy physics
+  - Pure maths
+  - Applied maths
+  - Chips
+  - Robotics and self-driving
+  - Space and aerospace
+  - Interfaces
+  - Other
+
+legacy_arxiv_field_map:
+  cs.AI: AI and ML
+  cs.LG: AI and ML
+  cs.CL: AI and ML
+  cs.CV: AI and ML
+  cs.NE: AI and ML
+  cs.IR: AI and ML
+  cs.MA: AI and ML
+  stat.ML: AI and ML
+  cs.CC: Theory of computation
+  cs.DS: Theory of computation
+  cs.LO: Theory of computation
+  cs.FL: Theory of computation
+  cs.GT: Theory of computation
+  cs.CG: Theory of computation
+  cs.DM: Theory of computation
+  quant-ph: Quantum
+  cond-mat: Condensed matter
+  astro-ph: Astrophysics
+  gr-qc: Astrophysics
+  hep-: High-energy physics
+  nucl-: High-energy physics
+  math.NA: Applied maths
+  math.OC: Applied maths
+  math.PR: Applied maths
+  math.ST: Applied maths
+  math.AP: Applied maths
+  math.DS: Applied maths
+  math.IT: Applied maths
+  math.MP: Applied maths
+  math-ph: Applied maths
+  nlin: Applied maths
+  cs.NA: Applied maths
+  math: Pure maths
+  cs.AR: Chips
+  cs.ET: Chips
+  cs.RO: Robotics and self-driving
+  physics.space-ph: Space and aerospace
+  q-bio: Interfaces
+  physics.bio-ph: Interfaces
+  physics.chem-ph: Interfaces
+
+# S4's harvest scope (since replaced by fields.active and scope.arxiv_sets).
+legacy_scope:
+  arxiv_sets: [cs, math, physics, eess]
+  openalex_fields: ["17", "31", "26", "22", "21", "25"]
+  arxiv_out_of_scope_primary: [q-bio, q-fin, econ]

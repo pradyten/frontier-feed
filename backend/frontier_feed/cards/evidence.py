@@ -15,7 +15,9 @@ def evidence_level(meta: dict) -> str:
     if (meta.get("journal_ref") or "").strip():
         return PEER_REVIEWED
     doi = (meta.get("doi") or "").lower()
-    if doi and not doi.startswith("10.48550/"):        # 10.48550 = arXiv's own DOIs
+    # Preprint servers (medRxiv, bioRxiv: OpenAlex source type "repository", DOIs 10.1101/...) mint
+    # their own DOIs, so there a DOI alone doesn't mean peer review (#54).
+    if doi and not doi.startswith("10.48550/") and meta.get("venue_type") != "repository":  # 10.48550 = arXiv
         return PEER_REVIEWED
     if meta.get("venue_type") == "journal":
         return PEER_REVIEWED
