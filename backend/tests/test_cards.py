@@ -98,41 +98,84 @@ def test_checker_items_missing_from_answer_are_asked_again_once():
     assert checks.faithfulness_problems(p)[0]["verdict"] == "not_checked"
 
 
-def gate_answer(hook="yes", understood="yes", terms=()):
-    return {"hook_readable": {"verdict": hook, "reason": "r"}, "understood": {"verdict": understood, "reason": "u"},
+def gate_answers(understood="yes", terms=()):
+    return {"understood": {"verdict": understood, "reason": "u"},
             "undefined_terms": [{"term": t, "slide": sl, "reason": "x"} for t, sl in terms]}
+
+
+def hook_answer(ok="yes", terms=()):
+    return {"hook_readable": {"verdict": ok, "reason": "h"}, "terms": list(terms)}
+
+
+def run_gate(und, hook, stats=None):
+    card = parse.as_card(parse.parse(CARD), {})
+    u, h = fake_ask([und]), fake_ask([hook])
+    g = checks.gate(u, h, card, "card", "profile", "-", stats if stats is not None else Counter(), paper="PAPER")
+    return g, u, h
 
 
 def test_gate_fails_only_on_hook_or_understanding():
     stats = Counter()
-    # body terms alone don't fail the card; they become rewrite hints
-    g = checks.gate(fake_ask([gate_answer(terms=[("Unitree G1", "how"), ("SysID", "idea")])]),
-                    "card", "profile", "-", stats, paper="PAPER")
+    g, u, h = run_gate(gate_answers(terms=[("Unitree G1", "how"), ("SysID", "idea")]), hook_answer(), stats)
     assert g["passed"] and g["body_terms"] == 2 and stats["gate_body_terms"] == 2
+    assert "Headline: Sorting gets faster." in h.calls[0] and "PAPER" in h.calls[0]   # the hook alone
+    assert "CARD\ncard" in u.calls[0]
     out = checks.outcome(parse.parse(CARD), g)
     assert out["passed"] and out["reasons"] == [] and len(out["hints"]) == 2
-    # an undefined term in the headline fails the hook even if the model said "readable"
-    g = checks.gate(fake_ask([gate_answer(terms=[("O(n log n)", "headline")])]), "card", "p", "-", stats)
-    assert not g["hook_readable"] and not g["passed"]
-    assert any("in the hook" in r for r in checks.outcome(parse.parse(CARD), g)["reasons"])
-    # not understood fails
-    g = checks.gate(fake_ask([gate_answer(understood="no")]), "card", "p", "-", stats)
+    g, _, _ = run_gate(gate_answers(), hook_answer("no", ["O(n log n)"]))
+    assert not g["passed"] and any("O(n log n)" in r for r in checks.outcome(parse.parse(CARD), g)["reasons"])
+    g, _, _ = run_gate(gate_answers(understood="no"), hook_answer(), stats)
     assert not g["passed"] and stats["gate_understood_fail"] == 1
 
 
-def test_word_caps_are_hard_and_rewrite_says_replace_not_explain():
-    p = parse.parse(CARD)
-    card = parse.as_card(p, {})
-    caps = {"headline": 2, "line": 35, "idea": 80, "how": 80, "result": 80}
-    over = checks.cap_overflows(card, caps)
-    assert over == ["headline 3/2 words"]
-    g = checks.gate(fake_ask([gate_answer(terms=[("SysID", "idea")])]), "card", "p", "-", Counter())
-    out = checks.outcome(p, g, over)
-    assert out["faithful"] and not out["gate_passed"] and not out["passed"]
-    turns = checks.rewrite_turns("orig", out["reasons"], out["hints"], caps)
+LONG = blocks(
+    ("HEADLINE: ", []), ("Sorting gets faster.", [cite("We sort faster.")]),
+    ("\nLINE: ", []), ("Big lists finish sooner.", [cite("Large inputs finish sooner.")]),
+    ("\nIDEA: ", []), ("One two three four five six seven eight.", [cite("a")]),
+    (" Nine ten eleven twelve.", [cite("b")]),
+    ("\nHOW: ", []), ("h.", [cite("h")]), ("\nRESULT: ", []), ("r.", [cite("r")]),
+    ("\nCONNECTS: a ; b\nQUESTIONS: q?\nSOURCE: s\nEXPLAINS: none", []),
+)
+CAPS = {"headline": 15, "line": 35, "idea": 8, "how": 80, "result": 80}
+
+
+def test_tolerance_lets_a_slide_run_a_little_over():
+    p = parse.parse(LONG)                       # idea has 12 words; cap 8
+    assert checks.overflows(p, CAPS, 0.5) == []          # limit floor(8 * 1.5) = 12
+    assert checks.overflows(p, CAPS, 0.15) == ["idea 12/8 words"]
+
+
+def test_trim_shortens_keeps_citations_and_rechecks_changed_sentences():
+    p = parse.parse(LONG)
+    stats = Counter()
+    ask = fake_ask([{"sentences": [{"source": 0, "text": "One two three four five."}]},   # drops sentence 1
+                    {"items": [{"index": 2, "reason": "ok", "verdict": "supported"}]}])
+    left = checks.trim_slides(ask, p, CAPS, 0.15, ["paper"], stats)
+    assert left == [] and stats["trim_sentences_changed"] == 1 and stats["trim_sentences_dropped"] == 1
+    s = p["sentences"]
+    assert s[2]["text"] == "One two three four five." and s[2]["citations"][0]["cited_text"] == "a"
+    assert s[3]["deleted"] and parse.slide_text(p, "IDEA") == "One two three four five."
+    assert "ITEM 2" in ask.calls[1]                         # only the changed sentence is re-checked
+
+
+def test_trim_reverts_a_changed_sentence_that_fails_the_span_check():
+    p = parse.parse(LONG)
+    stats = Counter()
+    ask = fake_ask([{"sentences": [{"source": 0, "text": "Wrong claim now."}, {"source": 1, "text": "Nine ten."}]},
+                    {"items": [{"index": 2, "reason": "no", "verdict": "not_supported"},
+                               {"index": 3, "reason": "ok", "verdict": "supported"}]}])
+    left = checks.trim_slides(ask, p, CAPS, 0.15, ["paper"], stats)
+    assert p["sentences"][2]["text"] == "One two three four five six seven eight."   # reverted
+    assert stats["trim_reverted"] == 1 and left == ["idea 10/8 words"]
+    out = checks.outcome(p, {"passed": True, "hook_readable": True, "understood": True, "undefined_terms": []}, left)
+    assert not out["passed"] and any("over the word cap" in r for r in out["reasons"])
+
+
+def test_rewrite_says_replace_not_explain():
+    turns = checks.rewrite_turns("orig", ["[hook] not readable"], ["[idea] \"SysID\": x"], CAPS)
     msg = turns[1]["content"]
-    assert "over the word cap" in msg and "SysID" in msg and "replace it with plain" in msg
-    assert "Word caps are hard: headline 2" in msg and turns[0]["content"] == "orig"
+    assert "SysID" in msg and "replace it with plain" in msg and "Word caps: headline 15" in msg
+    assert turns[0]["content"] == "orig"
 
 
 @pytest.mark.parametrize("meta,level", [

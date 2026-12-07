@@ -27,6 +27,7 @@ and v7_<set>_report.md (counts only). Spend is logged to data/dev_spend.jsonl.
 """
 
 import argparse
+import copy
 import json
 import sys
 import time
@@ -74,7 +75,7 @@ def cost(usage_part: dict) -> float:
     return total
 
 
-def make_ask(client, model: str, usage: dict, key: str):
+def make_ask(client, model: str, usage: dict, key: str, effort: str = "medium"):
     def ask(system: str, body: str, schema: dict) -> dict:
         for attempt in range(3):
             try:
@@ -82,7 +83,7 @@ def make_ask(client, model: str, usage: dict, key: str):
                     model=model, max_tokens=16000 if model != HAIKU else 8000, system=system,
                     messages=[{"role": "user", "content": body}],
                     # this SDK version has no output_config argument yet, so send it as a raw body field
-                    extra_body={"output_config": {"effort": "medium",
+                    extra_body={"output_config": {"effort": effort,
                                                   "format": {"type": "json_schema", "schema": schema}}})
                 break
             except ce.anthropic.APIStatusError as e:
@@ -166,17 +167,35 @@ def prepare(client, p: dict, state: dict, usage: dict) -> dict:
 # Checks on one card version
 # ---------------------------------------------------------------------------
 def run_gates(client, pid: str, inp: dict, a: dict, usage: dict, gate_models: list, gate_model: str) -> None:
-    """The #40 gate on one card version: (a) hook, (b) understood, hard word caps; body terms are hints.
-    Gate tokens are kept per model (usage key gate:<model>), so the pipeline cost can use any model."""
+    """The #43 gate on one card version: trim slides beyond the cap tolerance, then (a) the hook by
+    the hook model on the hook only, (b) understood by the gate model; body terms are hints.
+    The version's own trim + gate cost is kept in a["gate_cost"] for the pipeline cost."""
+    if "parsed_pre_trim" in a:                 # re-scoring: start again from the untrimmed card
+        a["parsed"] = copy.deepcopy(a["parsed_pre_trim"])
+    else:
+        a["parsed_pre_trim"] = copy.deepcopy(a["parsed"])
     statuses = "\n".join(f"- {c}: {s}" for c, s in inp["statuses"].items()) or "(none)"
-    a["gates"], gstats = {}, Counter()
+    own, st = {}, Counter()
+    over = checks.trim_slides(make_ask(client, CC["checker_model"], own, "trim"), a["parsed"], CC["word_caps"],
+                              CC["cap_tolerance"], inp["kinds"], st)
+    shown_before = a.get("shown")
+    a["card"] = parse.as_card(a["parsed"], inp["tags"])
+    a["shown"] = parse.shown(a["card"])
+    if shown_before and a["shown"] != shown_before:
+        a["judge_stale"] = True               # the trim changed what the reader sees
+    hook = make_ask(client, CC["hook_model"], own, "hook", effort=CC["hook_effort"])
+    a["gates"] = {}
     for gm in gate_models:
-        a["gates"][gm] = checks.gate(make_ask(client, gm, usage, f"gate:{gm}"), a["shown"],
+        a["gates"][gm] = checks.gate(make_ask(client, gm, own, f"gate:{gm}"), hook, a["card"], a["shown"],
                                      ce.load_reader_profile(), statuses,
-                                     gstats if gm == gate_model else Counter(), paper=judge.paper_context(pid))
-    a["stats"] = {k: v for k, v in a["stats"].items() if not k.startswith("gate_")} | dict(gstats)
-    a["outcome"] = checks.outcome(a["parsed"], a["gates"][gate_model], checks.cap_overflows(a["card"], CC["word_caps"]))
-    a["gate_version"] = 2
+                                     st if gm == gate_model else Counter(), paper=judge.paper_context(pid))
+    a["stats"] = {k: v for k, v in a["stats"].items() if not k.startswith(("gate_", "trim"))} | dict(st)
+    a["outcome"] = checks.outcome(a["parsed"], a["gates"][gate_model], over)
+    a["gate_cost"] = {k: cost(u) for k, u in own.items()}
+    for k, u in own.items():
+        for m, t in u.items():
+            add(usage, k, m.split("|")[0], t["in"], t["out"])
+    a["gate_version"] = 3
 
 
 def check_attempt(client, pid: str, inp: dict, msg: dict, usage: dict, gate_models: list, gate_model: str) -> dict:
@@ -251,28 +270,25 @@ def main():
                 print(f"  {p['id']} {i['extraction']} ({i['how']}); docs {','.join(i['kinds'])}; "
                       f"concepts {len(i['concepts'])}, background {i['background_found']}", flush=True)
 
-        # #40: re-gate saved versions made under the old gate (both models, for the comparison)
+        # #43: re-score saved pipeline versions under the current gate (trim, Opus hook, Haiku
+        # understood). Versions scored under an older gate keep that result as outcome_v<n>.
         for p in papers:
             r = R[p["id"]]
-            for a in r["attempts"] + r.get("old_rewrites", []):
-                if a.get("gate_version") != 2:
-                    a["gates_v1"], a["outcome_v1"] = a.pop("gates", {}), a.pop("outcome", {})
-                    run_gates(client, p["id"], r["input"], a, r["usage"], GATE_MODELS, args.gate_model)
-                    save()
-                    print(f"  {p['id']} re-gated: pass {a['outcome']['passed']}", flush=True)
-        papers_done = args.regate        # --regate: compare gate models only, no new cards
-        for p in papers if not papers_done else []:
-            r = R[p["id"]]
-            # the pipeline decision uses the chosen gate model's verdict
             for a in r["attempts"]:
-                if args.gate_model not in a["gates"]:
-                    run_gates(client, p["id"], r["input"], a, r["usage"], [args.gate_model], args.gate_model)
-                a["outcome"] = checks.outcome(a["parsed"], a["gates"][args.gate_model],
-                                              checks.cap_overflows(a["card"], CC["word_caps"]))
-            # rewrites made with the old instruction are archived; failing cards get a new one (#40)
+                if a.get("gate_version") != 3:
+                    v = a.get("gate_version", 1)
+                    a[f"gates_v{v}"], a[f"outcome_v{v}"] = a.pop("gates", {}), a.pop("outcome", {})
+                    run_gates(client, p["id"], r["input"], a, r["usage"], gate_models, args.gate_model)
+                    save()
+                    print(f"  {p['id']} scored: pass {a['outcome']['passed']}", flush=True)
+            # rewrites made with the #24 first instruction are archived (#40)
             while len(r["attempts"]) > 1 and r["attempts"][1].get("rewrite_version") != 2:
                 r.setdefault("old_rewrites", []).append(r["attempts"].pop(1))
+            # a first attempt that now passes needs no rewrite: a saved one goes unused (not counted)
+            while len(r["attempts"]) > 1 and r["attempts"][0]["outcome"]["passed"]:
+                r.setdefault("unused_rewrites", []).append(r["attempts"].pop(1))
             save()
+        papers_done = args.regate        # --regate: re-score saved versions only, no new cards
 
         for n in range(1 + CC["max_rewrites"]) if not papers_done else []:
             todo = [p for p in papers if len(R[p["id"]]["attempts"]) == n and
@@ -305,8 +321,11 @@ def main():
         print("Opus judge ...")
         for p in papers:
             for a in R[p["id"]]["attempts"]:
-                if "judge" not in a:
+                if "judge" not in a or a.get("judge_stale"):
+                    if a.get("judge_stale"):
+                        a["judge_pre_trim"] = a.get("judge")
                     a["judge"] = judge_card(client, p["id"], a["shown"], R[p["id"]]["usage"])
+                    a.pop("judge_stale", None)
                     save()
 
         if args.baseline:
@@ -428,45 +447,54 @@ def report(papers, R, args) -> str:
     k2 = Counter(fail_kind(x) for r in rewritten for x in r["attempts"][-1]["outcome"]["reasons"])
     L += [f"| {k} | {k1[k]} | {k2[k]} |" for k in sorted(set(k1) | set(k2))] or ["| none | | |"]
 
-    # gate model agreement on (a) and (b), every version incl. archived rewrites
-    L += ["", "## Gate model vs Opus judge (#40 checks; every saved card version)", "",
-          "| Gate model | (a) hook agrees | (b) understood agrees | Pass/fail agrees* | Gate fails, judge passes | Gate passes, judge fails | Cost per version (list) |",
-          "|---|---|---|---|---|---|---|"]
-    gate_cost = {}
-    for m in GATE_MODELS:
-        both = [a for a in every if m in a.get("gates", {}) and "judge" in a and a.get("gate_version") == 2]
-        if not both:
-            continue
-        jp = lambda a: a["judge"]["hook_readable"] == "yes" and a["judge"]["understood"] == "yes"   # noqa: E731
-        hook = sum(a["gates"][m]["hook_readable"] == (a["judge"]["hook_readable"] == "yes") for a in both)
-        und = sum(a["gates"][m]["understood"] == (a["judge"]["understood"] == "yes") for a in both)
-        pf = sum(a["gates"][m]["passed"] == jp(a) for a in both)
-        strict = sum(not a["gates"][m]["passed"] and jp(a) for a in both)
-        lax = sum(a["gates"][m]["passed"] and not jp(a) for a in both)
-        spent = sum(cost(r["usage"].get(f"gate:{m}", {})) for r in rows)
-        gated = sum(m in a.get("gates", {}) and a.get("gate_version") == 2 for a in every)
-        gate_cost[m] = spent / max(gated, 1)
-        L.append(f"| {m} | {pct(hook, len(both))} | {pct(und, len(both))} | {pct(pf, len(both))} | {strict} | {lax} | ${gate_cost[m]:.4f} |")
-    L.append("\n*Judge passes = hook_readable and understood both yes. Word caps are checked in code, the same for both.")
+    # gate checks vs the Opus judge, on the pipeline versions scored under the current gate
+    scored = [a for a in versions if a.get("gate_version") == 3 and "judge" in a and gm in a["gates"]]
+    if scored:
+        hook = sum(a["gates"][gm]["hook_readable"] == (a["judge"]["hook_readable"] == "yes") for a in scored)
+        und = sum(a["gates"][gm]["understood"] == (a["judge"]["understood"] == "yes") for a in scored)
+        L += ["", "## Gate checks vs Opus judge (pipeline versions)", "",
+              f"- (a) hook, {CC['hook_model']} at effort {CC['hook_effort']} on the hook only: agrees {pct(hook, len(scored))}",
+              f"- (b) understood, {gm}: agrees {pct(und, len(scored))}"]
+    trims = Counter()
+    for a in versions:
+        trims.update({k: v for k, v in a["stats"].items() if k.startswith("trim")})
+    L += [f"- Trim: slides trimmed {trims['trim_slides']}, sentences shortened {trims['trim_sentences_changed']}, "
+          f"dropped {trims['trim_sentences_dropped']}, reverted after the span check {trims['trim_reverted']}, "
+          f"slides still over the tolerance {trims['trim_still_over']}"]
 
-    # cost and cards per day
+    # cost and cards per day (pipeline versions only: unused and archived rewrites aren't counted)
+    n_versions = len(versions)
+    all_checked = n_versions + sum(len(r.get("old_rewrites", [])) + len(r.get("unused_rewrites", [])) for r in rows)
     card_cost = sum((a["tokens"]["in"] * LIST[CC["model"]][0] + a["tokens"]["out"] * LIST[CC["model"]][1]) / 1e6 * 0.5
                     for a in versions)
-    n_checked = sum(1 for _ in every) or 1
-    checks_cost = sum(cost(r["usage"].get("checks", {})) for r in rows) / n_checked * len(versions)
+    checks_cost = sum(cost(r["usage"].get("checks", {})) for r in rows) / all_checked * n_versions
     context_cost = sum(cost(r["usage"].get("context", {})) for r in rows)
-    L += ["", "## Cost per card, all-in (measured; card at batch price, checks and gate at list price)", "",
-          f"Pipeline versions: {len(versions)} for {n} papers ({len(rewritten)} rewrites, {pct(len(rewritten), n)}). "
-          "Gate cost per version is measured per model; checks per version averaged over every checked version.", "",
-          "| Gate model | Per paper | Per kept card | Cards/day at $25 (triage $5/mo) | (triage $7/mo) |", "|---|---|---|---|---|"]
-    for m, gc in gate_cost.items():
-        total = card_cost + checks_cost + context_cost + gc * len(versions)
-        per_kept = total / max(kept, 1)
-        days = [(CAP_MONTH - t) / 30 / per_kept for t in TRIAGE_MONTH]
-        L.append(f"| {m} | ${total / n:.4f} | ${per_kept:.4f} | {days[0]:.0f} | {days[1]:.0f} |")
-    L.append(f"\nParts per paper: card incl. rewrites ${card_cost / n:.4f}, checks ${checks_cost / n:.4f}, "
-             f"context ${context_cost / n:.4f}. Kept-card rate {pct(kept, n)} with {gm} deciding; per-kept cost "
-             "for the other model assumes the same kept rate.")
+    part = Counter()
+    for a in versions:
+        for k, v in a.get("gate_cost", {}).items():
+            part[k] += v
+    total = card_cost + checks_cost + context_cost + sum(v for k, v in part.items() if k in ("trim", "hook", f"gate:{gm}"))
+    per_kept = total / max(kept, 1)
+    L += ["", "## Cost per card, all-in (measured: card at batch price, checks and gate at list price)", "",
+          f"{n_versions} pipeline versions for {n} papers ({len(rewritten)} rewrites).", "",
+          "| Part | Per paper | Per version |", "|---|---|---|",
+          f"| Card, incl. rewrites (Sonnet, batch) | ${card_cost / n:.4f} | ${card_cost / n_versions:.4f} |",
+          f"| Context (concepts, background) | ${context_cost / n:.4f} | |",
+          f"| Span check and uncited rule | ${checks_cost / n:.4f} | ${checks_cost / n_versions:.4f} |"]
+    L += [f"| {k} | ${part[k] / n:.4f} | ${part[k] / n_versions:.4f} |" for k in ("trim", "hook", f"gate:{gm}")]
+    L += [f"| **All-in** | **${total / n:.4f}** | |", "",
+          f"- **Per kept card: ${per_kept:.4f}** ({kept} kept of {n})",
+          "- **Cards per day, average, at $25/month:** " + ", ".join(
+              f"{(CAP_MONTH - t) / 30 / per_kept:.1f} with triage ${t:.0f}/month" for t in TRIAGE_MONTH),
+          f"- Hook check ({CC['hook_model']}) per card version: ${part['hook'] / n_versions:.4f}"]
+    # The nightly job is a Batch API job (requirements §8): run there, the checks, trim and gate
+    # also cost half (the eval runs them synchronously at list price).
+    batch_total = card_cost + (total - card_cost) / 2
+    per_kept_b = batch_total / max(kept, 1)
+    L += [f"- **With every call on the Batch API, as in the nightly job:** ${batch_total / n:.4f} per paper, "
+          f"${per_kept_b:.4f} per kept card, **" + ", ".join(
+              f"{(CAP_MONTH - t) / 30 / per_kept_b:.1f}" for t in TRIAGE_MONTH) +
+          " cards/day** (triage $5 / $7 a month; estimated from the measured tokens)"]
 
     # judge
     kept_finals = [f for f in finals if f["outcome"]["passed"] and "judge" in f]

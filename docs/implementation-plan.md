@@ -31,17 +31,28 @@ Real M1 code in `backend/frontier_feed/cards/`; `eval/v7_eval.py` runs it on the
   missing fails the card (span check) or deletes the sentence (uncited rule). Unsure never passes.
 - **"Partial" passes the span check,** as in T2. Only "not supported" or "not checked" fail.
 - **The gate runs even when the faithfulness checks failed,** so a rewrite gets every reason at once.
-- **Gate checks (#40):**
-  - The gate fails a card on (a) a hook that isn't readable, or any undefined term in the
-    headline or line, or (b) a card that doesn't convey what was found and why.
-  - It sees the paper's metadata and abstract, as the judge does.
-  - Word caps are hard. They are checked in code from `cards.word_caps`.
+- **Gate checks (#40, #43):**
+  - **(a) Hook:** Opus at effort low checks the headline and line only. It fails a hook the reader
+    can't follow, including one with an undefined term or notation in it. Haiku and Sonnet agreed
+    with the Opus judge on hooks only 48% of the time, always on the strict side.
+  - **(b) Understood:** Haiku checks whether the whole card conveys what was found and why. It
+    agreed with the Opus judge 83% of the time, against Sonnet's 32%, at 1/14 of the cost.
+  - Both checks see the paper's metadata and abstract, as the judge does.
   - Undefined terms in the body are rewrite hints, and their count is logged per card. The
     rewrite is told to cut them or replace them with plain words, and to explain only the
     concepts the result needs.
-- **Gate model:** Haiku, provisional. On the dev set it agreed with Opus 83% on "understood"
-  against Sonnet's 32%, at 1/14 of the cost. Both models agree only 48% on the hook, and both
-  err on the strict side.
+- **Word caps (#43):**
+  - A slide may run over its cap by `cards.cap_tolerance` (starting at +15%).
+  - Beyond that, Haiku trims the slide to its cap. It may only shorten or drop sentences, never
+    merge them, so each kept sentence keeps its own citations.
+  - Shortened sentences are span-checked again. One that fails goes back to its original text.
+  - Only a slide still over the tolerance after the trim fails the card.
+- **Budget pacing is monthly (#43; M1 pipeline work):**
+  - Each night's card budget is (cap − spent this month) ÷ nights left, so light days carry
+    over to heavy ones.
+  - A per-night ceiling (config, starting at 3× the even share) stops one night from spending
+    the month.
+  - Fixed costs (triage, checks) come out first; the rest decides how many cards are written.
 - **Concept limit:** `cards_eval.py`'s limit check now flags more than 3 concepts (was 2).
 
 ## Ingestion, filters, triage and prior score (spike S4, #28)
