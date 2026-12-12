@@ -23,8 +23,8 @@ import traceback
 from datetime import datetime, timedelta, timezone
 
 from . import alerts, bundle, config
-from .jobstate import (JobState, add_run, advance, iso, meters, new_night, parse_iso, record_failure,
-                       utcnow)
+from .jobstate import (JobState, add_run, advance, apply_adjustments, console_check, iso, meters,
+                       new_night, parse_iso, record_failure, utcnow)
 from .storage import PreconditionFailed, Storage, from_env
 
 STATUS_KEY = "status.json"
@@ -144,10 +144,51 @@ class StageFailed(Exception):
 
 
 def collect(js: JobState, cfg: dict, now: datetime) -> list[str]:
-    events = []
-    for name in js.open_nights():
-        events += _advance_one(js, cfg, name, now)
+    """Advance every open night. A night that fails doesn't stop the others: they are all
+    advanced, then the first failure is raised (so the run still alerts) with every night's events."""
+    events, first = [], None
+    names = js.open_nights()
+    events += [f"night {n}: record unreadable, skipped" for n in js.unreadable]
+    for name in names:
+        try:
+            events += _advance_one(js, cfg, name, now)
+        except StageFailed as e:
+            events += e.events
+            first = first or e
+    if first:
+        raise StageFailed(events) from first.__cause__
     return events or ["no open nights"]
+
+
+# ---- late starts ----------------------------------------------------------------------------
+def scheduled_at(cron: str, started: datetime) -> datetime | None:
+    """The latest time at or before `started` that a daily UTC cron ("M H * * *", H a number,
+    a range a-b or a list) names; None for anything else. FF_SCHEDULE carries the cron that
+    fired (github.event.schedule); schedules are plain UTC crons (#55 review)."""
+    f = cron.split()
+    if len(f) != 5 or f[2:] != ["*", "*", "*"] or not f[0].isdigit():
+        return None
+    hours: set[int] = set()
+    for part in f[1].split(","):
+        a, _, b = part.partition("-")
+        if not a.isdigit() or (b and not b.isdigit()):
+            return None
+        hours |= set(range(int(a), int(b or a) + 1))
+    if not hours or max(hours) > 23 or int(f[0]) > 59:
+        return None
+    best = None
+    for back in range(3):
+        d = (started - timedelta(days=back)).date()
+        for h in hours:
+            t = datetime(d.year, d.month, d.day, h, int(f[0]), tzinfo=timezone.utc)
+            if t <= started and (best is None or t > best):
+                best = t
+    return best
+
+
+def late_minutes(started: datetime) -> int | None:
+    t = scheduled_at(os.environ.get("FF_SCHEDULE", ""), started)
+    return None if t is None else int((started - t).total_seconds() // 60)
 
 
 def write_status(s: Storage, js: JobState, now: datetime, kind: str, ledger: dict, active: list[str]) -> None:
@@ -155,7 +196,7 @@ def write_status(s: Storage, js: JobState, now: datetime, kind: str, ledger: dic
     status, _ = s.get_json("cards", STATUS_KEY)
     status = status or {}
     last = None
-    for name in sorted(k.removeprefix("nights/").removesuffix(".json") for k, _ in s.list("job", "nights/"))[-3:]:
+    for name in js.night_names()[-3:]:
         n, _ = js.load_night(name)
         if n and n.get("published"):
             last = {"night": name, **n["published"]}
@@ -164,7 +205,8 @@ def write_status(s: Storage, js: JobState, now: datetime, kind: str, ledger: dic
         "updated": iso(now), "last_run": kind, "last_publish": last or status.get("last_publish"),
         "open_nights": js.open_nights(), "alerts": active,
         "meters": {"r2_share_of_free_tier": {k: round(v, 4) for k, v in m.r2_share.items()},
-                   "actions_minutes": m.minutes, "actions_minutes_projected": m.minutes_projected},
+                   "actions_minutes": m.minutes, "actions_minutes_projected": m.minutes_projected,
+                   "spend_usd": ledger.get("spend_usd", 0.0), "console_check": ledger.get("console_check")},
     })
     s.put_json("cards", STATUS_KEY, status)
 
@@ -233,6 +275,24 @@ def _run(a, now: datetime) -> int:
     if not failed:
         alerts.close_issues(f"Nightly {a.kind} run failed", "The next run of this kind succeeded.")
     active = [f"{a.kind} run failed: {failed}"] if failed else []
+    # The cron string doesn't say which hour of a range fired, and a run over a day late wraps, so
+    # the delay is a lower bound: "at least N min" (measured against the latest listed time).
+    late = late_minutes(run_started())
+    if late is not None:
+        events.append(f"started at least {late} min after its schedule")
+        if a.kind == "submit" and late > cfg["job"]["late_alert_minutes"]:
+            title = f"Nightly submit started late ({now.date()})"
+            alerts.open_issue(title, f"The submit run started at least {late} minutes after its scheduled time "
+                                     f"(alert line {cfg['job']['late_alert_minutes']}). GitHub may delay or drop "
+                                     "scheduled runs; see pradyten/frontier-feed#55 for the external-trigger option.")
+            active.append(title)
+        elif a.kind == "submit":
+            alerts.close_issues("Nightly submit started late", "A later submit started on time.")
+    for n in getattr(js, "unreadable", []):
+        title = f"Night record unreadable ({n})"
+        alerts.open_issue(title, "A night record in the job bucket couldn't be read, so collect runs skip it. "
+                                 "It needs a look; other nights are unaffected.", labels=("bug",))
+        active.append(title)
     # minutes: rounded up, measured from the workflow's first step to here
     minutes = max(1, math.ceil((utcnow() - run_started()).total_seconds() / 60))
     stored = s.stored_bytes() if a.kind == "submit" else None    # 3 list calls a night
@@ -245,8 +305,21 @@ def _run(a, now: datetime) -> int:
     meter = s.meter.as_dict()
     meter["class_a"] += 4                       # ledger put; status: night list, open-night list, put
     meter["class_b"] += 8                       # ledger get; status: status get and night reads
-    ledger = js.update_ledger(now.date(), lambda led: add_run(led, minutes, meter, stored))
+    def update(led):
+        add_run(led, minutes, meter, stored)
+        apply_adjustments(led, cfg)
+        led["console_check"] = console_check(led, cfg)
+    ledger = js.update_ledger(now.date(), update)
     active = check_meters(cfg, ledger, now) + active
+    cc = ledger.get("console_check")
+    if cc and not cc["ok"]:
+        title = f"Ledger and Console spend disagree ({ledger['month']})"
+        alerts.open_issue(title, f"Through {cc['through']}: ledger ${cc['ledger_usd']}, Console ${cc['console_usd']} "
+                                 f"(gap ${cc['gap_usd']}). Check for spend the stages didn't record, or a stale "
+                                 "Console figure in config `ledger.console`.")
+        active.append(title)
+    elif cc:
+        alerts.close_issues("Ledger and Console spend disagree", "The ledger matches the Console again.")
     write_status(s, js, now, a.kind, ledger, active)
     m = meters(ledger, now.date())
     print(f"{a.kind}: {'; '.join(events)}")

@@ -16,10 +16,11 @@ import hashlib
 import json
 import random
 from collections import Counter, defaultdict
+from datetime import date
 
 from . import triage
 from .config import PROMPTS
-from .jobstate import iso
+from .jobstate import JobState, add_spend, iso
 from .triage import _clean
 
 
@@ -158,5 +159,7 @@ class Judge:
                                    "criticism": None, "score": sc, "at": iso(now)}
                 n += 1
         self.s.put_json("job", pre + "picks.json", picks)
+        JobState(self.s).update_ledger(date.fromisoformat(night["night"]), lambda led: add_spend(
+            led, f"{night['night']}:judge:{stage['batch']}", usd, "day0_judge", night["night"]))
         stage["counts"] = {**stage.get("counts", {}), "judged": len(scores), "picks": n, "usd": round(usd, 4)}
         return True

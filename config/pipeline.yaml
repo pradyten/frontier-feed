@@ -281,11 +281,30 @@ job:
   watchdog_stale_hours: 30
   # A stage that raises this many times is marked failed and its night closes (no endless retries).
   max_stage_failures: 3
+  # A submit run starting this many minutes after its cron raises an alert; every run logs its
+  # delay (#55: scheduled runs started 12-17 h late). Needs FF_SCHEDULE from the workflow.
+  late_alert_minutes: 60
   # Dry-run nights (#53): fake batches that end after these minutes, no LLM calls.
   dry_run_batch_minutes: {triage: 20, cards: 20}
 
+# ---- Spend ledger (#55) -------------------------------------------------------------------------
+# Each night's batch costs go into ledger/YYYY-MM.json automatically. Spend the stages couldn't
+# measure is added here (applied once per id), and the Console's figure for the nightly workspace,
+# read by the owner, is compared with the ledger on every run (alert past the tolerance).
+ledger:
+  adjustments:
+    # The first real nights (8-11 Dec) crashed before collecting their batches, so their cost was
+    # never measured by the job; this is the Console's figure for 8-12 Dec (#55).
+    - {id: "console:2026-12-08..12", month: "2026-12", day: "2026-12-12", usd: 3.82,
+       note: "first real nights, batches never collected (#55)"}
+  console:
+    - {through: "2026-12-12", usd: 3.82}
+  tolerance: {usd: 0.25, share: 0.10}
+
 # ---- Model prices (USD per million tokens, Batch API = 50% of list) -----------------------------
-# Haiku 5.5 list: $0.10 in / $0.50 out (prompts up to 100k tokens). Checked 2026-12-05.
+# Haiku 5.5 list: $0.10 in / $0.50 out (prompts up to 100k tokens; over 100k: $0.50 / $2.50).
+# Sonnet 5.5 list $2 / $10, Opus 5.5 list $4 / $20, no length tiers. Batch API: half of each.
+# Checked 2026-12-05; re-checked 2026-12-12 against platform.claude.com/docs/en/about-claude/pricing (#55).
 prices:
   claude-haiku-5-5: {input: 0.05, output: 0.25}
   # List prices (Batch API halves them); from eval/ (T2, #19). Card checks run sync in the eval.

@@ -13,6 +13,7 @@ minutes per run, and (from M1a-5) API spend. Everything here is counts and times
 from __future__ import annotations
 
 import calendar
+import re
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from typing import Protocol
@@ -47,6 +48,7 @@ class Stage(Protocol):
 
 # A stage's start() may return WAIT: it can't start yet (e.g. another run is mid-submission), so the
 # stage stays pending and the night waits for the next run.
+NIGHT_KEY_RE = re.compile(r"^nights/(\d{4}-\d{2}-\d{2})\.json$")
 WAIT = "__wait__"
 
 
@@ -153,12 +155,24 @@ class JobState:
         """Raises PreconditionFailed if another run saved it since this one loaded it."""
         return self.s.put_json("job", night_key(night["night"]), night, if_match=etag)
 
+    def night_names(self) -> list[str]:
+        """Dates of the night records `nights/YYYY-MM-DD.json`, oldest first. A night's working
+        files live under `nights/<date>/` (#54, #55) and are not night records: reading them as
+        nights broke every run from the first real night (#55)."""
+        return sorted(m.group(1) for k, _ in self.s.list("job", "nights/") if (m := NIGHT_KEY_RE.match(k)))
+
     def open_nights(self) -> list[str]:
-        names = [k.removeprefix("nights/").removesuffix(".json") for k, _ in self.s.list("job", "nights/")]
-        out = []
-        for n in sorted(names)[-7:]:            # only the last week can still be open
-            night, _ = self.load_night(n)
-            if night and not night["closed"]:
+        """Open nights among the last week's. A record that can't be read is skipped and named in
+        `self.unreadable`, so one broken night never stops the others."""
+        out, self.unreadable = [], []
+        for n in self.night_names()[-7:]:       # only the last week can still be open
+            try:
+                night, _ = self.load_night(n)
+                is_open = bool(night) and not night["closed"]
+            except Exception:                   # noqa: BLE001 - a bad record must not block the rest
+                self.unreadable.append(n)
+                continue
+            if is_open:
                 out.append(n)
         return out
 
@@ -186,6 +200,38 @@ def empty_ledger(today: date) -> dict:
     return {"month": f"{today:%Y-%m}", "runs": 0, "actions_minutes": 0,
             "r2": {"class_a": 0, "class_b": 0, "bytes_written": 0, "max_stored_bytes": 0},
             "spend_usd": 0.0, "alerts": []}
+
+
+def add_spend(ledger: dict, spend_id: str, usd: float, kind: str, day: str, note: str = "") -> None:
+    """Record model spend in the ledger of the night's month (so a re-run across a month boundary
+    can't book it twice), keyed so a re-run never counts it twice: `<night>:<stage>:<batch>` for a
+    batch, the config id for an adjustment (`ledger.adjustments`). `day` (YYYY-MM-DD) dates the
+    spend for the Console comparison. `spend_usd` is always the sum of the entries."""
+    items = ledger.setdefault("spend_items", {})
+    items[spend_id] = {"usd": round(usd, 4), "kind": kind, "day": day, **({"note": note} if note else {})}
+    ledger["spend_usd"] = round(sum(x["usd"] for x in items.values()), 4)
+
+
+def apply_adjustments(ledger: dict, cfg: dict) -> None:
+    """Spend the stages couldn't measure (config `ledger.adjustments`), each applied once by id."""
+    for adj in (cfg.get("ledger") or {}).get("adjustments") or []:
+        if adj["month"] == ledger["month"]:
+            add_spend(ledger, adj["id"], float(adj["usd"]), "adjustment", adj["day"], adj.get("note", ""))
+
+
+def console_check(ledger: dict, cfg: dict) -> dict | None:
+    """Compare the ledger with the Console's figure for this month (config `ledger.console`,
+    read by the owner): the ledger's entries dated up to `through` against the Console's usd."""
+    lc = cfg.get("ledger") or {}
+    rows = [c for c in lc.get("console") or [] if c["through"][:7] == ledger["month"]]
+    if not rows:
+        return None
+    c = max(rows, key=lambda r: r["through"])
+    ours = round(sum(x["usd"] for x in (ledger.get("spend_items") or {}).values() if x.get("day", "") <= c["through"]), 4)
+    gap = round(ours - float(c["usd"]), 4)
+    tol = lc.get("tolerance") or {"usd": 0.25, "share": 0.10}
+    ok = abs(gap) <= max(tol["usd"], tol["share"] * float(c["usd"]))
+    return {"through": c["through"], "console_usd": float(c["usd"]), "ledger_usd": ours, "gap_usd": gap, "ok": ok}
 
 
 def add_run(ledger: dict, minutes: int, meter: dict, stored_bytes: int | None) -> None:
