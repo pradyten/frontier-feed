@@ -293,8 +293,9 @@ class Watchlist:
     """Add tonight's survivors, attach signals, expire, refresh, criticise, pick."""
     name, final = "watchlist", False
 
-    def __init__(self, storage, cfg: dict, refresher_factory=default_refresher):
-        self.s, self.cfg, self.refresher_factory = storage, cfg, refresher_factory
+    def __init__(self, storage, cfg: dict, refresher_factory=None):
+        self.s, self.cfg = storage, cfg
+        self.refresher_factory = refresher_factory or default_refresher   # looked up at creation (tests)
 
     def start(self, night, stage, now):
         n = night["night"]

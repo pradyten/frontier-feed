@@ -113,13 +113,21 @@ nights, two more repository secrets are needed (same form as step 5):
 |---|---|
 | `ANTHROPIC_API_KEY` | an API key from a Claude Console workspace with a monthly spend limit set |
 | `OPENALEX_API_KEY` | a free OpenAlex key (openalex.org); it gives $1 a day of list calls |
+| `SEMANTIC_SCHOLAR_API_KEY` | optional; the watch list's influential-citation refresh (#55) |
+
+**Schedules:** plain UTC crons only, no `timezone:` key (#55: scheduled runs with it started
+12–17 hours late; plain UTC is being measured). Each workflow passes `FF_SCHEDULE` (the cron that
+fired) so every run logs how late it started, and a late submit raises an alert.
+
+**Record spend** (`ledger.yml`, manual): adds model spend the stages couldn't measure to the
+month's ledger, e.g. a figure read from the Console. The same id replaces its earlier entry.
 
 ## What the job writes
 
 | Bucket | Keys |
 |---|---|
 | `ff-cards` | `bundles/YYYY-MM-DD.json` (validated against `schemas/card.schema.json`), `index.json`, `status.json` |
-| `ff-job` | `nights/YYYY-MM-DD.json` (stage machine), `ledger/YYYY-MM.json` (R2 operations, Actions minutes), `runlog/YYYY-MM.json` |
+| `ff-job` | `nights/YYYY-MM-DD.json` (stage machine), `nights/YYYY-MM-DD/` (the night's working files), `ledger/YYYY-MM.json` (R2 operations, Actions minutes, model spend), `runlog/YYYY-MM.json`, `seen.json`, `watchlist/` |
 | `ff-sync` | nothing yet (the phone writes here from M1b) |
 
 Logs and issues hold counts, stage names and error classes only.

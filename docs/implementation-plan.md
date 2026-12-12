@@ -352,6 +352,8 @@ job/                         job only; the phone has no access
                              picks.json (expert / proven / day-0 picks for the cards stage, #55),
                              judge-index.json (day-0 judge, when on)
   seen.json                  paper key → night first sent to the junk filter, kept 45 days (#54)
+  (Only `nights/YYYY-MM-DD.json` are night records; reading the working files under
+  `nights/<date>/` as nights broke every run of the first real nights, #55.)
   watchlist/YYYY-MM-DD.json  the watch list, one shard per entry night (#55): paper key → ids,
                              group, signals, cited-by series, influential, reuse, acceptance,
                              criticism, last checks, picked. Expired shards are deleted.
@@ -575,11 +577,22 @@ A stale feed should never be the first sign of a problem.
   - a source fails 3 nights running;
   - the cap limits cards (labelled `needs-decision`);
   - R2 use passes 50% of a free-tier limit (section 4);
-  - the month's Actions minutes are projected past 1,300 (section 2).
+  - the month's Actions minutes are projected past 1,300 (section 2);
+  - a submit run starts more than `job.late_alert_minutes` (60) after its cron (#55: GitHub
+    started scheduled runs 12–17 hours late and dropped most collect runs); closed by the next
+    on-time submit. Every run logs "started at least N min after its schedule" from
+    `FF_SCHEDULE`, the cron that fired (a lower bound: the cron string doesn't say which hour of
+    a range fired). Schedules are plain UTC crons;
+  - a night record can't be read (collect runs skip it; other nights carry on).
+- **Spend in the ledger:** each batch's measured cost (`usd`) goes into the month's
+  `ledger/YYYY-MM.json` as a keyed entry (`<night>:<stage>:<batch>`), so a re-run never counts it
+  twice. Spend the stages couldn't measure is added with `job record-spend` (the private repo's
+  "Record spend" workflow), keyed by an id.
 
   Issues are deduplicated by title per day and closed automatically by the next good run. GitHub
   notifies the owner of new issues according to their notification settings; that's outside the
-  app, so it doesn't break "no notifications".
+  app, so it doesn't break "no notifications". **Someone must watch the private repo** (at least
+  issues): checked 2026-12-12 (#55), the alerts from the first real nights weren't reaching anyone. Verifying delivery is in #56's scope.
 - **A watchdog workflow** in the private repo runs mid-morning. It opens an issue if
   `status.json` wasn't updated overnight, which catches a run that never started.
 
@@ -753,6 +766,17 @@ candidate to one active group, or drops it if it matches none:
   ≈ $0.0001 a paper (measured in the #54 eval), arXiv plus the journal lane (≈ 7,500 a week)
   is ≈ $3 a month of junk filtering (estimated). After the space change on PR #63 the space group
   is 728 arXiv and 697 journal papers a week (measured), adding ≈ $0.6 a month (estimated).
+- **Corrected by the first real nights (#55, measured 2026-12-12):** the estimate above was low.
+  Rebuilding the four nights that ran (8–11 Dec) from the same code gives 8,100–10,900
+  junk-filter requests a night. The journal lane over the 14-day look-back is ≈ 7,000 papers, of
+  which ≈ 5,500 are AI and ML journal articles: the AI-and-ML journal lane was never measured
+  before. At ≈ 1,690 input and 45 output tokens a request (calibrated on the #54 eval), the four
+  nights come to $3.80 (estimated) against **$3.82 in the Console**. Those nights were all
+  first-night sized because nothing was marked seen (the `open_nights` bug).
+  - **First night with an empty seen list:** ≈ 11,000 requests, ≈ $1.05 (estimated).
+  - **Steady state, once seen works:** new arXiv papers (≈ 900–1,300 a day in the groups) plus
+    new and newly indexed journal articles (≈ 500 a day), so ≈ 1,500–2,000 requests and
+    ≈ $0.15–0.19 a night, ≈ $4.5–6 a month (estimated; measured once real nights run).
 - **Abstracts:** 98 of 279 pharma-and-health journal articles that week had no abstract in OpenAlex
   (35%, measured), so they're dropped for free. Publisher abstract sources are a later question.
 

@@ -13,6 +13,7 @@ minutes per run, and (from M1a-5) API spend. Everything here is counts and times
 from __future__ import annotations
 
 import calendar
+import re
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from typing import Protocol
@@ -47,6 +48,7 @@ class Stage(Protocol):
 
 # A stage's start() may return WAIT: it can't start yet (e.g. another run is mid-submission), so the
 # stage stays pending and the night waits for the next run.
+NIGHT_KEY_RE = re.compile(r"^nights/(\d{4}-\d{2}-\d{2})\.json$")
 WAIT = "__wait__"
 
 
@@ -153,12 +155,24 @@ class JobState:
         """Raises PreconditionFailed if another run saved it since this one loaded it."""
         return self.s.put_json("job", night_key(night["night"]), night, if_match=etag)
 
+    def night_names(self) -> list[str]:
+        """Dates of the night records `nights/YYYY-MM-DD.json`, oldest first. A night's working
+        files live under `nights/<date>/` (#54, #55) and are not night records: reading them as
+        nights broke every run from the first real night (#55)."""
+        return sorted(m.group(1) for k, _ in self.s.list("job", "nights/") if (m := NIGHT_KEY_RE.match(k)))
+
     def open_nights(self) -> list[str]:
-        names = [k.removeprefix("nights/").removesuffix(".json") for k, _ in self.s.list("job", "nights/")]
-        out = []
-        for n in sorted(names)[-7:]:            # only the last week can still be open
-            night, _ = self.load_night(n)
-            if night and not night["closed"]:
+        """Open nights among the last week's. A record that can't be read is skipped and named in
+        `self.unreadable`, so one broken night never stops the others."""
+        out, self.unreadable = [], []
+        for n in self.night_names()[-7:]:       # only the last week can still be open
+            try:
+                night, _ = self.load_night(n)
+                is_open = bool(night) and not night["closed"]
+            except Exception:                   # noqa: BLE001 - a bad record must not block the rest
+                self.unreadable.append(n)
+                continue
+            if is_open:
                 out.append(n)
         return out
 
@@ -186,6 +200,16 @@ def empty_ledger(today: date) -> dict:
     return {"month": f"{today:%Y-%m}", "runs": 0, "actions_minutes": 0,
             "r2": {"class_a": 0, "class_b": 0, "bytes_written": 0, "max_stored_bytes": 0},
             "spend_usd": 0.0, "alerts": []}
+
+
+def add_spend(ledger: dict, spend_id: str, usd: float, kind: str, note: str = "") -> None:
+    """Record model spend in the ledger of the night's month (so a re-run across a month boundary
+    can't book it twice), keyed so a re-run never counts it twice:
+    `<night>:<stage>:<batch>` for a batch, a chosen id for a one-off record (record-spend).
+    `spend_usd` is always the sum of the entries."""
+    items = ledger.setdefault("spend_items", {})
+    items[spend_id] = {"usd": round(usd, 4), "kind": kind, **({"note": note} if note else {})}
+    ledger["spend_usd"] = round(sum(x["usd"] for x in items.values()), 4)
 
 
 def add_run(ledger: dict, minutes: int, meter: dict, stored_bytes: int | None) -> None:

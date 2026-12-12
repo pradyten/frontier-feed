@@ -5,7 +5,7 @@ name: Watchdog
 on:
   # The schedule is set in the private repo only (no time zone is committed to the public repo).
   # schedule:
-  #   - cron: "<minute> <hour> * * *"     # UTC, mid-morning
+  #   - cron: "<minute> <hour> * * *"     # plain UTC only (no timezone key; #55), mid-morning
   workflow_dispatch:
 
 permissions:
@@ -58,6 +58,7 @@ jobs:
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           R2_CHECKSUMS: ${{ vars.R2_CHECKSUMS }}   # optional repo variable: "when_required" if R2 rejects checksums
+          FF_SCHEDULE: ${{ github.event.schedule }}   # the cron that fired (empty on manual runs): late-start check
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: python -m frontier_feed.job watchdog

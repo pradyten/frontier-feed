@@ -281,6 +281,9 @@ job:
   watchdog_stale_hours: 30
   # A stage that raises this many times is marked failed and its night closes (no endless retries).
   max_stage_failures: 3
+  # A submit run starting this many minutes after its cron raises an alert; every run logs its
+  # delay (#55: scheduled runs started 12-17 h late). Needs FF_SCHEDULE from the workflow.
+  late_alert_minutes: 60
   # Dry-run nights (#53): fake batches that end after these minutes, no LLM calls.
   dry_run_batch_minutes: {triage: 20, cards: 20}
 

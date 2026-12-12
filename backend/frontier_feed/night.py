@@ -23,7 +23,7 @@ from collections import Counter
 from datetime import date, datetime, timedelta, timezone
 
 from . import curated, filters, groups, junk, merge, triage
-from .jobstate import WAIT, JobState, iso, parse_iso
+from .jobstate import WAIT, JobState, add_spend, iso, parse_iso
 from .models import Candidate
 from .storage import PreconditionFailed, Storage
 from .store import candidate_from_dict
@@ -128,10 +128,11 @@ class Triage:
     """Ingestion + the junk filter, on the night's stage machine (jobstate)."""
     name, final = "triage", False
 
-    def __init__(self, storage: Storage, cfg: dict, client_factory=anthropic_client, ingest_fn=ingest,
-                 clock=None):
+    def __init__(self, storage: Storage, cfg: dict, client_factory=None, ingest_fn=None, clock=None):
         self.s, self.cfg = storage, cfg
-        self.client_factory, self.ingest_fn = client_factory, ingest_fn
+        # looked up now, not when the class is defined, so a run-level test can swap them in
+        self.client_factory = client_factory or anthropic_client
+        self.ingest_fn = ingest_fn or ingest
         self.clock = clock or (lambda: datetime.now(timezone.utc))   # the real time, for claims
 
     # submit side
@@ -233,6 +234,8 @@ class Triage:
                 del seen_now[k]
             seen_now.update({k: night["night"] for k in judged})
         JobState(self.s).update_json(SEEN_KEY, mark, dict)
+        JobState(self.s).update_ledger(date.fromisoformat(night["night"]), lambda led: add_spend(
+            led, f"{night['night']}:triage:{stage['batch']}", usd, "triage"))
         stage["counts"] = {**(stage.get("counts") or {}), **dict(sorted(counts.items())),
                            "survivors": len(survivors), "usd": round(usd, 4)}
         return True
