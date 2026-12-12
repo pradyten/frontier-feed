@@ -202,14 +202,36 @@ def empty_ledger(today: date) -> dict:
             "spend_usd": 0.0, "alerts": []}
 
 
-def add_spend(ledger: dict, spend_id: str, usd: float, kind: str, note: str = "") -> None:
+def add_spend(ledger: dict, spend_id: str, usd: float, kind: str, day: str, note: str = "") -> None:
     """Record model spend in the ledger of the night's month (so a re-run across a month boundary
-    can't book it twice), keyed so a re-run never counts it twice:
-    `<night>:<stage>:<batch>` for a batch, a chosen id for a one-off record (record-spend).
-    `spend_usd` is always the sum of the entries."""
+    can't book it twice), keyed so a re-run never counts it twice: `<night>:<stage>:<batch>` for a
+    batch, the config id for an adjustment (`ledger.adjustments`). `day` (YYYY-MM-DD) dates the
+    spend for the Console comparison. `spend_usd` is always the sum of the entries."""
     items = ledger.setdefault("spend_items", {})
-    items[spend_id] = {"usd": round(usd, 4), "kind": kind, **({"note": note} if note else {})}
+    items[spend_id] = {"usd": round(usd, 4), "kind": kind, "day": day, **({"note": note} if note else {})}
     ledger["spend_usd"] = round(sum(x["usd"] for x in items.values()), 4)
+
+
+def apply_adjustments(ledger: dict, cfg: dict) -> None:
+    """Spend the stages couldn't measure (config `ledger.adjustments`), each applied once by id."""
+    for adj in (cfg.get("ledger") or {}).get("adjustments") or []:
+        if adj["month"] == ledger["month"]:
+            add_spend(ledger, adj["id"], float(adj["usd"]), "adjustment", adj["day"], adj.get("note", ""))
+
+
+def console_check(ledger: dict, cfg: dict) -> dict | None:
+    """Compare the ledger with the Console's figure for this month (config `ledger.console`,
+    read by the owner): the ledger's entries dated up to `through` against the Console's usd."""
+    lc = cfg.get("ledger") or {}
+    rows = [c for c in lc.get("console") or [] if c["through"][:7] == ledger["month"]]
+    if not rows:
+        return None
+    c = max(rows, key=lambda r: r["through"])
+    ours = round(sum(x["usd"] for x in (ledger.get("spend_items") or {}).values() if x.get("day", "") <= c["through"]), 4)
+    gap = round(ours - float(c["usd"]), 4)
+    tol = lc.get("tolerance") or {"usd": 0.25, "share": 0.10}
+    ok = abs(gap) <= max(tol["usd"], tol["share"] * float(c["usd"]))
+    return {"through": c["through"], "console_usd": float(c["usd"]), "ledger_usd": ours, "gap_usd": gap, "ok": ok}
 
 
 def add_run(ledger: dict, minutes: int, meter: dict, stored_bytes: int | None) -> None:

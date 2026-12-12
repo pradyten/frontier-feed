@@ -586,8 +586,15 @@ A stale feed should never be the first sign of a problem.
   - a night record can't be read (collect runs skip it; other nights carry on).
 - **Spend in the ledger:** each batch's measured cost (`usd`) goes into the month's
   `ledger/YYYY-MM.json` as a keyed entry (`<night>:<stage>:<batch>`), so a re-run never counts it
-  twice. Spend the stages couldn't measure is added with `job record-spend` (the private repo's
-  "Record spend" workflow), keyed by an id.
+  twice. Spend the stages couldn't measure goes in config `ledger.adjustments` (versioned,
+  applied once per id; the first real nights' $3.82 is the first). **Every run compares the
+  ledger with the Console:** `ledger.console` holds the Console's figure for the nightly
+  workspace up to a date, read by the owner; the ledger's entries up to that date are compared
+  and a gap over max($0.25, 10%) opens an issue. Reading the Console figure automatically needs an
+  Admin API key in CI (a needs-decision issue).
+- **Every night-time model call goes through the Batch API:** night stages get a client that
+  exposes only `messages.batches` (`night.BatchOnlyClient`); a regular call fails, and tests fail
+  if a stage or any `frontier_feed` code calls the regular Messages API.
 
   Issues are deduplicated by title per day and closed automatically by the next good run. GitHub
   notifies the owner of new issues according to their notification settings; that's outside the

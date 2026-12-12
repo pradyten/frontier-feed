@@ -160,6 +160,6 @@ class Judge:
                 n += 1
         self.s.put_json("job", pre + "picks.json", picks)
         JobState(self.s).update_ledger(date.fromisoformat(night["night"]), lambda led: add_spend(
-            led, f"{night['night']}:judge:{stage['batch']}", usd, "day0_judge"))
+            led, f"{night['night']}:judge:{stage['batch']}", usd, "day0_judge", night["night"]))
         stage["counts"] = {**stage.get("counts", {}), "judged": len(scores), "picks": n, "usd": round(usd, 4)}
         return True

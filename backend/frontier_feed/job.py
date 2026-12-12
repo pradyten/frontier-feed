@@ -23,8 +23,8 @@ import traceback
 from datetime import datetime, timedelta, timezone
 
 from . import alerts, bundle, config
-from .jobstate import (JobState, add_run, add_spend, advance, iso, meters, new_night, parse_iso,
-                       record_failure, utcnow)
+from .jobstate import (JobState, add_run, advance, apply_adjustments, console_check, iso, meters,
+                       new_night, parse_iso, record_failure, utcnow)
 from .storage import PreconditionFailed, Storage, from_env
 
 STATUS_KEY = "status.json"
@@ -205,7 +205,8 @@ def write_status(s: Storage, js: JobState, now: datetime, kind: str, ledger: dic
         "updated": iso(now), "last_run": kind, "last_publish": last or status.get("last_publish"),
         "open_nights": js.open_nights(), "alerts": active,
         "meters": {"r2_share_of_free_tier": {k: round(v, 4) for k, v in m.r2_share.items()},
-                   "actions_minutes": m.minutes, "actions_minutes_projected": m.minutes_projected},
+                   "actions_minutes": m.minutes, "actions_minutes_projected": m.minutes_projected,
+                   "spend_usd": ledger.get("spend_usd", 0.0), "console_check": ledger.get("console_check")},
     })
     s.put_json("cards", STATUS_KEY, status)
 
@@ -232,34 +233,16 @@ def check_meters(cfg: dict, ledger: dict, now: datetime) -> list[str]:
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="python -m frontier_feed.job")
-    ap.add_argument("kind", choices=["submit", "collect", "watchdog", "record-spend"])
+    ap.add_argument("kind", choices=["submit", "collect", "watchdog"])
     ap.add_argument("--dry-run", action="store_true", help="fake batches, no LLM calls (#53)")
     ap.add_argument("--night", help="night date YYYY-MM-DD (default: today, UTC)")
-    ap.add_argument("--usd", type=float, help="record-spend: amount in USD (from the Console)")
-    ap.add_argument("--id", help="record-spend: unique id; recording the same id again replaces it")
-    ap.add_argument("--month", help="record-spend: ledger month YYYY-MM (default: this month)")
-    ap.add_argument("--note", default="", help="record-spend: short note (no content, no personal data)")
     a = ap.parse_args(argv)
-    if a.kind == "record-spend":
-        return record_spend(a)
     now = utcnow()
     try:
         return _run(a, now)
     except Exception as e:                      # noqa: BLE001 - storage or config failed: still alert
         _report_failure(a.kind, now, e, where="storage or set-up")
         return 1
-
-
-def record_spend(a) -> int:
-    """One-off model spend the stages couldn't record (e.g. the Console figure for nights whose
-    batches were never collected, #55). Idempotent by --id. Prints the month's total only."""
-    if a.usd is None or not math.isfinite(a.usd) or a.usd < 0 or not a.id:
-        print("record-spend needs --usd (a finite number >= 0) and --id", file=sys.stderr)
-        return 2
-    day = datetime.strptime(a.month, "%Y-%m").date() if a.month else utcnow().date()
-    led = JobState(from_env()).update_ledger(day, lambda led: add_spend(led, a.id, a.usd, "manual", a.note))
-    print(f"record-spend: {led['month']} spend_usd {led['spend_usd']} ({len(led['spend_items'])} entries)")
-    return 0
 
 
 def _report_failure(kind: str, now: datetime, e: BaseException, where: str = "") -> str:
@@ -322,8 +305,21 @@ def _run(a, now: datetime) -> int:
     meter = s.meter.as_dict()
     meter["class_a"] += 4                       # ledger put; status: night list, open-night list, put
     meter["class_b"] += 8                       # ledger get; status: status get and night reads
-    ledger = js.update_ledger(now.date(), lambda led: add_run(led, minutes, meter, stored))
+    def update(led):
+        add_run(led, minutes, meter, stored)
+        apply_adjustments(led, cfg)
+        led["console_check"] = console_check(led, cfg)
+    ledger = js.update_ledger(now.date(), update)
     active = check_meters(cfg, ledger, now) + active
+    cc = ledger.get("console_check")
+    if cc and not cc["ok"]:
+        title = f"Ledger and Console spend disagree ({ledger['month']})"
+        alerts.open_issue(title, f"Through {cc['through']}: ledger ${cc['ledger_usd']}, Console ${cc['console_usd']} "
+                                 f"(gap ${cc['gap_usd']}). Check for spend the stages didn't record, or a stale "
+                                 "Console figure in config `ledger.console`.")
+        active.append(title)
+    elif cc:
+        alerts.close_issues("Ledger and Console spend disagree", "The ledger matches the Console again.")
     write_status(s, js, now, a.kind, ledger, active)
     m = meters(ledger, now.date())
     print(f"{a.kind}: {'; '.join(events)}")

@@ -49,7 +49,11 @@ class FakeBatches:
 
     def results(self, bid):
         for r in self.created[bid]:
-            body = DROP if "Paper 3" in r["params"]["messages"][0]["content"] else KEEP
+            content = r["params"]["messages"][0]["content"]
+            if r["custom_id"].startswith("j"):                 # day-0 judge requests
+                body = {"better": "A"} if content.startswith("Which") else {"score": 9}
+            else:
+                body = DROP if "Paper 3" in content else KEEP
             yield NS(custom_id=r["custom_id"], result=NS(type="succeeded", message=NS(
                 content=[NS(type="text", text=json.dumps(body))], usage=NS(input_tokens=1600, output_tokens=40),
                 stop_reason="end_turn")))
@@ -197,30 +201,103 @@ def test_scheduled_at():
     assert job.scheduled_at("41 25 * * *", t) is None and job.scheduled_at("61 2 * * *", t) is None
 
 
-def test_batch_spend_goes_to_the_ledger_once(world, monkeypatch):
+def test_batch_spend_goes_to_the_ledger_once(world):
     s = world.s
     assert job.main(["submit"]) == 0
     world.clock["now"] = T0 + timedelta(hours=1)
     assert job.main(["collect"]) == 0
     led, _ = s.get_json("job", "ledger/2026-12.json")
-    # 3 requests x (1600 in x $0.05 + 40 out x $0.25) / 1e6
-    assert led["spend_usd"] == 0.0003 and list(led["spend_items"]) == [f"{NIGHT}:triage:msgbatch_1"]
+    key = f"{NIGHT}:triage:msgbatch_1"
+    # 3 requests x (1600 in x $0.05 + 40 out x $0.25) / 1e6, plus the config adjustment for 8-12 Dec
+    assert led["spend_items"][key] == {"usd": 0.0003, "kind": "triage", "day": NIGHT}
+    assert led["spend_usd"] == 3.8203
     from frontier_feed.jobstate import JobState, add_spend
-    JobState(s).update_ledger(date(2026, 12, 8), lambda x: add_spend(x, f"{NIGHT}:triage:msgbatch_1", 0.0003, "triage"))
-    assert s.get_json("job", "ledger/2026-12.json")[0]["spend_usd"] == 0.0003       # a re-run doesn't double it
+    JobState(s).update_ledger(date(2026, 12, 8), lambda x: add_spend(x, key, 0.0003, "triage", NIGHT))
+    assert s.get_json("job", "ledger/2026-12.json")[0]["spend_usd"] == 3.8203      # a re-run doesn't double it
 
 
-def test_record_spend_is_idempotent(world, capsys):
+def test_console_figure_is_recorded_once_and_compared(world, monkeypatch):
     s = world.s
-    args = ["record-spend", "--usd", "3.82", "--id", "console:2026-12-08..12", "--month", "2026-12",
-            "--note", "Console figure; batches never collected (#55)"]
-    assert job.main(args) == 0 and job.main(args) == 0
-    assert job.main(["record-spend", "--usd", "nan", "--id", "x"]) == 2
-    assert job.main(["record-spend", "--usd", "inf", "--id", "x"]) == 2
+    assert job.main(["watchdog"]) == 0 and job.main(["watchdog"]) == 0
     led, _ = s.get_json("job", "ledger/2026-12.json")
-    assert led["spend_usd"] == 3.82 and led["spend_items"]["console:2026-12-08..12"]["kind"] == "manual"
-    assert "spend_usd 3.82" in capsys.readouterr().out
-    assert job.main(["record-spend", "--usd", "1"]) == 2                    # an id is required
+    assert led["spend_items"]["console:2026-12-08..12"]["usd"] == 3.82 and led["spend_usd"] == 3.82
+    assert led["console_check"] == {"through": "2026-12-12", "console_usd": 3.82, "ledger_usd": 3.82,
+                                    "gap_usd": 0.0, "ok": True}
+    assert status(s)["meters"]["console_check"]["ok"]
+    assert not [t for t in world.opened if t.startswith("Ledger")]
+    # a later Console reading that the ledger doesn't explain raises an alert
+    import copy
+    from frontier_feed import config
+    cfg = copy.deepcopy(config.load())                         # load() is cached: never mutate it
+    cfg["ledger"] = {**cfg["ledger"], "console": cfg["ledger"]["console"] + [{"through": "2026-12-20", "usd": 6.0}]}
+    monkeypatch.setattr(config, "load", lambda: cfg)
+    world.clock["now"] = T0 + timedelta(days=12)
+    assert job.main(["watchdog"]) == 0
+    assert "Ledger and Console spend disagree (2026-12)" in world.opened
+
+
+# ---- every night-time model call goes through the Batch API (#55) ----------------------------
+class RegularAPICalled(AssertionError):
+    pass
+
+
+def test_night_client_exposes_only_the_batch_api(monkeypatch):
+    import anthropic
+    full = NS(messages=NS(batches=FakeBatches(), create=lambda **k: None, stream=lambda **k: None,
+                          count_tokens=lambda **k: None))
+    monkeypatch.setattr(anthropic, "Anthropic", lambda *a, **k: full)
+    c = night.anthropic_client()
+    assert c.messages.batches is full.messages.batches
+    for name in ("create", "stream", "count_tokens"):
+        with pytest.raises(AttributeError):
+            getattr(c.messages, name)
+
+
+def test_a_real_night_with_the_judge_on_makes_no_regular_api_calls(world, monkeypatch):
+    """Patches anthropic.Anthropic itself (not the night's factory), so the real wrapper is tested:
+    any night stage calling the regular Messages API fails this test."""
+    import anthropic
+    from frontier_feed import config
+    regular = []
+
+    def forbidden(name):
+        def call(*a, **k):
+            regular.append(name)
+            raise RegularAPICalled(f"night stage called messages.{name}")
+        return call
+    full = NS(messages=NS(batches=world.batches, create=forbidden("create"), stream=forbidden("stream"),
+                          count_tokens=forbidden("count_tokens")))
+    monkeypatch.setattr(anthropic, "Anthropic", lambda *a, **k: full)
+    real = night.BatchOnlyClient
+    monkeypatch.setattr(night, "anthropic_client", lambda: real(anthropic.Anthropic()))
+    import copy
+    cfg = copy.deepcopy(config.load())                         # load() is cached: never mutate it
+    cfg["judge_day0"] = {**cfg["judge_day0"], "enabled": True, "bar": 5.0, "k": 1, "shortlist": 2, "pairwise_top": 2}
+    monkeypatch.setattr(config, "load", lambda: cfg)
+    assert job.main(["submit"]) == 0
+    world.clock["now"] = T0 + timedelta(hours=1)
+    assert job.main(["collect"]) == 0                          # triage collected, judge batch sent
+    world.clock["now"] = T0 + timedelta(hours=2)
+    assert job.main(["collect"]) == 0                          # judge collected, watch list, publish
+    n, _ = s_night(world.s)
+    assert n["closed"] and n["close_reason"] == "complete"
+    assert len(world.batches.created) == 2                      # the junk filter and the day-0 judge
+    assert regular == [] and world.opened == []
+
+
+def s_night(s):
+    return s.get_json("job", f"nights/{NIGHT}.json")
+
+
+def test_no_regular_messages_api_call_in_the_job_package():
+    """Static guard: nothing in frontier_feed (the nightly job) calls the regular Messages API."""
+    import re
+    from pathlib import Path
+    pkg = Path(job.__file__).parent
+    bad = [f"{p.relative_to(pkg)}:{i}" for p in pkg.rglob("*.py")
+           for i, line in enumerate(p.read_text(encoding="utf-8").splitlines(), 1)
+           if re.search(r"\.messages\.(create|stream|count_tokens)\(", line)]
+    assert bad == []
 
 
 def test_unreadable_night_record_alerts(world):

@@ -119,9 +119,25 @@ def _sig(s) -> dict:
 
 
 # ---- the stage ------------------------------------------------------------------------------
-def anthropic_client():
+class BatchOnlyClient:
+    """The only Anthropic client a night stage gets. It exposes the Message Batches API and nothing
+    else, so no night stage can call the regular, full-price Messages API: `client.messages.create`
+    raises AttributeError (#55). Night work is never urgent; batches cost half."""
+
+    def __init__(self, client):
+        self.messages = _BatchesOnly(client.messages.batches)
+
+
+class _BatchesOnly:
+    __slots__ = ("batches",)
+
+    def __init__(self, batches):
+        self.batches = batches
+
+
+def anthropic_client() -> BatchOnlyClient:
     import anthropic
-    return anthropic.Anthropic()
+    return BatchOnlyClient(anthropic.Anthropic())
 
 
 class Triage:
@@ -235,7 +251,7 @@ class Triage:
             seen_now.update({k: night["night"] for k in judged})
         JobState(self.s).update_json(SEEN_KEY, mark, dict)
         JobState(self.s).update_ledger(date.fromisoformat(night["night"]), lambda led: add_spend(
-            led, f"{night['night']}:triage:{stage['batch']}", usd, "triage"))
+            led, f"{night['night']}:triage:{stage['batch']}", usd, "triage", night["night"]))
         stage["counts"] = {**(stage.get("counts") or {}), **dict(sorted(counts.items())),
                            "survivors": len(survivors), "usd": round(usd, 4)}
         return True

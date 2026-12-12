@@ -119,8 +119,6 @@ nights, two more repository secrets are needed (same form as step 5):
 12–17 hours late; plain UTC is being measured). Each workflow passes `FF_SCHEDULE` (the cron that
 fired) so every run logs how late it started, and a late submit raises an alert.
 
-**Record spend** (`ledger.yml`, manual): adds model spend the stages couldn't measure to the
-month's ledger, e.g. a figure read from the Console. The same id replaces its earlier entry.
 
 ## What the job writes
 
