@@ -1,0 +1,9 @@
+[
+  {"paperId": "p1", "externalIds": {"ArXiv": "2501.00001"}, "citationCount": 3, "influentialCitationCount": 1,
+   "publicationDate": "2025-01-14", "venue": "International Conference on Learning Representations",
+   "publicationVenue": {"id": "v1", "name": "International Conference on Learning Representations"}},
+  null,
+  {"paperId": "p3", "citationCount": 2, "influentialCitationCount": 0, "publicationDate": "2025-01-20",
+   "venue": "", "publicationVenue": null,
+   "citations": [{"paperId": "c1", "publicationDate": "2025-02-01"}, {"paperId": "c2", "publicationDate": null}]}
+]

@@ -1,0 +1,4 @@
+{"offset": 0, "next": 2, "data": [
+  {"isInfluential": true, "citingPaper": {"paperId": "c1", "publicationDate": "2025-03-01"}},
+  {"isInfluential": false, "citingPaper": {"paperId": "c2", "publicationDate": null}}
+]}

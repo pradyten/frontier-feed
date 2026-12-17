@@ -1,0 +1,9 @@
+{"id": "https://openalex.org/W100", "doi": "https://doi.org/10.48550/arxiv.2501.00001",
+ "cited_by_count": 42, "fwci": 3.1, "publication_date": "2025-01-14",
+ "citation_normalized_percentile": {"value": 0.97, "is_in_top_1_percent": false, "is_in_top_10_percent": true},
+ "counts_by_year": [{"year": 2026, "cited_by_count": 30}, {"year": 2025, "cited_by_count": 12}],
+ "locations": [
+   {"landing_page_url": "https://arxiv.org/abs/2501.00001", "source": {"display_name": "arXiv (Cornell University)", "type": "repository"}},
+   {"landing_page_url": "https://doi.org/10.1000/journal.123", "source": {"display_name": "Nature Physics", "type": "journal"}},
+   {"landing_page_url": "https://proceedings.example/abc", "source": {"display_name": "Neural Information Processing Systems", "type": "conference"}}
+ ]}

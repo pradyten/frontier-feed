@@ -1,0 +1,169 @@
+# Spike S5 (#35): when does a paper's importance become visible? Settings for backend/spikes/s5*.py.
+# Every value comes from the approved plan (issue #35, comment 7799004608) unless marked
+# "method choice" (an engineering default, changeable without a product decision).
+# Committed and generic: no keys, no personal data. Outputs go to data/s5/ (gitignored).
+
+issue: 35
+
+# ---- Budget (plan "Stop when"; product review 7799049795) ---------------------------------------
+budget:
+  note_usd: 5.0           # at this spend: print a notice to post a note on #35, then carry on
+  max_usd: 9.5            # hard stop: no batch is submitted if spent + pending + its estimate passes this
+  monthly_dev_cap_usd: 30.0   # how-we-work §4: all development spend in a calendar month
+  # Conservative token estimate for requests not yet run: characters / chars_per_token (method choice;
+  # ~4 for English, 3.5 leaves headroom). Output tokens per call by kind, estimated (plan: ~150) with
+  # headroom for low-effort thinking.
+  chars_per_token: 3.5
+  est_output_tokens: {junk: 250, triage: 400, score: 200, pair: 200, probe: 200}
+  max_batch_requests: 20000   # API limit is 100,000 per batch (platform docs); smaller batches lose less on a failure
+
+# ---- OpenAlex metering (plan: stop for the day at $0.8; the free key allows $1/day) -----------
+openalex:
+  daily_stop_usd: 0.8
+
+# ---- Polite request intervals, seconds (help pages checked 2026-12-16) --------------------------
+# arXiv: 3 s between API calls; Semantic Scholar: ~1 request/s with a key; OpenAlex: 30/s with a
+# free key; HF Hub: 500 API calls per 5 min anonymous; Crossref public pool: 1 filter request/s.
+intervals:
+  export.arxiv.org: 3.1
+  oaipmh.arxiv.org: 3.1
+  api.semanticscholar.org: 1.1
+  api.openalex.org: 0.2
+  api.crossref.org: 1.1
+  huggingface.co: 0.65
+  api2.openreview.net: 1.0
+  hn.algolia.com: 1.0
+  www.nature.com: 2.0
+  www.quantamagazine.org: 2.0
+  aasnova.org: 2.0
+  feeds.aps.org: 2.0
+  spectrum.ieee.org: 2.0
+
+# ---- Periods (plan §1 "Periods and why") ---------------------------------------------------------
+cohorts:
+  C1: {from: "2025-01-13", to: "2025-01-26", weeks: [["2025-01-13", "2025-01-19"], ["2025-01-20", "2025-01-26"]]}
+  C2: {from: "2026-07-13", to: "2026-07-26", weeks: [["2026-07-13", "2026-07-19"], ["2026-07-20", "2026-07-26"]]}
+judge_pool:
+  from: "2026-07-01"
+  to: "2026-11-22"
+  # Negatives come from every day_stride-th day (method choice: ~50 days of arXiv instead of 145,
+  # same weeks covered), plus every day of S4's week. Positives (curated picks) come from all days.
+  day_stride: 3
+  always: ["2026-11-16", "2026-11-22"]
+
+# arXiv API pages (limit 2000 per call, 30,000 per query: help/api/user-manual). One query per day.
+arxiv_page_size: 1000
+
+# ---- Sampling (plan §1 "Sample per field and cohort") -------------------------------------------
+# Papers per field sent to the junk filter, per cohort (~6,000 per cohort; plan cost line 12,000).
+# A field with fewer papers takes all of them.
+sample_pre_filter: {ai_ml: 2200, robotics: 800, pharma_health: 1000, space: 1000, quantum: 1000}
+seed: 35
+
+# ---- Signals (plan §1 "Signals") -----------------------------------------------------------------
+signals:
+  ages: [7, 14, 21, 28, 42, 56, 84, 120, 150]
+  top_signal_share: 0.05          # "lift of the top 5% by signal"
+  outcome_top_share: 0.10         # "mattered" = top 10% of field-normalised citations
+  s2_citation_block: 9000         # nested citations per batch call (API: <= 9,999 per call)
+  s2_citations_page: 1000         # /paper/{id}/citations limit (API: <= 1000)
+  s2_citations_max: 9000          # stop paging one paper's citations here (method choice)
+  undated_citations: exclude      # citations without a date never count as-of (they're reported)
+  hf_groups: [ai_ml, robotics, pharma_health]
+  openalex_date_check_n: 300      # plan: a 300-paper check of S2 dates against OpenAlex cites: lists
+  commentary:
+    # The plan's rebuildable commentary: Nature archives (one URL per year), APS Physics via Crossref,
+    # AAS Nova, blogs and Quanta by paging their feeds further back than the night does.
+    from: "2025-01-13"
+    max_pages: 40
+    nature_years: [2025, 2026]
+    not_rebuildable: [ieee_spectrum, aps_editors_suggestions]   # RSS keeps recent items only (S4)
+
+# ---- Analysis thresholds (plan §1 "Measurement"; method thresholds, open to change) -------------
+analysis:
+  bootstrap: 1000
+  ci: 0.90
+  visible_lift: 3.0
+  visible_lift_lower: 2.0
+  stable_jaccard: 0.7
+  tau_max_n: 1000          # Kendall tau on a seeded random subset of this many papers (O(n^2))
+
+# ---- Watch-list backtest grid (plan §2) ----------------------------------------------------------
+backtest:
+  windows: [14, 28, 42, 56, 84, 120]
+  bars:
+    cited_gain: [1, 2, 3, 5, 10]
+    influential: [1, 2, 3]
+    commentary: [1]
+    reuse: [1, 3]
+  field_relative_top: [0.05, 0.10]   # top x% of the field's watch-list papers of the same age, by citations
+  # Bar choice: highest lift whose proven picks/day are >= volume_ratio x the field's share of
+  # daily cards (shares from config/pipeline.yaml fields.active.<g>.share).
+  volume_ratio: 2.0
+  daily_cards: 10
+  choose_on_week: 0      # C1 week 1 picks the cell...
+  report_on_week: 1      # ...C1 week 2 reports it (overfitting guard)
+  triage_baseline_n: 3000
+
+# Top venues per field, fixed before looking (plan §2 O3). Matched case-insensitively against the
+# full names OpenAlex and Semantic Scholar give (each alias exact, after lower-casing).
+top_venues:
+  all: ["nature", "science"]
+  ai_ml: ["neurips", "neural information processing systems", "advances in neural information processing systems",
+          "icml", "international conference on machine learning", "iclr",
+          "international conference on learning representations", "cvpr",
+          "computer vision and pattern recognition", "ieee/cvf conference on computer vision and pattern recognition",
+          "acl", "annual meeting of the association for computational linguistics",
+          "journal of machine learning research", "jmlr"]
+  robotics: ["rss", "robotics: science and systems", "corl", "conference on robot learning", "science robotics",
+             "the international journal of robotics research", "international journal of robotics research",
+             "ieee transactions on robotics"]
+  pharma_health: ["nature medicine", "the lancet digital health", "lancet digital health", "nejm ai",
+                  "npj digital medicine"]
+  space: ["nature astronomy", "physical review letters", "the astrophysical journal letters",
+          "astrophysical journal letters"]
+  quantum: ["nature physics", "physical review letters", "physical review x", "prx quantum"]
+
+# ---- Day-0 judge (plan §3) -----------------------------------------------------------------------
+judge:
+  model: claude-haiku-5-5
+  effort: low
+  max_tokens: 2048
+  prompt: eval/variants/judge_day0_s5_v1.txt
+  probe_prompt: eval/variants/probe_s5_v1.txt
+  # Judge set per field: total papers (positives + negatives). Fewer than min_positives in a field
+  # means "not measurable per field" (pooled result reported).
+  set_size: {ai_ml: 600, robotics: 300, pharma_health: 200, space: 500, quantum: 300}
+  min_positives: 20
+  curated_max_tier: 4
+  k_max: 5                    # J3: k = 1..5 by subsampling
+  k_subsamples: 20
+  pairs_per_paper: 10         # J4: ~10 comparisons per paper, both orders
+  venue_ablation: {groups: [space, quantum], k: 3}
+  shortlist_sizes: [10, 20, 40]
+  shortlist_recall_target: 0.5    # method choice: smallest s whose recall reaches this
+  # Expected survivors per field per night (estimated from #66: ~1,000-1,500 a night in the active
+  # fields, split roughly by arXiv volume). Used to re-weight short-list recall to a real night.
+  nightly_survivors: {ai_ml: 700, robotics: 120, pharma_health: 120, space: 200, quantum: 110}
+  probe: {n_per_cohort: 300, contaminated_above: 0.05, title_match_jaccard: 0.6}
+  sonnet_model: claude-sonnet-5-5    # only if every Haiku setup's AUC CI includes 0.5 (<= $3.5)
+  sonnet_max_usd: 3.5
+
+# ICLR 2027 reviews as the second expert target for AI and ML and robotics (plan choice 1; approved).
+# OpenReview API v2: api2.openreview.net; notes need a logged-in token even when public
+# (docs.openreview.net). If reviews aren't public, preflight records it and the judge uses curated picks only.
+iclr:
+  baseurl: https://api2.openreview.net
+  venue: ICLR.cc/2027/Conference
+  submission_invitation: ICLR.cc/2027/Conference/-/Submission
+  review_suffix: /-/Official_Review
+  decision_suffix: /-/Decision
+  rating_field: rating
+  min_reviews: 3
+  top_share: 0.10
+  second_cut: ["oral", "spotlight"]     # decision text containing these words
+  negatives_per_positive: 4
+  max_positives: {ai_ml: 60, robotics: 25}
+  # primary_area (submission form) -> field; anything else is ai_ml
+  robotics_areas: ["robotics"]
+  page_size: 1000

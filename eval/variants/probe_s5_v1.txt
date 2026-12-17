@@ -1,0 +1,5 @@
+S5 memorisation probe v1 (#35, experimental). Measures whether the model already knows a paper from its abstract alone; never used to pick papers.
+
+You are shown the abstract of a research paper, without its title or authors. If you recognise the paper, give its title and the surname of its first author. If you don't recognise it, say so: answer "unknown" for both. Don't guess from the topic: only name a paper you actually recognise.
+
+Return only the JSON object the schema asks for.
