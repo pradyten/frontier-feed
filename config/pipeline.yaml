@@ -225,6 +225,28 @@ junk_filter:
   arxiv_stamp_days: 3
   seen_keep_days: 45        # longer than the look-back, so nothing in the window is forgotten
 
+# ---- arXiv OAI-PMH harvest resilience (#78) -------------------------------------------------------
+# oaipmh.arxiv.org intermittently answers ListRecords with 503 "first byte timeout" (the 17 Dec night
+# failed on it). The harvest is resumable: one unit per (set, datestamp day), progress saved after
+# every page in the night's job files, so a later collect run continues where a run stopped.
+arxiv_oai:
+  # arXiv's terms (help/api/tou, re-checked 2026-12-17): no more than one request every 3 s, one
+  # connection at a time, across all our machines. Requests are sequential, so one connection.
+  min_interval_s: 3.1
+  # Per-host retries (the default for other hosts is 5 retries from 2 s). The wait doubles from
+  # backoff_s up to backoff_max_s; a Retry-After header can raise it (capped at retry_after_max_s).
+  # Worst case per request: 10+20+40+80+120+120 s = ~6.5 min. Reason: a 503 storm often clears in
+  # minutes; longer waits are covered by resuming on the next collect run.
+  retry: {max_retries: 6, backoff_s: 10, backoff_max_s: 120, retry_after_max_s: 300}
+  # No new arXiv request starts (and no retry sleeps) past this many minutes of the run, so a run
+  # ends well inside its workflow timeout (collect: 20 min) and saves its progress.
+  run_budget_minutes: 10
+  # A unit (set, day) still failing after this many runs is given up for the night.
+  max_unit_failed_runs: 4
+  # This close to the night's deadline, units still open are given up and the night goes on with the
+  # other sets and sources (time left for the junk filter's batch and the later stages).
+  give_up_hours_before_deadline: 3
+
 # ---- Curated lane, watch list, day-0 judge (requirements §8 steps 3, 6, 7; #55) ----------------
 curated:
   # Feed and community items dated in the last N days are read each night. Signals are
@@ -333,6 +355,10 @@ job:
   status_stale_hours: 36
   # A stage that raises this many times is marked failed and its night closes (no endless retries).
   max_stage_failures: 3
+  # Per-stage overrides. triage: its ingest calls several outside sources; arXiv errors no longer
+  # raise (they wait for the next collect run, #78), but an OpenAlex outage still does. Bounded:
+  # the night's deadline closes it anyway.
+  stage_max_failures: {triage: 5}
   # A submit run starting this many minutes after its cron raises an alert; every run logs its
   # delay (#55: scheduled runs started 12-17 h late). Needs FF_SCHEDULE from the workflow.
   late_alert_minutes: 60
