@@ -119,21 +119,36 @@ logging helper refuses free text from card, profile or gesture objects (tested).
   pure function for the cards stage (#57):
   - It sets aside `budget.fixed_per_night_usd` (or the ledger's measured fixed spend per night, from
     3 nights) for every night after tonight, plus tonight's unbooked fixed work.
-  - Even share = the rest ÷ nights left (tonight included). Allowance = min(the rest,
-    `budget.night_ceiling` × even share).
+  - Even share = the rest ÷ nights left (tonight included), so a light night's budget carries over.
+  - Allowance = min(the rest, `budget.night_ceiling` × the month's plain daily share). The plain
+    daily share is (cap − fixed for the month) ÷ days in the month. The ceiling is anchored to it,
+    not to the even share: on the last night the even share is the whole remainder, and the
+    #73 review measured 211 cards on 31 Dec with $10 spent.
   - Cards = min(allowance ÷ cost per kept card, ⌈reached per day × `cards.margin`⌉).
-  - Cold start (no usage yet): the even share's worth. The ceiling is only for known high demand,
-    so the first nights don't spend 3× before there's any reading to justify it.
+  - Cold start (no usage yet): the even share's worth, at most the plain daily share's worth.
+    Budget not needed is not spent; an underspent month ends with money left.
   - `cap_limited` when demand wants more than the allowance pays for (`limited_by`: `ceiling` or
     `month`). The cards stage records the plan on its stage (`pacer.record`).
 - `runlog.py`, two layers:
   - **`safe()`** lets only numbers, booleans and identifier-like strings (no spaces, ≤ 64
     characters) into the run log and its Actions-log summary. Values under content keys
     (`headline`, `slides`, `text`, `profile`, `gestures`, …) are always redacted.
-  - **`Guard`** filters stdout and stderr for the whole run (prints, logging, tracebacks). Any line
-    holding a run of 4 words from registered content is replaced. The job registers the reader
-    profile at start, if it's present; the cards stage registers cards
-    (`runlog.protect`), and M1b registers gestures when it reads them.
+  - **`Guard`** filters `sys.stdout` and `sys.stderr` for the run: prints, logging's default
+    handler and the job's own error output. A line is replaced when it holds registered content:
+    - for long text, any run of 4 words in a row;
+    - for values under 4 words, the whole value (a one-word value as a whole token: "robotics"
+      matches, "kept:robotics" doesn't);
+    - content split across two consecutive lines (both are replaced).
+
+    The job registers the reader profile at start, if the file is present. The cards stage
+    registers cards (`runlog.protect`) and M1b registers gestures when it reads them.
+    **Limits:**
+    - it only knows registered content;
+    - it misses fragments under 4 words of a long text, paraphrases, and content split over a flush
+      or over more than two lines;
+    - output written straight to the file descriptors (a child process, C code) bypasses it.
+
+    It's a backstop, not a licence to print content.
 - Each run's run-log entry gains `nights`: one record per night that closed in that run.
   - A record holds the status, failures and error class per stage, and its counts (cost, and
     tokens from triage and the judge).

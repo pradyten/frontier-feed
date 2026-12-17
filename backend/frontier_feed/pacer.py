@@ -2,20 +2,22 @@
 requirements §10, DECISIONS 2026-12-06).
 
 The cap is monthly. Each night:
-1. **Fixed costs first.** What the rest of the month's fixed work needs (triage, the day-0 judge,
-   the claims reserve: `budget.fixed_per_night_usd` for every night after tonight) is set aside,
-   and so is tonight's fixed work not yet in the ledger.
-2. **Even share** = what's left for cards ÷ nights left in the month (tonight included). Budget a
-   light night doesn't use stays in the pool, so later nights' shares grow.
-3. **Ceiling:** tonight may spend up to `budget.night_ceiling` × the even share (starting 3×) when
-   demand is high, never more than the pool. One binge can't empty the month, and the cap holds:
-   the last night's share is the whole pool.
-4. **Cards** = min(what tonight's allowance pays for at the cost per kept card, the demand rule).
-   Demand: items the reader reached per day recently × `cards.margin` (1.5×). Cold start (no usage
-   yet): as many as the even share pays for; the ceiling is only for known high demand. Budget not
-   needed is not spent.
+1. **Fixed costs first.** The rest of the month's fixed work (triage, the day-0 judge, the claims
+   reserve: `budget.fixed_per_night_usd` for every night after tonight) is set aside, and so is
+   tonight's fixed work not yet in the ledger. What's left is the pool for cards.
+2. **Even share** = the pool ÷ nights left in the month (tonight included). Budget a light night
+   doesn't use stays in the pool, so later nights' even shares grow.
+3. **Ceiling:** one night may spend at most `budget.night_ceiling` (3) × the month's plain daily
+   share for cards, (cap − fixed for the month) ÷ days in the month, and never more than the pool.
+   The ceiling is anchored to the plain daily share, not the even share: on the last night the
+   even share is the whole pool, so a ceiling on it couldn't stop an underspent month from
+   dumping its remainder into one night.
+4. **Cards** = min(what tonight's allowance pays for at the cost per kept card, demand).
+   Demand: items the reader reached per day recently × `cards.margin` (1.5×).
+   Cold start (no usage yet): the even share's worth, at most the plain daily share's worth and the
+   ceiling. Budget not needed is not spent: an underspent month leaves money unspent.
 
-`cap_limited` is set when demand asks for more cards than the budget allows: the cards stage
+`cap_limited` is set when demand asks for more cards than the allowance pays for. The cards stage
 records the plan on its stage (`record`), and the job raises the feed notice and a
 `needs-decision` issue from it.
 
@@ -42,6 +44,7 @@ class NightPlan:
     reserve_usd: float             # fixed costs set aside for the nights after tonight
     tonight_fixed_usd: float       # tonight's fixed work not yet in the ledger
     even_share_usd: float          # pool for cards ÷ nights left
+    daily_share_usd: float         # (cap − fixed for the month) ÷ days in the month; the ceiling's base
     allowance_usd: float           # what tonight's cards may spend (ceiling and pool applied)
     cost_per_card_usd: float
     affordable: int                # cards the allowance (with the ceiling) pays for
@@ -92,26 +95,31 @@ def plan_night(today: date, spent_usd: float, cfg: dict, *, reached: float | Non
     cpc = float(cost_per_card_usd if cost_per_card_usd is not None else b["cost_per_kept_card_usd"])
     if cpc <= 0:
         raise ValueError("cost per card must be positive")
-    fixed = float(fixed_per_night_usd if fixed_per_night_usd is not None else b["fixed_per_night_usd"])
+    fixed = max(0.0, float(fixed_per_night_usd if fixed_per_night_usd is not None
+                           else b["fixed_per_night_usd"]))
     left = nights_left(today)
+    days = calendar.monthrange(today.year, today.month)[1]
     remaining = max(0.0, cap - max(0.0, spent_usd))
     reserve = min(remaining, fixed * (left - 1))
     pool = max(0.0, remaining - reserve - max(0.0, tonight_fixed_usd))
     even = pool / left
-    by_ceiling = float(b["night_ceiling"]) * even
+    daily = max(0.0, cap - fixed * days) / days         # the plain daily share for cards
+    by_ceiling = float(b["night_ceiling"]) * daily
     allowance = min(pool, by_ceiling)
     # a hair under the allowance, so float rounding can't buy a card the budget can't
     affordable = int(math.floor(allowance / cpc + 1e-9))
     want = demand(reached, float(cfg["cards"]["margin"]))
-    # Cold start: the even share (the ceiling is for nights whose demand is known to be high).
-    cards = int(math.floor(min(pool, even) / cpc + 1e-9)) if want is None else min(affordable, want)
+    if want is None:                                    # cold start
+        cards = int(math.floor(min(even, daily, allowance) / cpc + 1e-9))
+    else:
+        cards = min(affordable, want)
     limited = want is not None and want > affordable
     limited_by = None
     if limited:
         limited_by = "ceiling" if by_ceiling < pool else "month"
     return NightPlan(night=today.isoformat(), cap_usd=cap, spent_usd=round(spent_usd, 4), nights_left=left,
                      reserve_usd=reserve, tonight_fixed_usd=max(0.0, tonight_fixed_usd), even_share_usd=even,
-                     allowance_usd=allowance, cost_per_card_usd=cpc, affordable=affordable, demand=want,
+                     daily_share_usd=daily, allowance_usd=allowance, cost_per_card_usd=cpc, affordable=affordable, demand=want,
                      cards=cards, cap_limited=limited, limited_by=limited_by)
 
 
@@ -122,7 +130,7 @@ def fixed_per_night(ledger: dict, cfg: dict) -> float:
     days = {x["day"] for x in items}
     if len(days) < 3:
         return float(cfg["budget"]["fixed_per_night_usd"])
-    return sum(x["usd"] for x in items) / len(days)
+    return max(0.0, sum(x["usd"] for x in items) / len(days))
 
 
 def record(stage: dict, plan: NightPlan) -> None:

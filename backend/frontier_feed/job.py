@@ -222,8 +222,15 @@ NIGHT_FAILED, NO_CARDS, CAP_LIMITED = "Night ended with a failed stage", "Night 
 def night_alerts(closed: list[dict]) -> list[str]:
     """Alerts for the nights that closed in this run (plan section 9). Returns the active titles."""
     titles = []
-    for n in closed:
-        o = night_outcome(n)
+    outcomes = [(n, night_outcome(n)) for n in closed]
+    # Clear first (a night that ended well clears the older alerts), then open this run's alerts,
+    # so a clear never closes an alert opened in the same run.
+    for n, o in outcomes:
+        if o["close_reason"] != "failed":
+            alerts.close_issues(NIGHT_FAILED, f"Night {n['night']} ended without a failed stage.")
+        if o["cards_ran"] and o["cards"]:
+            alerts.close_issues(NO_CARDS, f"Night {n['night']} published cards.")
+    for n, o in outcomes:
         if o["close_reason"] == "failed":
             t = f"{NIGHT_FAILED} ({n['night']})"
             stages = ", ".join(f"{k} ({v})" for k, v in o["failures_by_stage"].items())
@@ -243,9 +250,6 @@ def night_alerts(closed: list[dict]) -> list[str]:
                                  "The owner decides whether to raise the monthly cap (requirements section 10).",
                               labels=("needs-decision",))
             titles.append(t)
-        if not o["cap_limited"] and o["close_reason"] != "failed" and o["cards"]:
-            alerts.close_issues(NIGHT_FAILED, f"Night {n['night']} published cards.")
-            alerts.close_issues(NO_CARDS, f"Night {n['night']} published cards.")
     return titles
 
 
@@ -349,6 +353,14 @@ def main(argv: list[str] | None = None) -> int:
         except Exception as e:                  # noqa: BLE001 - storage or config failed: still alert
             _report_failure(a.kind, now, e, where="storage or set-up")
             return 1
+        except SystemExit:
+            raise
+        except BaseException as e:              # e.g. KeyboardInterrupt when a run is cancelled
+            # print where, inside the guard, and exit without Python's own traceback (its message
+            # could quote content and would be printed after the guard is gone)
+            _print_where(e)
+            print(f"{a.kind} run interrupted: {type(e).__name__}", file=sys.stderr)
+            raise SystemExit(130) from None
 
 
 class InjectedFailure(Exception):
@@ -360,12 +372,17 @@ def _inject_failure() -> None:
         raise InjectedFailure()
 
 
+def _print_where(e: BaseException) -> None:
+    """file:line of each frame, never the exception's message."""
+    for f in traceback.extract_tb(e.__traceback__):
+        print(f"  at {f.filename.rsplit('frontier_feed', 1)[-1]}:{f.lineno} in {f.name}", file=sys.stderr)
+
+
 def _report_failure(kind: str, now: datetime, e: BaseException, where: str = "") -> str:
     """Alert with the error class only, and print where it happened (file:line, no message: an
     exception's message could quote content)."""
     name = type(e).__name__
-    for f in traceback.extract_tb(e.__traceback__):
-        print(f"  at {f.filename.rsplit('frontier_feed', 1)[-1]}:{f.lineno} in {f.name}", file=sys.stderr)
+    _print_where(e)
     alerts.open_issue(f"Nightly {kind} run failed ({now.date()})",
                       f"The {kind} run raised {name}{f' in {where}' if where else ''}. The Actions log for "
                       "this run shows where (file and line only).", labels=("bug",))

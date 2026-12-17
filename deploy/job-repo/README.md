@@ -144,6 +144,11 @@ notification settings' choice, so check it once:
 4. **Confirm** the notification arrived (email or the app) and say so on #56. Then run
    **Watchdog** once more without the tick: that run succeeds and closes the test issue.
 
+**Limitation:** this works because the private repo is owned by your personal account. If it
+were moved to an organization, `GITHUB_REPOSITORY_OWNER` would be the organization: the issue
+can't be assigned to it (the job falls back to opening it without an assignee), and mentioning an
+organization notifies no one. Watching the repo (below) would then be the only path.
+
 Optional, belt and braces: **Watch → Custom → Issues** on the private repo notifies you of every
 issue there, including any opened before #56.
 

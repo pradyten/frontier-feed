@@ -109,3 +109,44 @@ def test_record_puts_numbers_on_the_stage():
     stage = {"counts": {"x": 1}}
     pacer.record(stage, pacer.plan_night(date(2026, 12, 1), 0.0, C, reached=100))
     assert stage["counts"]["pacer"]["cap_limited"] is True and stage["counts"]["x"] == 1
+
+
+def test_underspent_month_never_dumps_the_pool_into_one_night():
+    """Review of PR #73: with $10 spent by the 31st, the old cold start wrote the whole $15 pool
+    (211 cards). Budget not needed is not spent: cold start writes the plain daily share's worth,
+    and even known high demand stops at the ceiling."""
+    p = pacer.plan_night(date(2026, 12, 31), 10.0, CFG)
+    daily = (25 - 0.2 * 31) / 31
+    assert p.daily_share_usd == pytest.approx(daily)
+    assert p.cards == int(daily / 0.071) == 8
+    binge = pacer.plan_night(date(2026, 12, 31), 10.0, CFG, reached=500)
+    assert binge.allowance_usd == pytest.approx(3 * daily)
+    assert binge.cards == binge.affordable == int(3 * daily / 0.071) < 30
+    assert binge.cap_limited and binge.limited_by == "ceiling"
+    modest = pacer.plan_night(date(2026, 12, 31), 10.0, CFG, reached=2)
+    assert modest.cards == 3                                            # demand rules: 2 x 1.5
+
+
+def test_cold_start_respects_the_ceiling_and_the_pool():
+    # a month with almost nothing left: cold start never exceeds the pool
+    p = pacer.plan_night(date(2026, 12, 10), 29.9, C)
+    assert p.cards == 0
+    # a ceiling below the even share caps cold start too
+    low = cfg(monthly_cap_usd=30.0, night_ceiling=0.5, cost_per_kept_card_usd=0.1, fixed_per_night_usd=0.0)
+    q = pacer.plan_night(date(2026, 12, 1), 0.0, low)
+    assert q.cards == int(0.5 * 30 / 31 / 0.1) == 4
+
+
+def test_overspent_month_clamps_remaining_and_reserve():
+    c = cfg(monthly_cap_usd=30.0, night_ceiling=3, cost_per_kept_card_usd=0.1, fixed_per_night_usd=0.5)
+    p = pacer.plan_night(date(2026, 12, 20), 31.0, c, reached=3)
+    assert p.reserve_usd == 0 and p.even_share_usd == 0 and p.allowance_usd == 0
+    assert p.cards == 0 and p.cap_limited and p.limited_by == "month"
+
+
+def test_negative_fixed_cost_is_clamped():
+    c = cfg(monthly_cap_usd=30.0, night_ceiling=3, cost_per_kept_card_usd=0.1, fixed_per_night_usd=-1.0)
+    p = pacer.plan_night(date(2026, 12, 20), 0.0, c)
+    assert p.reserve_usd == 0 and p.daily_share_usd == pytest.approx(30 / 31)
+    led = {"spend_items": {str(i): {"usd": -0.5, "kind": "triage", "day": f"2026-12-0{i}"} for i in range(1, 4)}}
+    assert pacer.fixed_per_night(led, C) == 0.0

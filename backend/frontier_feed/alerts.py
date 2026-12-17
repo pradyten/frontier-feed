@@ -65,10 +65,11 @@ def open_issue(title: str, body: str, labels: tuple[str, ...] = ()) -> str:
     lab = [x for label in labels for x in ("--label", label)]
     asg = ["--assignee", who] if who else []
     tries.append(base + lab + asg)
-    if lab:
+    if lab and asg:
         tries.append(base + asg)                 # the label may not exist in the repo yet
-    if asg:
-        tries.append(base)                       # e.g. an organization owner can't be assigned
+        tries.append(base + lab)                 # the assignee may be refused (e.g. an org owner)
+    if lab or asg:
+        tries.append(base)
     r = None
     for args in tries:
         r = _gh(*args)

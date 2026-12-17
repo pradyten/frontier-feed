@@ -109,7 +109,9 @@ def test_alert_falls_back_without_label_then_without_assignee(monkeypatch):
     monkeypatch.setattr(alerts, "_gh", gh)
     assert alerts.open_issue("T", "b", labels=("needs-decision",)) == "opened"
     created = gh.created()
-    assert len(created) == 3 and "--assignee" not in created[-1] and "--label" not in created[-1]
+    # label + assignee, assignee only, label only, then bare
+    assert len(created) == 4 and "--assignee" not in created[-1] and "--label" not in created[-1]
+    assert _arg(created[2], "--label") == ["needs-decision"] and "--assignee" not in created[2]
     assert "cc @owner-login" in _arg(created[-1], "--body")[0]      # the mention still notifies
 
 
@@ -271,3 +273,108 @@ def test_failed_night_alerts(monkeypatch):
                         {"name": "cards", "status": "skipped", "counts": {}}]}
     assert job.night_alerts([night]) == ["Night ended with a failed stage (2026-12-07)"]
     assert "triage (KeyError)" in opened[0][1] and opened[0][2] == ("bug",)
+
+
+def test_label_only_is_tried_before_bare(monkeypatch):
+    actions_env(monkeypatch)
+    gh = FakeGh(fail_on={"--assignee"})                 # e.g. an organization owner
+    monkeypatch.setattr(alerts, "_gh", gh)
+    assert alerts.open_issue("T", "b", labels=("bug",)) == "opened"
+    assert _arg(gh.created()[-1], "--label") == ["bug"] and len(gh.created()) == 3
+
+
+# ---- guard: short profile values, line splits ----------------------------------------------
+def test_one_word_and_short_profile_values_are_protected(tmp_path, capsys):
+    prof = tmp_path / "p.yaml"
+    prof.write_text("interests: [robotics, programming, C++]\nstyle: velvet circuits\nlevel: 3\n", encoding="utf-8")
+    assert runlog.protect_profile(prof)
+    with runlog.Guard():
+        print("interest: robotics")
+        print("Programming, mostly")
+        print("likes c++ a lot")
+        print("tone is Velvet   Circuits today")
+        print("triage: done kept:robotics=12 survivors=40")       # an identifier, not the word
+        print("level 3 of 5")                                       # numbers aren't registered
+    out = capsys.readouterr().out.splitlines()
+    assert out[:4] == ["[redacted: line held protected content]"] * 4
+    assert out[4] == "triage: done kept:robotics=12 survivors=40"
+    assert out[5] == "level 3 of 5"
+
+
+def test_content_split_across_two_lines_is_caught(capsys):
+    runlog.protect(PROFILE_TEXT)
+    with runlog.Guard():
+        print("start")
+        print("the reader loves")
+        print("tangerine telescopes, more")
+        print("end")
+    out = capsys.readouterr().out.splitlines()
+    assert out == ["start", "[redacted: line held protected content]",
+                   "[redacted: line held protected content]", "end"]
+
+
+def test_interrupt_traceback_stays_inside_the_guard(monkeypatch, capsys):
+    s = MemoryStorage()
+    monkeypatch.setattr(job, "from_env", lambda: s)
+    monkeypatch.setattr(alerts, "in_actions", lambda: False)
+
+    def interrupted(*a):
+        raise KeyboardInterrupt(CARD_TEXT)
+    monkeypatch.setattr(job, "_run", interrupted)
+    with pytest.raises(SystemExit) as e:
+        job.main(["collect"])
+    assert e.value.code == 130
+    out = capsys.readouterr()
+    assert "KeyboardInterrupt" in out.err and "Quokka" not in out.out + out.err
+
+
+# ---- injected failure only on "true" -------------------------------------------------------
+@pytest.mark.parametrize("value", ["false", "0", "no", ""])
+def test_injected_failure_needs_true(monkeypatch, value):
+    monkeypatch.setenv("FF_INJECT_FAILURE", value)
+    job._inject_failure()                                # doesn't raise
+    monkeypatch.setenv("FF_INJECT_FAILURE", " TRUE ")
+    with pytest.raises(job.InjectedFailure):
+        job._inject_failure()
+
+
+# ---- closing night alerts ------------------------------------------------------------------
+def _night(close_reason="complete", cards=0, cards_counts=None, failed_stage=False, cap=False):
+    counts = dict(cards_counts or {"written": cards})
+    if cap:
+        counts["pacer"] = {"cap_limited": True, "cards": cards, "affordable": cards, "demand": 50,
+                           "limited_by": "ceiling"}
+    stages = [{"name": "triage", "status": "failed" if failed_stage else "done", "counts": {},
+               **({"failures": 3, "last_error": "KeyError"} if failed_stage else {})},
+              {"name": "cards", "status": "done", "counts": counts}]
+    return {"night": "2026-12-08", "dry_run": False, "closed": True, "close_reason": close_reason,
+            "published": {"cards": cards}, "stages": stages}
+
+
+def _closes(monkeypatch, night):
+    closed, opened = [], []
+    monkeypatch.setattr(alerts, "close_issues", lambda prefix, comment: closed.append(prefix) or 0)
+    monkeypatch.setattr(alerts, "open_issue", lambda t, b, labels=(): opened.append(t))
+    job.night_alerts([night])
+    return closed, opened
+
+
+def test_good_night_without_cards_stage_still_clears_failed_night_alerts(monkeypatch):
+    closed, opened = _closes(monkeypatch, _night(cards_counts={"not_built": 1}))
+    assert closed == [job.NIGHT_FAILED] and opened == []
+
+
+def test_cap_limited_night_with_cards_clears_both(monkeypatch):
+    closed, opened = _closes(monkeypatch, _night(cards=5, cap=True))
+    assert closed == [job.NIGHT_FAILED, job.NO_CARDS]
+    assert opened == ["Budget cap limited cards (2026-12-08)"]
+
+
+def test_zero_card_night_does_not_clear_no_cards(monkeypatch):
+    closed, opened = _closes(monkeypatch, _night(cards=0))
+    assert closed == [job.NIGHT_FAILED] and opened == ["Night published no cards (2026-12-08)"]
+
+
+def test_failed_night_clears_nothing(monkeypatch):
+    closed, opened = _closes(monkeypatch, _night("failed", failed_stage=True))
+    assert closed == [] and opened == ["Night ended with a failed stage (2026-12-08)"]

@@ -300,8 +300,9 @@ cards:
 budget:
   # Hard monthly cap on nightly-job model spend. The Console spend limit is set to the same amount.
   monthly_cap_usd: 25
-  # One night may spend at most this many times the even share of what's left (DECISIONS 2026-12-06).
-  # Reason: carry-over lets a heavy reading day get more, but one binge can't empty the month.
+  # One night may spend at most this many times the month's plain daily share for cards, (cap - fixed
+  # for the month) / days (DECISIONS 2026-12-06; pacer.py). Reason: carry-over lets a heavy reading
+  # day get more, but one binge, or an underspent month's last night, can't empty the month.
   night_ceiling: 3
   # Cost per kept card until the cards stage measures its own (V7 held-out, measured: $0.071 all-in
   # with checks at list price). Tuned by: the running cost in the ledger once #57 runs.
