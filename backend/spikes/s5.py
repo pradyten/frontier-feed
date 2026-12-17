@@ -15,7 +15,8 @@
 
 Every phase is resumable: HTTP responses are cached in data/s5/cache, each step's output is a file
 in data/s5/ that a re-run reuses, and batches re-attach instead of resubmitting. --max-usd lowers the
-hard stop (never raises it past config). Keys come from the environment only: ANTHROPIC_API_KEY,
+hard stop (never raises it past config). Keys come from the environment only: ANTHROPIC_API_KEY (or,
+on GitHub Actions, the keyless workload identity variables; see s5_common.anthropic_auth),
 OPENALEX_API_KEY, SEMANTIC_SCHOLAR_API_KEY, and OPENREVIEW_USERNAME / OPENREVIEW_PASSWORD for ICLR.
 Outputs are gitignored (data/). Logs and the report carry counts and aggregates only.
 """
@@ -72,9 +73,9 @@ def phase_preflight(a, s5, cfg):
     h = cm.http(s5, cache_dir=None)
     h.max_retries = 1                                    # fail fast: this is a reachability check
     res = {"date": date.today().isoformat(), "keys": {}, "hosts": {}}
-    for k in ("ANTHROPIC_API_KEY", "OPENALEX_API_KEY", "SEMANTIC_SCHOLAR_API_KEY",
-              "OPENREVIEW_USERNAME", "OPENREVIEW_PASSWORD"):
+    for k in ("OPENALEX_API_KEY", "SEMANTIC_SCHOLAR_API_KEY", "OPENREVIEW_USERNAME", "OPENREVIEW_PASSWORD"):
         res["keys"][k] = cm.env_present(k)
+    res["keys"]["anthropic_sign_in"] = cm.anthropic_auth()[0] or "none"
 
     def check(name, fn):
         try:
@@ -112,13 +113,14 @@ def phase_preflight(a, s5, cfg):
         check(f"feed {spec['name']}", lambda url=url: "ok" if h.get(url) else "empty")
 
     def anth():
-        if not os.environ.get("ANTHROPIC_API_KEY"):
-            return "FAIL no ANTHROPIC_API_KEY"
+        mode, why = cm.anthropic_auth()
+        if not mode:
+            return f"FAIL {why}"
         import anthropic
-        c = anthropic.Anthropic()
-        c.models.retrieve(s5["judge"]["model"])          # free; checks the key and the model id
+        c = anthropic.Anthropic()                         # reads the key or the WIF variables itself
+        c.models.retrieve(s5["judge"]["model"])          # free; proves sign-in works and the model id
         c.messages.batches.list(limit=1)                  # free; checks Batch API access
-        return f"ok (model {s5['judge']['model']}, batches allowed)"
+        return f"ok ({mode}; model {s5['judge']['model']}, batches allowed)"
     check("anthropic", anth)
 
     ic = s5["iclr"]

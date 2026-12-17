@@ -3,10 +3,15 @@
 One-off experiment runners. Their outputs live in `data/` (gitignored); only code and settings are
 committed.
 
-## S5 runbook (#35): run on the owner's laptop
+## S5 runbook (#35)
 
-S5 needs Semantic Scholar, which the cloud workspace can't reach. Everything below runs in a
-terminal on the laptop. Commands are given for **Windows PowerShell**, **Windows cmd** and
+S5 needs Semantic Scholar, which the cloud workspace can't reach. It runs in one of two places:
+
+- **On GitHub (no laptop needed):** the private job repo's **Dev runs** workflow. See
+  [Running S5 on GitHub](#running-s5-on-github) below.
+- **On the owner's laptop:** the steps below.
+
+Everything below, up to that section, runs in a terminal on the laptop. Commands are given for **Windows PowerShell**, **Windows cmd** and
 **macOS/Linux**; run one line at a time. Keys are read from the terminal's environment only and
 are never written anywhere.
 
@@ -51,7 +56,8 @@ All tests should pass. **Stay in `backend` for everything below.**
 | macOS/Linux | `export ANTHROPIC_API_KEY=...` |
 
 Keys:
-- `ANTHROPIC_API_KEY`: the development key, not the nightly job's.
+- `ANTHROPIC_API_KEY`: the development key, not the nightly job's. (On GitHub no key is used; see
+  [Running S5 on GitHub](#running-s5-on-github).)
 - `OPENALEX_API_KEY`
 - `SEMANTIC_SCHOLAR_API_KEY`
 - `OPENREVIEW_USERNAME` and `OPENREVIEW_PASSWORD` (optional): ICLR 2027 reviews. OpenReview serves
@@ -128,6 +134,29 @@ The $30 monthly development cap is checked against this laptop's spend log
 (`data/dev_spend.jsonl`) only: spend from other machines isn't seen. OpenAlex's daily stop reads
 the key's usage from OpenAlex itself at the start of each phase, so other use of the same key
 counts.
+
+### Running S5 on GitHub
+
+The private job repo's **Dev runs** workflow runs the same phases on GitHub's servers. It signs in
+to Anthropic without a key, using Workload Identity Federation (WIF): GitHub hands the run a
+short-lived identity token, and Anthropic trades it for access to the development workspace. The
+workflow sets these variables; none of them is a secret:
+
+- `ANTHROPIC_FEDERATION_RULE_ID`, `ANTHROPIC_ORGANIZATION_ID`, `ANTHROPIC_SERVICE_ACCOUNT_ID`
+- `ANTHROPIC_IDENTITY_TOKEN_FILE`: where the workflow wrote GitHub's token, before any S5 step
+- `ANTHROPIC_WORKSPACE_ID`: only needed when the federation rule covers more than one workspace
+
+Preflight accepts either sign-in. It reports `ok (workload identity; ...)` once a free
+`models.retrieve` call succeeds, and names any missing variable if the set is incomplete. When
+`ANTHROPIC_API_KEY` is also set, the key is used (the SDK's order). This needs `anthropic>=0.98`.
+
+**Set `max_usd` to 9.5 for the full run.** The hard stop counts all of S5's spend so far, not the
+spend of one phase, so a lower value (for example 5) stops a later phase partway even when that
+phase alone is cheap. 9.5 is the plan's ceiling, and the run can't go above it.
+
+The run resumes and stops correctly only if the workflow keeps `data/s5/` and
+`data/dev_spend.jsonl` from one run to the next; a fresh runner without them starts S5 over and
+sees no earlier spend.
 
 **Sonnet re-run (only if the report says so).** The plan allows one Sonnet re-run when every Haiku
 setup's AUC CI includes 0.5; the command refuses otherwise. It runs the single-score setup:

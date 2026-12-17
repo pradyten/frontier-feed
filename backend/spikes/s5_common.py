@@ -403,6 +403,36 @@ def env_present(name: str) -> bool:
     return bool(os.environ.get(name))
 
 
+# Anthropic sign-in: an API key (laptop) or Workload Identity Federation (GitHub Actions, keyless).
+# Names from platform.claude.com/docs/en/manage-claude/wif-providers/github-actions; the SDK
+# (anthropic>=0.98) reads them itself in anthropic.Anthropic(). ANTHROPIC_WORKSPACE_ID is needed
+# only when the federation rule covers several workspaces, so it is optional here.
+WIF_REQUIRED = ("ANTHROPIC_FEDERATION_RULE_ID", "ANTHROPIC_ORGANIZATION_ID",
+                "ANTHROPIC_SERVICE_ACCOUNT_ID", "ANTHROPIC_IDENTITY_TOKEN_FILE")
+WIF_OPTIONAL = ("ANTHROPIC_WORKSPACE_ID",)
+
+
+def anthropic_auth() -> tuple[str | None, str]:
+    """(mode, problem): mode is "api key", "workload identity" or None, with the reason when None.
+    Checks presence only (never reads or prints a value beyond the token file's existence); the
+    sign-in itself is proven by preflight's free models.retrieve call. An API key wins when both
+    are set, as in the SDK."""
+    if env_present("ANTHROPIC_API_KEY"):
+        return "api key", ""
+    present = [k for k in WIF_REQUIRED + WIF_OPTIONAL if env_present(k)]
+    if not present:
+        return None, ("no Anthropic sign-in: set ANTHROPIC_API_KEY, or the workload identity "
+                      "variables " + ", ".join(WIF_REQUIRED))
+    missing = [k for k in WIF_REQUIRED if not env_present(k)]
+    if missing:
+        return None, "incomplete workload identity sign-in: missing " + ", ".join(missing)
+    tok = Path(os.environ["ANTHROPIC_IDENTITY_TOKEN_FILE"])
+    if not tok.is_file() or tok.stat().st_size == 0:
+        return None, ("workload identity token file is missing or empty "
+                      "(did the workflow's OIDC token step run first?)")
+    return "workload identity", ""
+
+
 # ---- OpenAlex with a daily stop -----------------------------------------------------------------
 def utc_today() -> str:
     """OpenAlex's daily allowance resets at midnight UTC (rate-limit `resets_at`), so usage is keyed
