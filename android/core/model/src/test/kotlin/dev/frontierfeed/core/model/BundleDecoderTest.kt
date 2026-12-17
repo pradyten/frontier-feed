@@ -82,7 +82,40 @@ class BundleDecoderTest {
         assertEquals(1, skippedFor(goodCard.with("slides", JsonArray(slides))))
     }
 
-    // ---- schema limits (SchemaLimits) --------------------------------------------------------
+    // ---- the claims check (#38): limits block, roles, claims record -----------------------------
+
+    private val claimsCard = example.getValue("cards").jsonArray[1].jsonObject
+
+    @Test fun limitsBlockRolesAndClaimsRecordDecode() {
+        val r = BundleDecoder.decode(bundleOf(claimsCard)) as DecodedBundle.Ok
+        val card = r.cards.single().card
+        val result = card.slides[3] as ResultSlide
+        assertEquals(listOf(SentenceRole.CLAIMS_NOTE, SentenceRole.LIMITATION), result.limits.map { it.role })
+        assertTrue(result.sentences.all { it.role == null })
+        assertEquals(ClaimsVerdict.OVERSTATED, card.claims?.verdict)
+        assertEquals(true, card.claims?.downgrade)
+        assertEquals(card.claimsNote, result.limits[0].text)
+        // a card without the check has no block and no record
+        val plain = (BundleDecoder.decode(bundleOf(goodCard)) as DecodedBundle.Ok).cards.single().card
+        assertTrue((plain.slides[3] as ResultSlide).limits.isEmpty() && plain.claims == null)
+    }
+
+    @Test fun limitsBlockOffTheResultSlideIsRefused() {
+        val slides = claimsCard.getValue("slides").jsonArray.toMutableList()
+        slides[1] = slides[1].jsonObject.with("limits", slides[3].jsonObject.getValue("limits"))
+        assertEquals(1, skippedFor(claimsCard.with("slides", JsonArray(slides))))
+    }
+
+    @Test fun uncitedLimitIsRefused() {
+        val slides = claimsCard.getValue("slides").jsonArray.toMutableList()
+        val result = slides[3].jsonObject
+        val limits = result.getValue("limits").jsonArray.toMutableList()
+        limits[0] = limits[0].jsonObject.with("citations", JsonArray(emptyList()))
+        slides[3] = result.with("limits", JsonArray(limits))
+        assertEquals(1, skippedFor(claimsCard.with("slides", JsonArray(slides))))
+    }
+
+        // ---- schema limits (SchemaLimits) --------------------------------------------------------
 
     /** Sets the value at [path] (object keys and array indices) inside the good card. */
     private fun edit(e: JsonElement, path: List<Any>, value: JsonElement): JsonElement =

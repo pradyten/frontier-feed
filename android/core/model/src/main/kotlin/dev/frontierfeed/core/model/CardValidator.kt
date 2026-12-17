@@ -49,6 +49,10 @@ object CardValidator {
             sentences(hook.headline, "hook.headline", p)
             sentences(hook.line, "hook.line", p)
             for (s in card.slides.subList(1, 4)) sentences((s as BodySlide).sentences, "body", p)
+            // the limits block (#38): result slide only; absent (empty) or cited sentences
+            for (s in card.slides.subList(1, 3)) if ((s as BodySlide).limits.isNotEmpty()) p += "limits.not_result"
+            val limits = (card.slides[3] as ResultSlide).limits
+            if (limits.isNotEmpty()) sentences(limits, "limits", p)
             val doors = card.slides[4] as DoorsSlide
             url(doors.source.url, "doors.source.url", p)
             max(doors.source.text, SchemaLimits.SOURCE_TEXT_MAX, "doors.source.text", p)
@@ -63,6 +67,7 @@ object CardValidator {
             if (!CONCEPT_ID.matches(c.id)) p += "concepts.id"
             text(c.name, "concepts.name", p)
         }
+        card.claims?.let { if (it.limitationsStated < 0 || it.limitationsShown < 0) p += "claims" }
         with(card.checks) {
             if (listOf(spanSupported, spanPartial, uncitedAttached, uncitedDeleted, trimmedSlides).any { it < 0 }) p += "checks"
         }
