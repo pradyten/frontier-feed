@@ -11,7 +11,7 @@ on:
       - "scripts/sigv4_vectors.py"
       - ".github/workflows/android.yml"
   push:
-    branches: [main, feat/58-android-start]   # TEMP: branch entry removed before the PR
+    branches: [main]
     paths:
       - "android/**"
       - "schemas/**"
