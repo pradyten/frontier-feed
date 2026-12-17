@@ -34,7 +34,7 @@ android {
     buildFeatures { compose = true }
 
     // The emulator test makes its bundles from the repo's synthetic example bundle.
-    sourceSets.getByName("androidTest").assets.srcDir(rootProject.file("../schemas/examples"))
+    sourceSets.getByName("androidTest").assets.directories.add(rootProject.file("../schemas/examples").path)
 }
 
 dependencies {

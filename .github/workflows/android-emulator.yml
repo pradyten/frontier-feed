@@ -60,6 +60,15 @@ jobs:
           working-directory: android
           script: ./gradlew :app:connectedDebugAndroidTest
 
+      # Gradle passes when no test ran at all; make sure the end-to-end test really ran.
+      - name: The end-to-end test ran
+        run: |
+          shopt -s globstar nullglob
+          files=(android/app/build/outputs/androidTest-results/connected/**/*.xml)
+          [ ${#files[@]} -gt 0 ] || { echo "::error::no instrumented test results"; exit 1; }
+          grep -ho '<testsuite [^>]*>' "${files[@]}"
+          grep -q 'testcase name="pasteCheckSaveAndSync"' "${files[@]}" || { echo "::error::EndToEndSyncTest did not run"; exit 1; }
+
       - name: Upload test reports
         if: failure()
         uses: actions/upload-artifact@v6

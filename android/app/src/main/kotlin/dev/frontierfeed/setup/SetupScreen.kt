@@ -1,7 +1,7 @@
 package dev.frontierfeed.setup
 
-import android.app.Activity
 import android.view.WindowManager
+import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -12,21 +12,19 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextObfuscationMode
+import androidx.compose.foundation.text.input.clearText
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedSecureTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -34,8 +32,6 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import dev.frontierfeed.core.sync.CheckStatus
 import dev.frontierfeed.core.sync.SetupCheck
@@ -112,21 +108,19 @@ fun SetupScreen(ui: SetupUi, vm: SetupViewModel, notice: String?, onFinished: ()
 
 @Composable
 private fun PasteField(onSubmit: (String) -> Unit) {
-    // The code holds secrets: hidden as dots, and a password keyboard, which doesn't learn or
-    // suggest what's typed. The text is dropped from this field once it's submitted.
-    var text by remember { mutableStateOf("") }
-    OutlinedTextField(
-        value = text,
-        onValueChange = { text = it },
+    // The code holds secrets. A secure text field shows only dots (none revealed while typing) and
+    // asks for a password keyboard, which doesn't learn or suggest what's typed. The text is
+    // cleared from the field once it's submitted.
+    val state = rememberTextFieldState()
+    OutlinedSecureTextField(
+        state = state,
         label = { Text("Set-up code") },
-        visualTransformation = PasswordVisualTransformation(),
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-        singleLine = true,
+        textObfuscationMode = TextObfuscationMode.Hidden,
         modifier = Modifier.fillMaxWidth().testTag(SetupTags.PASTE_FIELD),
     )
     Button(
-        onClick = { val code = text; text = ""; onSubmit(code) },
-        enabled = text.isNotBlank(),
+        onClick = { val code = state.text.toString(); state.clearText(); onSubmit(code) },
+        enabled = state.text.isNotBlank(),
         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
     ) { Text("Check and save") }
 }
@@ -168,7 +162,7 @@ private fun Checks(report: SetupReport) {
 /** Sets FLAG_SECURE while this screen is shown, and clears it when the screen goes. */
 @Composable
 private fun SecureWindow() {
-    val activity = LocalContext.current as? Activity ?: return
+    val activity = LocalActivity.current ?: return
     DisposableEffect(activity) {
         activity.window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         onDispose { activity.window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE) }
