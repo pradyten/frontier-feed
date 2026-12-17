@@ -1,0 +1,111 @@
+package dev.frontierfeed.core.sync
+
+import dev.frontierfeed.core.data.GestureEntity
+import dev.frontierfeed.core.r2.R2Client
+import dev.frontierfeed.core.r2.R2Exception
+import java.io.IOException
+import java.time.Instant
+import java.time.YearMonth
+import java.time.ZoneOffset
+
+/** The gesture table, as the uploader sees it (Room in the app, a fake in tests). */
+interface GestureOutbox {
+    /** Up to [limit] gestures not uploaded yet, oldest first. */
+    fun pending(limit: Int): List<GestureEntity>
+
+    /** Marks gestures uploaded, in one transaction. */
+    fun markSynced(ids: List<String>)
+
+    /** R2 operations in [month] ("YYYY-MM") so far, or null when none were counted. */
+    fun meters(month: String): Meters?
+
+    /** For the status screen (#60): how the last upload ended. */
+    fun recordOutcome(code: String, atMillis: Long)
+}
+
+/** Access to the sync bucket (ff-sync) from the stored set-up code. */
+fun interface GestureCredentials {
+    /**
+     * A client for the sync bucket, or null when the phone isn't set up.
+     * @throws CredentialUnavailableException when it may be readable later: the upload retries.
+     */
+    fun syncClient(): R2Client?
+}
+
+sealed interface UploadOutcome {
+    val code: String
+
+    data object NotSetUp : UploadOutcome { override val code = "not-set-up" }
+    data object NothingToSend : UploadOutcome { override val code = "nothing" }
+    /** [skipped]: gestures that didn't fit the schema; marked done so they never block the queue. */
+    data class Uploaded(val segments: Int, val gestures: Int, val skipped: Int) : UploadOutcome {
+        override val code = "uploaded"
+    }
+    /** R2 refused the sync token (401/403). Gestures stay queued until the reader re-scans. */
+    data object Rejected : UploadOutcome { override val code = "rejected" }
+    data class RetryLater(val reason: String) : UploadOutcome { override val code = "retry" }
+}
+
+/**
+ * Uploads gestures not sent yet as JSONL segments to the sync bucket (#59 plan section 5).
+ *
+ * Each pass takes up to [batchSize] of the oldest unsent gestures, PUTs them as one segment, then
+ * marks them sent. If the PUT succeeds and the marking doesn't (the app is killed in between), the
+ * next pass sends them again: the same batch gets the same segment key and overwrites itself, and
+ * the job deduplicates gestures by id anyway. Repeats until the queue is empty or [maxSegments].
+ *
+ * A 401/403 does not mark the whole set-up code rejected (that would stop card syncing too); it is
+ * recorded and the gestures wait. Plain Kotlin, tested against a fake R2. Logs nothing.
+ */
+class GestureUploader(
+    private val outbox: GestureOutbox,
+    private val credentials: GestureCredentials,
+    private val deviceId: () -> String,
+    private val nowMillis: () -> Long = System::currentTimeMillis,
+    private val batchSize: Int = 500,
+    private val maxSegments: Int = 20,
+) {
+    fun run(): UploadOutcome {
+        val outcome = upload()
+        if (outcome != UploadOutcome.NotSetUp) outbox.recordOutcome(outcome.code, nowMillis())
+        return outcome
+    }
+
+    private fun upload(): UploadOutcome {
+        if (outbox.pending(1).isEmpty()) return UploadOutcome.NothingToSend
+        val client = try {
+            credentials.syncClient()
+        } catch (_: CredentialUnavailableException) {
+            return UploadOutcome.RetryLater("credential-unavailable")
+        } ?: return UploadOutcome.NotSetUp
+        val device = deviceId()
+
+        var segments = 0
+        var sent = 0
+        var skipped = 0
+        try {
+            while (segments < maxSegments) {
+                val batch = outbox.pending(batchSize)
+                if (batch.isEmpty()) break
+                val ok = batch.mapNotNull(GestureSegment::sanitize)
+                if (ok.isNotEmpty()) {
+                    val now = nowMillis()
+                    val id = GestureSegment.segmentId(ok.map { it.id })
+                    val body = GestureSegment.encode(device, id, now, ok, outbox.meters(month(now)))
+                    client.put(GestureSegment.key(device, now, id), body, GestureSegment.CONTENT_TYPE)
+                    segments++
+                }
+                outbox.markSynced(batch.map { it.id })
+                sent += ok.size
+                skipped += batch.size - ok.size
+            }
+        } catch (e: R2Exception) {
+            return if (e.isAuth) UploadOutcome.Rejected else UploadOutcome.RetryLater("http-${e.status}")
+        } catch (_: IOException) {
+            return UploadOutcome.RetryLater("network")
+        }
+        return UploadOutcome.Uploaded(segments, sent, skipped)
+    }
+
+    private fun month(millis: Long) = YearMonth.from(Instant.ofEpochMilli(millis).atZone(ZoneOffset.UTC)).toString()
+}
