@@ -289,6 +289,28 @@ cards:
   # hooks ~48% of the time, always strict. Effort low: a two-line check. Tuned by: hook drop-off.
   hook_model: claude-opus-5-5
   hook_effort: low
+  # Cards wanted tonight = items the reader reached per day recently x this margin (requirements §10,
+  # DECISIONS 2026-12-05). Reason: a little more than the reader gets through, so the feed rarely runs
+  # dry. Tuned by: end-of-feed hits (raise) and cards expiring unseen (lower).
+  margin: 1.5
+  # Days of usage averaged for "reached per day" (pacer.reached_per_day). Tuned by: how fast demand moves.
+  reached_window_days: 7
+
+# ---- Budget pacer (requirements §10; plan section 1; pacer.py) -----------------------------------
+budget:
+  # Hard monthly cap on nightly-job model spend. The Console spend limit is set to the same amount.
+  monthly_cap_usd: 25
+  # One night may spend at most this many times the month's plain daily share for cards, (cap - fixed
+  # for the month) / days (DECISIONS 2026-12-06; pacer.py). Reason: carry-over lets a heavy reading
+  # day get more, but one binge, or an underspent month's last night, can't empty the month.
+  night_ceiling: 3
+  # Cost per kept card until the cards stage measures its own (V7 held-out, measured: $0.071 all-in
+  # with checks at list price). Tuned by: the running cost in the ledger once #57 runs.
+  cost_per_kept_card_usd: 0.071
+  # Fixed (non-card) spend set aside per remaining night, until three nights are measured
+  # (pacer.fixed_per_night). Estimated: junk-filter triage ~$4-5/month + claims-check reserve
+  # ~$1-2/month (plan section 7), ~$6/month / 30 nights.
+  fixed_per_night_usd: 0.2
 
 # ---- Nightly job (#53; plan sections 1, 2, 9) ----------------------------------------------------
 # Times are relative to the submit run, so no time zone is committed: the cron times live in the
@@ -307,6 +329,8 @@ job:
   r2_alert_share: 0.5
   # The watchdog alerts when no night has been published for this long (a run that never started).
   watchdog_stale_hours: 30
+  # The status file's feed line says "no new cards" once the last publish is this old (plan section 9).
+  status_stale_hours: 36
   # A stage that raises this many times is marked failed and its night closes (no endless retries).
   max_stage_failures: 3
   # A submit run starting this many minutes after its cron raises an alert; every run logs its

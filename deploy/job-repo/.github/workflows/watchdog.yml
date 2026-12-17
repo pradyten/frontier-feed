@@ -15,6 +15,10 @@ on:
         required: false
         type: string
         default: ""
+      inject_failure:
+        description: "Fail on purpose to test that the alert issue and its notification reach you (#56)"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -69,4 +73,5 @@ jobs:
           FF_SCHEDULE: ${{ github.event.schedule || inputs.schedule }}   # the cron that fired (GitHub cron or the scheduler Worker; empty on manual runs): late-start check
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          FF_INJECT_FAILURE: ${{ inputs.inject_failure }}   # "false" (or empty) unless ticked by hand; only "true" injects
         run: python -m frontier_feed.job watchdog

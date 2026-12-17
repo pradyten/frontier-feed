@@ -47,10 +47,10 @@ One Python package, `backend/frontier_feed/`, one module per pipeline stage (`re
 | 8 Prior score | `prior.py` | Built in S4 |
 | 9 Extraction | `cards/extract.py` (+ JATS via Unpaywall / Europe PMC in M1) | Built in S1/V7 |
 | 10 Context | `cards/context.py`, `cards/concept_state.py` | Built in V7 |
-| 11 Cards | `cards/documents.py`, `cards/parse.py`, `pacer.py` (how many) | Built in V7; pacer M1 |
+| 11 Cards | `cards/documents.py`, `cards/parse.py`, `pacer.py` (how many) | Built in V7; pacer built in #56 |
 | 12 Faithfulness and gate | `cards/checks.py`; `cards/claims.py` (#38) | Built in V7; #38 open |
 | 13 Classics | `classics.py` (weekly) | M2 |
-| 14 Profile update, run log | `profile.py`, `runlog.py` | M1 |
+| 14 Profile update, run log | `profile.py`, `runlog.py` | M1; run log built in #56 |
 | Output | `bundle.py` (card JSON, section 3), `storage.py` (section 4), `jobstate.py` | M1 |
 
 **Source adapters.** Every source implements one small interface: `fetch(window) -> list[Candidate]`.
@@ -113,6 +113,46 @@ rounds (one batch each, in order):
 
 It is written to the private job bucket and summarised in the Actions log as **counts only**. A
 logging helper refuses free text from card, profile or gesture objects (tested).
+
+**Built in #56 (pacer, run log, alerts):**
+- `pacer.plan_night(today, spent, cfg, reached=…, cost_per_card_usd=…, tonight_fixed_usd=…)` is a
+  pure function for the cards stage (#57):
+  - It sets aside `budget.fixed_per_night_usd` (or the ledger's measured fixed spend per night, from
+    3 nights) for every night after tonight, plus tonight's unbooked fixed work.
+  - Even share = the rest ÷ nights left (tonight included), so a light night's budget carries over.
+  - Allowance = min(the rest, `budget.night_ceiling` × the month's plain daily share). The plain
+    daily share is (cap − fixed for the month) ÷ days in the month. The ceiling is anchored to it,
+    not to the even share: on the last night the even share is the whole remainder, and the
+    #73 review measured 211 cards on 31 Dec with $10 spent.
+  - Cards = min(allowance ÷ cost per kept card, ⌈reached per day × `cards.margin`⌉).
+  - Cold start (no usage yet): the even share's worth, at most the plain daily share's worth.
+    Budget not needed is not spent; an underspent month ends with money left.
+  - `cap_limited` when demand wants more than the allowance pays for (`limited_by`: `ceiling` or
+    `month`). The cards stage records the plan on its stage (`pacer.record`).
+- `runlog.py`, two layers:
+  - **`safe()`** lets only numbers, booleans and identifier-like strings (no spaces, ≤ 64
+    characters) into the run log and its Actions-log summary. Values under content keys
+    (`headline`, `slides`, `text`, `profile`, `gestures`, …) are always redacted.
+  - **`Guard`** filters `sys.stdout` and `sys.stderr` for the run: prints, logging's default
+    handler and the job's own error output. A line is replaced when it holds registered content:
+    - for long text, any run of 4 words in a row;
+    - for values under 4 words, the whole value (a one-word value as a whole token: "robotics"
+      matches, "kept:robotics" doesn't);
+    - content split across two consecutive lines (both are replaced).
+
+    The job registers the reader profile at start, if the file is present. The cards stage
+    registers cards (`runlog.protect`) and M1b registers gestures when it reads them.
+    **Limits:**
+    - it only knows registered content;
+    - it misses fragments under 4 words of a long text, paraphrases, and content split over a flush
+      or over more than two lines;
+    - output written straight to the file descriptors (a child process, C code) bypasses it.
+
+    It's a backstop, not a licence to print content.
+- Each run's run-log entry gains `nights`: one record per night that closed in that run.
+  - A record holds the status, failures and error class per stage, and its counts (cost, and
+    tokens from triage and the judge).
+  - The Actions log prints one counts-only line per closed night.
 
 ---
 
@@ -366,7 +406,8 @@ sync/                        written by the phone, read by the job
 job/                         job only; the phone has no access
   nights/YYYY-MM-DD.json     per-night stage machine (built in #53)
   ledger/YYYY-MM.json        the month: R2 operations and stored bytes, Actions minutes, spend (#53)
-  runlog/YYYY-MM.json        one record per run: stage events, minutes, R2 operations (#53)
+  runlog/YYYY-MM.json        one record per run: stage events, minutes, R2 operations (#53);
+                             per closed night: stage counts, cost, tokens, failures (#56)
   nights/YYYY-MM-DD/         the night's working files (#54): candidates.json (sent to the junk
                              filter), triage-claim.json (batch id, claimed before sending),
                              survivors.json (kept papers with group, item type, hype flag),
@@ -592,19 +633,24 @@ phone must not lose them.
 
 A stale feed should never be the first sign of a problem.
 
-- **Each run writes `cards/status.json`:** last successful publish, cards published, failures by
-  stage, cap notice.
+- **Each run writes `cards/status.json`:** last successful publish, the last closed night
+  (`last_night`: cards, close reason, failures by stage with the error class, pacer numbers),
+  `cap_notice`, the active alert titles, and `notices` with `line` (the first notice: the feed's
+  quiet line). Notices are fixed wording, never content (#56).
 - **The phone's status screen** shows it, and the feed shows a quiet line (no notification, §5)
   when:
   - the last publish is older than 36 hours;
   - the last night published zero cards;
   - the cap limited cards;
-  - R2 use or Actions minutes are near their limits (the status screen shows both meters).
+  - R2 use or Actions minutes are near their limits (the status screen shows both meters);
+  - the last run failed (#56).
 - **The job opens an issue in the private job repo** (`gh issue create`, with `issues: write`)
   when:
   - a run fails;
-  - the night ends with zero cards;
-  - a source fails 3 nights running;
+  - a night closes with a failed stage (#56);
+  - the night ends with zero cards (#56: only nights whose cards stage really ran, so dry runs and
+    the placeholder before #57 don't alert every night);
+  - a source fails 3 nights running (not built yet);
   - the cap limits cards (labelled `needs-decision`);
   - R2 use passes 50% of a free-tier limit (section 4);
   - the month's Actions minutes are projected past 1,300 (section 2);
@@ -627,9 +673,19 @@ A stale feed should never be the first sign of a problem.
   if a stage or any `frontier_feed` code calls the regular Messages API.
 
   Issues are deduplicated by title per day and closed automatically by the next good run. GitHub
-  notifies the owner of new issues according to their notification settings; that's outside the
-  app, so it doesn't break "no notifications". **Someone must watch the private repo** (at least
-  issues): checked 2026-12-12 (#55), the alerts from the first real nights weren't reaching anyone. Verifying delivery is in #56's scope.
+  notifies the owner according to their notification settings; that's outside the app, so it
+  doesn't break "no notifications".
+
+  **Delivery (#56).** Checked 2026-12-12 (#55): the owner wasn't watching the private repo, so the
+  first nights' 16 alerts reached nobody. Now every alert issue is **assigned to the repo owner and
+  mentions them**, with the login read from `GITHUB_REPOSITORY_OWNER` at run time. An open alert
+  that already exists gets the assignee added.
+  - GitHub's docs (about notifications, default subscriptions) list being assigned and being
+    @mentioned among the ways you're subscribed to a conversation, separately from watching a repo.
+  - If the assignee or label is refused, the issue is opened without it; the mention still notifies.
+  - The owner checks once that participating notifications go to email or the app, then runs the
+    watchdog with `inject_failure` and confirms that the notification arrived
+    (`deploy/job-repo/README.md`).
 - **A watchdog workflow** in the private repo runs mid-morning. It opens an issue if
   `status.json` wasn't updated overnight, which catches a run that never started.
 
