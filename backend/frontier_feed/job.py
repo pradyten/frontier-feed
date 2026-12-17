@@ -294,7 +294,7 @@ def write_status(s: Storage, js: JobState, now: datetime, kind: str, ledger: dic
                  cfg: dict | None = None, failed: str | None = None) -> None:
     """cards/status.json for the phone's status screen (plan section 9)."""
     cfg = cfg or config.load()
-    status, _ = s.get_json("cards", STATUS_KEY)
+    status, etag = s.get_json("cards", STATUS_KEY)
     status = status or {}
     last, last_night = None, None
     for name in js.night_names()[-3:]:
@@ -313,8 +313,6 @@ def write_status(s: Storage, js: JobState, now: datetime, kind: str, ledger: dic
     status.update({
         "updated": iso(now), "last_run": kind, "last_publish": last, "last_night": last_night,
         "open_nights": js.open_nights(), "alerts": active,
-        # across runs: the issues this job's alert calls opened and haven't closed (#60)
-        "open_alerts": status_json.open_alerts(status.get("open_alerts"), alerts.journal(), now),
         "budget": status_json.budget(ledger, cfg),
         "cap_notice": bool(last_night and last_night["cap_limited"]),
         "notices": notices, "line": notices[0] if notices else None,
@@ -322,7 +320,18 @@ def write_status(s: Storage, js: JobState, now: datetime, kind: str, ledger: dic
                    "actions_minutes": m.minutes, "actions_minutes_projected": m.minutes_projected,
                    "spend_usd": ledger.get("spend_usd", 0.0), "console_check": ledger.get("console_check")},
     })
-    s.put_json("cards", STATUS_KEY, status)
+    # open_alerts carries across runs (#60): this run's alert calls applied to the stored list. The
+    # put is conditional, so an overlapping run's alerts aren't lost; on a clash, re-read and reapply.
+    prev = status.get("open_alerts")
+    for _ in range(3):
+        status["open_alerts"] = status_json.open_alerts(prev, alerts.journal(), now)
+        try:
+            s.put_json("cards", STATUS_KEY, status, **({"if_match": etag} if etag else {"if_none_match": True}))
+            return
+        except PreconditionFailed:
+            fresh, etag = s.get_json("cards", STATUS_KEY)
+            prev = (fresh or {}).get("open_alerts")
+    s.put_json("cards", STATUS_KEY, status)     # still clashing: write this run's view
 
 
 def check_meters(cfg: dict, ledger: dict, now: datetime) -> list[str]:

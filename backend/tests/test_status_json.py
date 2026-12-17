@@ -191,3 +191,26 @@ def test_schema_closes_the_new_blocks():
     bad["last_night"]["sources_failed"][0]["reason"] = "HTTP 503 at https://example.org/?key=abc"
     with pytest.raises(jsonschema.ValidationError):
         validate(bad)
+
+
+def test_an_overlapping_run_s_open_alerts_are_not_lost(run, monkeypatch):
+    """Submit and collect can overlap: if another run writes status.json between this run's read
+    and its write, this run re-reads and applies its alert calls to the newer list."""
+    run("submit", "--dry-run", "--night", "2026-12-07")
+    s = job.from_env()
+    real_get = s.get_json
+    other = {"title": "Ledger and Console spend disagree (2026-12)", "opened": "2026-12-07T02:30:00+00:00"}
+    state = {"done": False}
+
+    def get_json(role, key):
+        out = real_get(role, key)
+        if key == job.STATUS_KEY and not state["done"]:        # the other run writes right after our read
+            state["done"] = True
+            st, _ = real_get(role, key)
+            s.put_json(role, key, {**st, "open_alerts": [other]})
+        return out
+    monkeypatch.setattr(s, "get_json", get_json)
+    code, st = run("collect", fail=True, at=T0 + timedelta(hours=1))
+    assert code == 1
+    assert st["open_alerts"] == [other, {"title": "Nightly collect run failed (2026-12-07)",
+                                         "opened": "2026-12-07T03:00:00+00:00"}]
