@@ -162,3 +162,41 @@ def key_sections(sections: list) -> tuple[str, str, bool]:
         how.append("conclusion")
     text = "\n\n".join(f"[{n}]\n{t.strip()}" for n, t in parts)
     return text, ", ".join(how), len(parts) > 1 and how[1] != "head"
+
+
+# ---- Stated limitations (#38) -----------------------------------------------------------------
+# A paper's own limitations often sit in a section key_sections doesn't pick (a "Limitations"
+# section after the conclusion, or in an appendix). The claims check reads it; the card writer's
+# input is unchanged.
+LIMITS = re.compile(r"\b(limitations?|caveats?|threats to validity|weaknesses)\b", re.I)
+LIMITS_MAX = 3_000
+# A limitations heading line in pypdf text: optional numbering ("6", "6.1", "A.2", "VI."), at most
+# a few more words ("Limitations and future work").
+LIMITS_LINE = re.compile(r"^[ \t]*(?:(?:\d{1,2}|[A-H])(?:\.\d{1,2})*\.?|[IVX]{1,4}\.)?[ \t]*"
+                         r"(?:[A-Za-z]+[ \t]+){0,3}(?:limitations?|caveats?|threats to validity)"
+                         r"(?:[ \t]+[A-Za-z]+){0,4}[ \t]*:?[ \t]*$", re.I | re.M)
+NEXT_HEAD = re.compile(r"^[ \t]*(?:(?:\d{1,2}|[A-H])(?:\.\d{1,2})*\.?|[IVX]{1,4}\.)[ \t]+[A-Z][^\n]{2,60}$"
+                       r"|^[ \t]*(?:references|bibliography|acknowledge?ments?)[ \t]*$", re.M | re.I)
+
+
+def _already_in(text: str, key_text: str) -> bool:
+    probe = " ".join(text.split())[:200]
+    return bool(probe) and probe in " ".join(key_text.split())
+
+
+def limitations_text(sections: list, key_text: str = "", max_chars: int = LIMITS_MAX) -> str:
+    """The paper's limitations section(s) from extracted sections, when they aren't already in the
+    key sections; "" when there are none."""
+    parts = [f"{h}\n{t.strip()}" for h, t in sections
+             if h != "Abstract" and LIMITS.search(h) and t.strip() and not _already_in(t, key_text)]
+    return "\n\n".join(parts)[:max_chars]
+
+
+def limitations_from_text(text: str, key_text: str = "", max_chars: int = LIMITS_MAX) -> str:
+    """The same for plain text (pypdf): from a limitations heading line to the next heading."""
+    for m in LIMITS_LINE.finditer(text):
+        nxt = NEXT_HEAD.search(text, m.end() + 200)
+        body = text[m.end():nxt.start() if nxt else m.end() + max_chars].strip()
+        if len(body) > 150 and not _already_in(body, key_text):
+            return f"{m.group(0).strip()}\n{body}"[:max_chars]
+    return ""

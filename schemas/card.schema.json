@@ -45,7 +45,19 @@
           }
         },
         "claims_note": {"type": ["string", "null"], "maxLength": 600,
-                        "description": "Filled by the claims-vs-evidence check (#38) when the claims outrun the evidence; null otherwise."},
+                        "description": "Filled by the claims-vs-evidence check (#38) when the claims outrun the evidence; null otherwise. The same text ships, cited, as the result slide's sentence with role claims_note."},
+        "claims": {
+          "type": "object", "additionalProperties": false,
+          "required": ["verdict", "downgrade", "limitations_stated", "limitations_shown"],
+          "description": "The claims-vs-evidence check (#38). Optional (added in schema 1 without a bump); every card the job builds after #38 has it.",
+          "properties": {
+            "verdict": {"enum": ["supported", "overstated", "unclear"],
+                        "description": "Clearly overstated cards are dropped, so they never appear."},
+            "downgrade": {"type": "boolean", "description": "Ranking downgrade: the prior score already has the penalty subtracted."},
+            "limitations_stated": {"type": "integer", "minimum": 0, "description": "Limitations the paper itself states (located verbatim)."},
+            "limitations_shown": {"type": "integer", "minimum": 0, "description": "Of those, how many the result slide carries."}
+          }
+        },
         "abstract_only": {"type": "boolean", "description": "Written from the abstract only; labelled on the card."},
         "prior_score": {"type": "number"},
         "created": {"type": "string", "format": "date"},
@@ -97,7 +109,9 @@
         "citations": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/citation"},
                       "description": "Every shipped sentence is cited (uncited sentences are attached to their slide's citations or deleted)."},
         "support": {"enum": ["supported", "partial"], "description": "The checks' verdict (span check, or the attach step for inherited citations). Sentences that didn't pass never ship."},
-        "inherited": {"type": "boolean", "description": "Citations taken from its slide by the uncited-sentence rule."}
+        "inherited": {"type": "boolean", "description": "Citations taken from its slide by the uncited-sentence rule."},
+        "role": {"enum": ["claims_note", "limitation"],
+                 "description": "Added to the result slide by the claims-vs-evidence check (#38): the note when the claims outrun the evidence, or a limitation the paper itself states. Cited and span-checked like every sentence."}
       }
     },
     "citation": {

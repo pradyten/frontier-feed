@@ -48,7 +48,7 @@ One Python package, `backend/frontier_feed/`, one module per pipeline stage (`re
 | 9 Extraction | `cards/extract.py` (+ JATS via Unpaywall / Europe PMC in M1) | Built in S1/V7 |
 | 10 Context | `cards/context.py`, `cards/concept_state.py` | Built in V7 |
 | 11 Cards | `cards/documents.py`, `cards/parse.py`, `pacer.py` (how many) | Built in V7; pacer built in #56 |
-| 12 Faithfulness and gate | `cards/checks.py`; `cards/claims.py` (#38) | Built in V7; #38 open |
+| 12 Faithfulness and gate | `cards/checks.py`; `cards/claims.py` (#38) | Built in V7; claims check built in #38 (eval pending) |
 | 13 Classics | `classics.py` (weekly) | M2 |
 | 14 Profile update, run log | `profile.py`, `runlog.py` | M1; run log built in #56 |
 | Output | `bundle.py` (card JSON, section 3), `storage.py` (section 4), `jobstate.py` | M1 |
@@ -378,7 +378,10 @@ card
   lane                "fresh" | "proven"
   why_picked          {kind: "expert" | "day0_judge" | "proven" | "classic", reason: "Editors' Suggestion"}
   evidence            {level: "preprint" | "peer-reviewed", criticism: null | "caveat" | "contested" | "disputed"}
-  claims_note         null | short text from #38 when claims outrun the evidence
+  claims_note         null | short text from #38 when claims outrun the evidence (also shipped,
+                      cited, as a result-slide sentence with role "claims_note")
+  claims?             {verdict: "supported" | "overstated" | "unclear", downgrade: bool,
+                       limitations_stated, limitations_shown}   (#38; optional, every card after #38)
   abstract_only       bool   (labelled on the card; ranking penalty)
   prior_score         number
   created, expires    dates (expires = created + 90 days)
@@ -390,7 +393,8 @@ card
     hook only:        headline sentences[≥1], line sentences[≥1]
     idea, how, result: sentences[≥1]
     doors only:       connects[], questions[], source {text, url, expert_coverage[{outlet, url}]}
-  sentence            {text, citations[≥1], support: "supported" | "partial", inherited?: bool}
+  sentence            {text, citations[≥1], support: "supported" | "partial", inherited?: bool,
+                       role?: "claims_note" | "limitation"   (added by #38, result slide only)}
   citation            {doc_kind: "paper" | "metadata" | "commentary" | "background",
                        doc_title, doc_url, start, end, cited_text}
   concepts[]          {id: "wikipedia:<Title>" | "slug:<name>", name,
@@ -842,7 +846,9 @@ cases.
 - **Prompt changes** carry an eval summary in the PR description, enforced by the hard-rules
   check (#29). Card prompts use the card eval on the dev set; other prompts use the eval named in
   their issue. Evals run on the engineer's machine within the issue's budget, never in CI.
-- **#38** adds its own eval (claims vs evidence on papers with known overclaims). M1c waits on it.
+- **#38** adds its own eval: `eval/claims_eval.py` on `eval/claims_set.yaml` (14 papers whose
+  claims were publicly challenged, each with its sources, and 13 normal papers), reporting
+  agreement, false alarms and stated-limitations coverage per model. M1c waits on it.
 - **Selection evals** (S5): backtests of the watch list against later outcomes, and blind agreement
   of the day-0 judge with expert picks. They use the job state's history.
 - **Live A/B (M3):** the job assigns a prompt version per paper at random and records it in the
@@ -1068,6 +1074,7 @@ plus a note when claims outrun evidence), required before cards reach the phone.
 | `documents.py` | Citations documents: paper key sections + abstract, metadata, commentary, one per background concept; fills the prompt's placeholders |
 | `parse.py` | Labelled lines → fields → sentences with their citations; `EXPLAINS` (concept @ slide) for the concept tracker; the JSON slide shape |
 | `checks.py` | Span check; uncited-sentence rule; quality gate; outcome and rewrite reasons |
+| `claims.py` | #38: claims vs evidence and stated limitations (below) |
 
 ### Choices worth knowing
 - **Model calls are injected** (`ask(system, body, schema)`), so the checks are unit-tested
@@ -1103,6 +1110,32 @@ plus a note when claims outrun evidence), required before cards reach the phone.
     the month.
   - Fixed costs (triage, checks) come out first; the rest decides how many cards are written.
 - **Concept limit:** `cards_eval.py`'s limit check now flags more than 3 concepts (was 2).
+
+### Claims vs evidence and stated limitations (#38)
+- **One request per card** (`prompts/claims_v1.txt`, structured output, Message Batches through
+  `BatchOnlyClient`) in round 4 with the other checks. Input: the card's paper document (abstract +
+  key sections, the same text the writer cited), the paper's limitations section when
+  `key_sections` didn't pick it (`extract.limitations_text` / `limitations_from_text`; the writer's
+  input is unchanged), and the card's result slide. No title or authors.
+- **Output:** per headline claim a gap score 0–3 (0 in proportion, 1 slight stretch, 2 overstated,
+  3 clearly overstated) with quotes; per stated limitation a plain sentence, quotes and whether the
+  card already says it; a one-sentence note when a claim scores ≥ 2.
+- **Citations without the Citations API** (it can't be combined with structured output): every
+  quote is located verbatim in the paper text in code (whitespace and typography normalised) and
+  becomes a char-location citation. Claims, notes and limitations whose quotes aren't found are
+  discarded and counted. A citation into the limitations section points at one extra paper
+  document (`claims.extend_docs`).
+- **Verdict** = the worst located claim's score against `claims.overstated_at` / `claims.drop_at`;
+  unclear when nothing could be scored or the key sections have no results (no call then).
+- **The limits slide:** the note first, then the stated limitations the card lacks, most important
+  first, within `claims.added_words_max` (field `LIMITS`, shown after the result sentences). Run after
+  the span check and the uncited rule; then the checker model span-checks each added sentence
+  (`claims.span_request` in the night, `span_check_added` sync); a failing one is deleted. The trim
+  uses `claims.result_caps`, so the writer's text makes room and the slide still fits.
+- **Decision:** clearly overstated → drop; overstated → downgrade (note + `claims_note` +
+  `claims.downgrade_penalty` off the prior score), or drop when the note didn't survive
+  (`claims.on_note_failure`); supported or unclear → keep.
+- **Wiring:** the cards night stage is still `NotBuilt`; #38 ships the functions it calls.
 
 ## Ingestion, filters, triage and prior score (spike S4, #28)
 

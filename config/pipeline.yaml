@@ -344,6 +344,46 @@ budget:
   # ~$1-2/month (plan section 7), ~$6/month / 30 nights.
   fixed_per_night_usd: 0.2
 
+# ---- Claims vs evidence and stated limitations (requirements §8 step 12, §11; #38) ---------------
+# One check per card on the paper's key sections (+ its limitations section): are the headline
+# claims in proportion to the results, and does the limits slide carry the paper's own stated
+# limitations? Every note and limitation is cited by verbatim quotes located in the paper text in
+# code, then span-checked by checker_model like every other card sentence.
+claims:
+  prompt: claims_v1.txt
+  # Provisional: Sonnet, because judging proportion needs reasoning over the whole results section.
+  # The #38 eval runs Haiku and Sonnet side by side; switch if Haiku agrees as well (about 1/15 the
+  # cost). Tuned by: the #38 eval's agreement and false-alarm rate.
+  model: claude-sonnet-5-5
+  effort: medium
+  max_tokens: 16000         # Sonnet 5.5 thinks by default and thinking counts against this cap
+  # Gap scores per headline claim (prompts/claims_v1.txt): 0 in proportion, 1 slight stretch,
+  # 2 overstated, 3 clearly overstated. The paper's verdict is its worst claim's score.
+  # Reason: 1 is the ordinary optimism of most papers, so flagging it would fire on everything.
+  # Tuned by: the #38 eval (agreement on the challenged set, false alarms on the normal set).
+  overstated_at: 2          # -> a cited note on the limits slide + a ranking downgrade
+  drop_at: 3                # -> the card is dropped
+  # Subtracted from the card's prior score when overstated (same scale as triage.hype_penalty).
+  # Reason: overclaimed papers can still be interesting, so they sink rather than vanish.
+  # Tuned by: M3 ranking, how often downgraded cards are still read through.
+  downgrade_penalty: 1.0
+  # An overstated card whose note can't be cited (quotes not found, or the span check fails) is
+  # dropped: showing it without the note would pass its overclaim on to the reader (truth first).
+  # "downgrade" keeps it, downgraded, without a note. Tuned by: how often notes fail (run log).
+  on_note_failure: drop
+  # Words added to the limits slide (requirements §5: a slide fits one screen). The note comes
+  # first, then the paper's stated limitations, most important first, while they fit. The writer's
+  # result text is trimmed to make room (result cap minus the added words, never below
+  # min_result_words). Reason: one screen holds ~80 words; limits get about half at most.
+  # Tuned by: on-phone fit in M1, and the eval's coverage.
+  note_max_words: 30
+  limitation_max_words: 20
+  max_limitations: 2
+  added_words_max: 40
+  min_result_words: 40
+  # Characters of a paper's limitations section given to the check (beyond the key sections).
+  limitations_max_chars: 3000
+
 # ---- Nightly job (#53; plan sections 1, 2, 9) ----------------------------------------------------
 # Times are relative to the submit run, so no time zone is committed: the cron times live in the
 # private job repo only.
@@ -396,6 +436,8 @@ ledger:
 # Checked 2026-12-05; re-checked 2026-12-12 against platform.claude.com/docs/en/about-claude/pricing (#55).
 prices:
   claude-haiku-5-5: {input: 0.05, output: 0.25}
+  claude-sonnet-5-5: {input: 1.0, output: 5.0}     # the claims check's batch (#38)
+  claude-opus-5-5: {input: 2.0, output: 10.0}
   # List prices (Batch API halves them); from eval/ (T2, #19). Card checks run sync in the eval.
   claude-sonnet-5-5-list: {input: 2.0, output: 10.0}
   claude-haiku-5-5-list: {input: 0.10, output: 0.50}

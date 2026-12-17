@@ -25,6 +25,7 @@ SCHEMA_VERSION = "1"
 SCHEMA_FILE = ROOT / "schemas" / "card.schema.json"
 SLIDE_FIELDS = {"idea": "IDEA", "how": "HOW", "result": "RESULT"}
 CONCEPT_SLIDES = ("hook", "idea", "how", "result")
+LIMITS_FIELD = "LIMITS"            # cards.claims.FIELD: sentences the claims check added (#38)
 
 
 @lru_cache(maxsize=1)
@@ -98,6 +99,8 @@ def _citations(cites: list[dict], kinds: list[str], doc_urls: list[str | None]) 
 
 
 def _sentences(parsed: dict, field: str, kinds: list[str], doc_urls: list[str | None]) -> list[dict]:
+    """A field's shipped sentences. The claims check's added sentences (field LIMITS, #38) carry
+    their role (claims_note | limitation) so the phone can set them apart."""
     out = []
     for s in parsed["sentences"]:
         if s["field"] != field or s.get("deleted"):
@@ -109,6 +112,8 @@ def _sentences(parsed: dict, field: str, kinds: list[str], doc_urls: list[str | 
                 "support": s["verdict"]}
         if s.get("inherited"):
             sent["inherited"] = True
+        if s.get("role"):
+            sent["role"] = s["role"]
         out.append(sent)
     return out
 
@@ -121,7 +126,7 @@ def build_card(*, parsed: dict, kinds: list[str], doc_urls: list[str | None], pa
                evidence_level: str, concepts: list[dict], statuses: dict[str, str], stats: dict,
                rewritten: bool, gate_model: str, hook_model: str, prompt_version: str, created: date,
                retention_days: int = 90, figure: dict | None = None, key_statement: str | None = None,
-               claims_note: str | None = None) -> dict:
+               claims_note: str | None = None, claims: dict | None = None) -> dict:
     """One card from a checked V7 card.
 
     parsed: the card after the span check, the uncited rule and the trim (deleted sentences are
@@ -130,7 +135,12 @@ def build_card(*, parsed: dict, kinds: list[str], doc_urls: list[str | None], pa
     pick: group, subfield, type, lane, why_kind, why_reason, criticism, prior_score, topics,
         abstract_only, expert_coverage ([{outlet, url}]).
     concepts: [{name, wikipedia_title | None}] the background used; statuses: {name: full|reminder|skip}.
+    claims: `cards.claims.decide()`'s result (#38): sets claims_note, the card's `claims` record and
+        the ranking downgrade (prior score minus its penalty). Never build a card it says to drop.
+        kinds / doc_urls must then come from `claims.extend_docs`.
     """
+    if claims and claims["action"] == "drop":
+        raise ValueError("the claims check dropped this card; don't build it")
     shaped = as_card(parsed, {})                        # the V7 doors parsing (connects, questions)
     wiki = {_key(c["name"]): c.get("wikipedia_title") for c in concepts}
     status = {_key(k): v for k, v in statuses.items()}
@@ -153,6 +163,11 @@ def build_card(*, parsed: dict, kinds: list[str], doc_urls: list[str | None], pa
     slides = [{"kind": "hook", "headline": _sentences(parsed, "HEADLINE", kinds, doc_urls),
                "line": _sentences(parsed, "LINE", kinds, doc_urls)}]
     slides += [{"kind": k, "sentences": _sentences(parsed, f, kinds, doc_urls)} for k, f in SLIDE_FIELDS.items()]
+    slides[3]["sentences"] += _sentences(parsed, LIMITS_FIELD, kinds, doc_urls)   # the limits slide (#38)
+    prior = float(pick.get("prior_score") or 0.0)
+    if claims:
+        claims_note = claims["note"]
+        prior -= claims["penalty"] if claims["downgrade"] else 0.0
     slides.append({"kind": "doors", "connects": shaped["doors"]["connects_to"],
                    "questions": shaped["doors"]["open_questions"],
                    "source": {"text": shaped["doors"]["source"], "url": paper["url"],
@@ -163,7 +178,7 @@ def build_card(*, parsed: dict, kinds: list[str], doc_urls: list[str | None], pa
         "lane": pick["lane"], "why_picked": {"kind": pick["why_kind"], "reason": pick["why_reason"]},
         "evidence": {"level": evidence_level, "criticism": pick.get("criticism")},
         "claims_note": claims_note, "abstract_only": bool(pick.get("abstract_only")),
-        "prior_score": float(pick.get("prior_score") or 0.0),
+        "prior_score": round(prior, 3),
         "created": created.isoformat(), "expires": (created + timedelta(days=retention_days)).isoformat(),
         "figure": figure, "key_statement": key_statement, "slides": slides, "concepts": card_concepts,
         "topics": list(pick.get("topics") or []),
@@ -174,7 +189,9 @@ def build_card(*, parsed: dict, kinds: list[str], doc_urls: list[str | None], pa
                    "trimmed_slides": int(stats.get("trim_slides", 0)),
                    "rewritten": rewritten, "gate_model": gate_model, "hook_model": hook_model},
         "prompt_version": prompt_version,
-    }
+    } | ({"claims": {"verdict": claims["verdict"], "downgrade": claims["downgrade"],
+                     "limitations_stated": claims["limitations_stated"],
+                     "limitations_shown": claims["limitations_shown"]}} if claims else {})
 
 
 def make_bundle(cards: list[dict], run_date: date) -> dict:

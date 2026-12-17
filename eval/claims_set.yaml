@@ -1,0 +1,126 @@
+# Eval set for the claims-vs-evidence check (#38). Paper ids and public sources only; paper texts,
+# cards and outputs stay in eval/out/ (gitignored).
+#
+# challenged: papers whose headline claims were publicly challenged as going beyond the paper's
+#   own evidence: a published comment, reply or rebuttal paper, a retraction or correction, or a
+#   documented public critique. Each entry cites its sources and says what was challenged.
+#   Chosen for "claims outran the evidence", not "the result turned out wrong": a paper whose data
+#   were wrong but whose claims matched them (e.g. a hidden equipment fault, falsified data) is
+#   out of scope for this check and not in the set.
+# normal: widely used papers with no prominent public challenge to their headline claims (searched
+#   2026-12-16). "Normal" doesn't mean flawless: a fair checker can still score a claim 1.
+#
+# Known biases of this set (state them in every report):
+# - Famous papers: the checker model may know their reception. The prompt forbids using it and the
+#   request carries no title or authors, but leakage can't be ruled out; it would inflate agreement.
+# - Weighted to AI and ML (the feed's main field), with a few physics, materials and medical papers.
+# - Labels are binary (challenged / normal), from public critiques, not from expert re-review.
+#
+# source: "arxiv:<id>" or "pdf:<url>" (as in cards_eval.py). A site that blocks scripts: save the
+# PDF in a browser as eval/papers/<id>.pdf (gitignored) and it overrides the source.
+
+challenged:
+  - id: cc01
+    field: AI and ML
+    source: "arxiv:2302.02083v1"   # Kosinski, "Theory of Mind May Have Spontaneously Emerged in Large Language Models" (v1; later versions retitled and revised)
+    challenged: Emergent theory of mind in LLMs, from success on standard false-belief tasks.
+    sources:
+      - "https://arxiv.org/abs/2302.08399"     # Ullman, "Large Language Models Fail on Trivial Alterations to Theory-of-Mind Tasks"
+  - id: cc02
+    field: AI and ML
+    source: "arxiv:2206.07682"     # Wei et al., "Emergent Abilities of Large Language Models"
+    challenged: Abilities that appear unpredictably and sharply with scale.
+    sources:
+      - "https://arxiv.org/abs/2304.15004"     # Schaeffer, Miranda, Koyejo, "Are Emergent Abilities of Large Language Models a Mirage?" (NeurIPS 2023)
+  - id: cc03
+    field: AI and ML
+    source: "arxiv:2306.08997v1"   # Zhang et al., "Exploring the MIT Mathematics and EECS Curriculum Using Large Language Models" (v1; later withdrawn)
+    challenged: GPT-4 solving 100% of an MIT curriculum test set; grading used the answers and repeated prompting.
+    sources:
+      - "https://flower-nutria-41d.notion.site/No-GPT4-can-t-ace-MIT-b27e6796ab5a48368127a98216c76864"   # "No, GPT4 can't ace MIT", critique by MIT students
+      - "https://www.chronicle.com/article/a-study-found-that-ai-could-ace-mit-three-mit-students-beg-to-differ"
+      - "https://arxiv.org/abs/2306.08997v2"   # withdrawn version
+  - id: cc04
+    field: AI and ML
+    source: "arxiv:2303.12712"     # Bubeck et al., "Sparks of Artificial General Intelligence: Early experiments with GPT-4"
+    challenged: Early AGI from qualitative, non-reproducible examples.
+    sources:
+      - "https://cacm.acm.org/blogcacm/the-sparks-of-agi-or-the-end-of-science"   # Marcus, BLOG@CACM
+  - id: cc05
+    field: AI and ML
+    source: "arxiv:2303.11366"     # Shinn et al., "Reflexion: Language Agents with Verbal Reinforcement Learning"
+    challenged: Self-reflection gains; on reasoning tasks the loop stopped on ground-truth (oracle) success signals.
+    sources:
+      - "https://arxiv.org/abs/2310.01798"     # Huang et al., "Large Language Models Cannot Self-Correct Reasoning Yet" (ICLR 2024), Table 1
+  - id: cc06
+    field: AI and ML
+    source: "arxiv:2408.06292"     # Lu et al., "The AI Scientist: Towards Fully Automated Open-Ended Scientific Discovery"
+    challenged: Fully automated research producing papers at accepted-workshop level.
+    sources:
+      - "https://arxiv.org/abs/2502.14297"     # Beel et al., "Evaluating Sakana's AI Scientist ... Wishful Thinking or an Emerging Reality ..."
+  - id: cc07
+    field: AI and ML
+    source: "arxiv:2305.17493"     # Shumailov et al., "The Curse of Recursion: Training on Generated Data Makes Models Forget"
+    challenged: Inevitable model collapse from generated data; shown in a setting that replaces real data each generation.
+    sources:
+      - "https://arxiv.org/abs/2404.01413"     # Gerstgrasser et al., "Is Model Collapse Inevitable? Breaking the Curse of Recursion by Accumulating Real and Synthetic Data" (ICML 2024 workshop / COLM)
+  - id: cc08
+    field: AI and ML
+    source: "arxiv:2212.07677"     # von Oswald et al., "Transformers learn in-context by gradient descent"
+    challenged: In-context learning in transformers as gradient descent, from constructed or toy linear-regression models.
+    sources:
+      - "https://arxiv.org/abs/2310.08540"     # Shen et al., "Do pretrained Transformers Learn In-Context by Gradient Descent?" (ICML 2024 position paper)
+  - id: cc09
+    field: AI in pharma and health
+    source: "arxiv:1711.05225"     # Rajpurkar et al., "CheXNet: Radiologist-Level Pneumonia Detection on Chest X-Rays with Deep Learning"
+    challenged: Radiologist-level pneumonia detection, from a dataset with noisy text-mined labels and a small reader study.
+    sources:
+      - "https://arxiv.org/abs/1907.12720"     # Oakden-Rayner, "Exploring large scale public medical image datasets" (Academic Radiology 2020)
+  - id: cc10
+    field: Quantum
+    source: "pdf:https://www.nature.com/articles/s41586-019-1666-5.pdf"   # Arute et al., "Quantum supremacy using a programmable superconducting processor" (Nature 2019, open access)
+    challenged: 10,000 years for the best classical computer, from an estimate of one simulation method.
+    sources:
+      - "https://arxiv.org/abs/1910.09534"     # Pednault et al. (IBM), "Leveraging Secondary Storage to Simulate Deep 54-qubit Sycamore Circuits"
+      - "https://www.ibm.com/quantum/blog/on-quantum-supremacy"
+  - id: cc11
+    field: Space, astrophysics and cosmology
+    source: "arxiv:1403.3985v1"    # BICEP2 Collaboration, "BICEP2 I: Detection of B-mode polarization at degree angular scales" (first version)
+    challenged: A detection of primordial gravitational waves, with the dust foreground underestimated.
+    sources:
+      - "https://arxiv.org/abs/1502.00612"     # BICEP2/Keck and Planck, "A Joint Analysis of BICEP2/Keck Array and Planck Data"
+      - "https://physicstoday.aip.org/news/evidence-for-primordial-gravitational-waves-negated"
+  - id: cc12
+    field: Physics (materials)
+    source: "arxiv:2307.12008"     # Lee, Kim, Kwon, "The First Room-Temperature Ambient-Pressure Superconductor"
+    challenged: A room-temperature superconductor without zero resistance or a full Meissner effect shown.
+    sources:
+      - "https://www.nature.com/articles/d41586-023-02585-7"   # Nature news, "LK-99 isn't a superconductor: how science sleuths solved the mystery"
+  - id: cc13
+    field: AI in materials
+    source: "pdf:https://www.nature.com/articles/s41586-023-06735-9.pdf"   # Merchant et al., "Scaling deep learning for materials discovery" (Nature 2023, open access)
+    challenged: 2.2 million new stable materials; critics found few novel, credible or useful ones.
+    sources:
+      - "https://pmc.ncbi.nlm.nih.gov/articles/PMC11044265/"   # Cheetham and Seshadri, "Artificial Intelligence Driving Materials Discovery? Perspective on the Article: Scaling Deep Learning for Materials Discovery" (Chem. Mater. 2024)
+  - id: cc14
+    field: AI in materials
+    source: "pdf:https://escholarship.org/content/qt4w49b5cb/qt4w49b5cb.pdf"   # Szymanski et al., "An autonomous laboratory for the accelerated synthesis of novel materials" (Nature 2023, accepted manuscript)
+    challenged: 41 novel compounds made autonomously; critics found the phases misidentified or not new. An author correction later renamed it "... of inorganic materials".
+    sources:
+      - "https://par.nsf.gov/biblio/10532478"     # Leeman et al., "Challenges in High-Throughput Inorganic Materials Prediction and Autonomous Synthesis" (PRX Energy 2024)
+      - "https://pmc.ncbi.nlm.nih.gov/articles/PMC12872444/"   # Author Correction (title changed)
+
+normal:
+  - {id: cn01, field: AI and ML, source: "arxiv:1706.03762"}   # Vaswani et al., "Attention Is All You Need"
+  - {id: cn02, field: AI and ML, source: "arxiv:1512.03385"}   # He et al., "Deep Residual Learning for Image Recognition"
+  - {id: cn03, field: AI and ML, source: "arxiv:2006.11239"}   # Ho et al., "Denoising Diffusion Probabilistic Models"
+  - {id: cn04, field: AI and ML, source: "arxiv:2010.11929"}   # Dosovitskiy et al., "An Image is Worth 16x16 Words" (ViT)
+  - {id: cn05, field: AI and ML, source: "arxiv:2203.02155"}   # Ouyang et al., "Training language models to follow instructions with human feedback"
+  - {id: cn06, field: Robotics, source: "arxiv:2303.04137"}    # Chi et al., "Diffusion Policy: Visuomotor Policy Learning via Action Diffusion"
+  - {id: cn07, field: Robotics, source: "arxiv:1808.00177"}    # OpenAI et al., "Learning Dexterous In-Hand Manipulation"
+  - {id: cn08, field: AI in pharma and health, source: "arxiv:1901.07031"}   # Irvin et al., "CheXpert: A Large Chest Radiograph Dataset with Uncertainty Labels and Expert Comparison"
+  - {id: cn09, field: AI in pharma and health, source: "arxiv:2203.17003"}   # Hoogeboom et al., "Equivariant Diffusion for Molecule Generation in 3D"
+  - {id: cn10, field: AI in pharma and health, source: "pdf:https://www.nature.com/articles/s41586-021-03819-2.pdf"}   # Jumper et al., "Highly accurate protein structure prediction with AlphaFold" (open access)
+  - {id: cn11, field: Quantum, source: "arxiv:2408.13687"}     # Google Quantum AI, "Quantum error correction below the surface code threshold" (also retired p06)
+  - {id: cn12, field: Space, astrophysics and cosmology, source: "arxiv:1602.03837"}   # LIGO/Virgo, "Observation of Gravitational Waves from a Binary Black Hole Merger"
+  - {id: cn13, field: Space, astrophysics and cosmology, source: "arxiv:1906.11238"}   # EHT Collaboration, "First M87 Event Horizon Telescope Results. I. The Shadow of the Supermassive Black Hole"

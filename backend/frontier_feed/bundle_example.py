@@ -15,7 +15,8 @@ from collections import Counter
 from datetime import date
 
 from . import bundle
-from .cards import checks, parse
+from .cards import checks, claims, parse
+from .config import load as load_config
 from .config import ROOT
 
 OUT = ROOT / "schemas" / "examples" / "bundle.example.json"
@@ -53,7 +54,8 @@ ATTACH_A = {4: True}                                  # "That makes this a real 
 DOCS_B = [
     ("paper", "PAPER: A synthetic example of a quieter qubit", "https://example.org/paper/qubit",
      "ABSTRACT\nThis synthetic paper reports a qubit that keeps its state ten times longer. The qubit is "
-     "shielded by a layer that absorbs stray heat. The test used a single device."),
+     "shielded by a layer that absorbs stray heat. We conclude that the layer makes any qubit last ten times "
+     "longer.\n\n[RESULTS]\nThe test used a single device. The layer was not tested above 20 millikelvin."),
     ("metadata", "PAPER METADATA", "https://example.org/paper/qubit",
      "Title: A synthetic example of a quieter qubit\nAuthors: C. Author, D. Author, E. Author, F. Author"
      "\nJournal reference: Synthetic Journal 1 (2026)"),
@@ -78,6 +80,20 @@ CARD_B = [
 ]
 SPAN_B = {"supported": [0, 1, 2, 3, 4], "partial": [5]}
 ATTACH_B: dict[int, bool] = {}
+# The claims check's answer for card B (#38), scripted: the conclusion generalises from one device
+# (gap 2: overstated), and the paper states two limitations, one already on the card.
+CLAIMS_B = {
+    "claims": [{"claim": "The layer makes any qubit last longer.",
+                "claim_quote": "We conclude that the layer makes any qubit last ten times longer.",
+                "status": "scored", "gap": 2, "missing_evidence": "Tests on more than one device.",
+                "evidence_quotes": ["The test used a single device."]}],
+    "limitations": [
+        {"sentence": "Only one device was tested.", "quotes": ["The test used a single device."], "on_card": True},
+        {"sentence": "The layer wasn't tried at warmer temperatures.",
+         "quotes": ["The layer was not tested above 20 millikelvin."], "on_card": False}],
+    "note": "The paper says the layer helps any qubit, but it was tested on one device.",
+}
+SPAN_CLAIMS_B = {"supported": [6, 7]}               # the added note and limitation
 
 
 def _blocks(docs: list, parts: list) -> list[dict]:
@@ -117,6 +133,16 @@ def checked(docs: list, parts: list, span: dict, attach: dict) -> tuple[dict, Co
     return parsed, stats
 
 
+def claims_checked(parsed: dict, stats: Counter, docs: list, answer: dict, span: dict):
+    """The claims check (#38) as the card stage runs it, with scripted model answers."""
+    cfg = load_config()
+    result = claims.assess(answer, docs[0][3], "", len(docs), docs[0][1].removeprefix("PAPER: "), cfg, stats)
+    claims.apply(parsed, result, cfg, stats)
+    kinds, urls = claims.extend_docs([d[0] for d in docs], [d[2] for d in docs], result, docs[0][2])
+    claims.span_check_added(_scripted(span, {}), parsed, kinds, stats)
+    return claims.decide(parsed, result, cfg, stats), kinds, urls
+
+
 def example_bundle() -> dict:
     cfg_models = {"gate_model": "claude-haiku-5-5", "hook_model": "claude-opus-5-5"}
     pa, sa = checked(DOCS_A, CARD_A, SPAN_A, ATTACH_A)
@@ -132,8 +158,9 @@ def example_bundle() -> dict:
         statuses={"Sorting algorithm": "full", "merging": "reminder"}, stats=sa, rewritten=False,
         prompt_version="card_v7", created=RUN_DATE, **cfg_models)
     pb, sb = checked(DOCS_B, CARD_B, SPAN_B, ATTACH_B)
+    decision_b, kinds_b, urls_b = claims_checked(pb, sb, DOCS_B, CLAIMS_B, SPAN_CLAIMS_B)
     card_b = bundle.build_card(
-        parsed=pb, kinds=[d[0] for d in DOCS_B], doc_urls=[d[2] for d in DOCS_B],
+        parsed=pb, kinds=kinds_b, doc_urls=urls_b,
         paper={"title": "A synthetic example of a quieter qubit",
                "authors": ["C. Author", "D. Author", "E. Author", "F. Author"], "venue": "Synthetic Journal",
                "year": 2026, "doi": "10.0000/synthetic.0001", "url": "https://example.org/paper/qubit"},
@@ -143,7 +170,7 @@ def example_bundle() -> dict:
         evidence_level="peer-reviewed", concepts=[{"name": "qubit", "wikipedia_title": None}],
         statuses={"qubit": "skip"}, stats=sb, rewritten=True, prompt_version="card_v7", created=RUN_DATE,
         figure={"url": "https://example.org/figures/qubit.png", "caption": "A synthetic figure caption."},
-        claims_note="Shown on one device only; the paper's claim is about qubits in general.", **cfg_models)
+        claims=decision_b, **cfg_models)
     return bundle.make_bundle([card_a, card_b], RUN_DATE)
 
 

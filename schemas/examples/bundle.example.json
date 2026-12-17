@@ -259,9 +259,9 @@
         "level": "peer-reviewed",
         "criticism": "caveat"
       },
-      "claims_note": "Shown on one device only; the paper's claim is about qubits in general.",
+      "claims_note": "The paper says the layer helps any qubit, but it was tested on one device.",
       "abstract_only": false,
-      "prior_score": 4.1,
+      "prior_score": 3.1,
       "created": "2026-12-07",
       "expires": "2027-03-07",
       "figure": {
@@ -367,8 +367,8 @@
                   "doc_kind": "paper",
                   "doc_title": "A synthetic example of a quieter qubit",
                   "doc_url": "https://example.org/paper/qubit",
-                  "start": 143,
-                  "end": 173,
+                  "start": 220,
+                  "end": 250,
                   "cited_text": "The test used a single device."
                 },
                 {
@@ -381,6 +381,44 @@
                 }
               ],
               "support": "partial"
+            },
+            {
+              "text": "The paper says the layer helps any qubit, but it was tested on one device.",
+              "citations": [
+                {
+                  "doc_kind": "paper",
+                  "doc_title": "A synthetic example of a quieter qubit",
+                  "doc_url": "https://example.org/paper/qubit",
+                  "start": 143,
+                  "end": 208,
+                  "cited_text": "We conclude that the layer makes any qubit last ten times longer."
+                },
+                {
+                  "doc_kind": "paper",
+                  "doc_title": "A synthetic example of a quieter qubit",
+                  "doc_url": "https://example.org/paper/qubit",
+                  "start": 220,
+                  "end": 250,
+                  "cited_text": "The test used a single device."
+                }
+              ],
+              "support": "supported",
+              "role": "claims_note"
+            },
+            {
+              "text": "The layer wasn't tried at warmer temperatures.",
+              "citations": [
+                {
+                  "doc_kind": "paper",
+                  "doc_title": "A synthetic example of a quieter qubit",
+                  "doc_url": "https://example.org/paper/qubit",
+                  "start": 251,
+                  "end": 297,
+                  "cited_text": "The layer was not tested above 20 millikelvin."
+                }
+              ],
+              "support": "supported",
+              "role": "limitation"
             }
           ]
         },
@@ -420,7 +458,13 @@
         "gate_model": "claude-haiku-5-5",
         "hook_model": "claude-opus-5-5"
       },
-      "prompt_version": "card_v7"
+      "prompt_version": "card_v7",
+      "claims": {
+        "verdict": "overstated",
+        "downgrade": true,
+        "limitations_stated": 2,
+        "limitations_shown": 2
+      }
     }
   ]
 }
