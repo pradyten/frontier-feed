@@ -137,16 +137,15 @@ class SetupVerifier(
     }
 
     private fun cardsReadOnly(cards: R2Client, key: String): CheckStatus {
-        val wrote = try {
+        try {
             cards.put(key, """{"probe":true}""".toByteArray())
-            true
         } catch (e: R2Exception) {
-            if (e.isAuth) return CheckStatus.Passed
-            return serverError(e)
+            return if (e.isAuth) CheckStatus.Passed else serverError(e)
         } catch (_: IOException) {
             throw Unreachable()
         }
-        if (wrote) runCatching { cards.delete(key) }   // best effort: it shouldn't have been able to
+        // The write went through: remove the probe (best effort) and refuse the code.
+        runCatching { cards.delete(key) }
         return CheckStatus.Failed(FailReason.CARDS_TOKEN_CAN_WRITE)
     }
 
