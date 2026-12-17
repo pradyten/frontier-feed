@@ -57,7 +57,7 @@ challenged:
     source: "arxiv:2408.06292"     # Lu et al., "The AI Scientist: Towards Fully Automated Open-Ended Scientific Discovery"
     challenged: Fully automated research producing papers at accepted-workshop level.
     sources:
-      - "https://arxiv.org/abs/2502.14297"     # Beel et al., "Evaluating Sakana's AI Scientist ... Wishful Thinking or an Emerging Reality ..."
+      - "https://arxiv.org/abs/2502.14297"     # Beel et al., "Evaluating Sakana's AI Scientist for Autonomous Research: Wishful Thinking or an Emerging Reality Towards 'Artificial Research Intelligence' (ARI)?" (v1; later versions retitled "Evaluating Sakana's AI Scientist: Bold Claims, Mixed Results, and a Promising Future?")
   - id: cc07
     field: AI and ML
     source: "arxiv:2305.17493"     # Shumailov et al., "The Curse of Recursion: Training on Generated Data Makes Models Forget"

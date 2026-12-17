@@ -21,7 +21,7 @@ Flow for one card (the card stage wires it; round 4 of the night, plan §1):
 4. `span_items` / `apply_span` (batch) or `span_check_added` (sync): the checker model checks each
    added sentence against its own quotes, as for every other card sentence. A failing one is
    deleted, never shipped.
-5. `decide`: keep / downgrade (note + ranking penalty) / drop, and what the bundle records.
+5. `decide`: keep / downgrade (note + ranking penalty) / drop / retry / held, and what the bundle records.
 
 Structured outputs can't be combined with the Citations API, so citations here come from quotes
 located in code: a quote that isn't in the paper verbatim never becomes a citation.
@@ -31,6 +31,7 @@ Counts only are logged; never paper or card text.
 from __future__ import annotations
 
 import json
+import unicodedata
 from collections import Counter
 
 from .. import triage
@@ -42,7 +43,7 @@ _obj = checks._obj
 FIELD = "LIMITS"                       # added sentences; shown on the result ("limits") slide
 ROLES = ("claims_note", "limitation")
 VERDICTS = ("supported", "overstated", "clearly_overstated", "unclear")
-MIN_QUOTE = 12                         # characters; shorter "quotes" match almost anywhere
+MIN_QUOTE_WORDS = 5                    # shorter "quotes" match too easily to anchor a citation
 
 SCHEMA = _obj({
     "claims": {"type": "array", "items": _obj({
@@ -50,10 +51,11 @@ SCHEMA = _obj({
         "status": {"type": "string", "enum": ["scored", "unclear"]},
         "gap": {"type": "integer", "enum": [0, 1, 2, 3]},
         "missing_evidence": STR,
-        "evidence_quotes": {"type": "array", "items": STR}})},
+        "evidence_quotes": {"type": "array", "items": STR},
+        # the note is per claim, so the note shown is always the worst claim's own (#38 review)
+        "note": STR})},
     "limitations": {"type": "array", "items": _obj({
         "sentence": STR, "quotes": {"type": "array", "items": STR}, "on_card": {"type": "boolean"}})},
-    "note": STR,
 })
 
 
@@ -62,7 +64,7 @@ def system_prompt(cfg: dict) -> str:
     return (PROMPTS / cfg["claims"]["prompt"]).read_text(encoding="utf-8")
 
 
-def limits_slide(parsed: dict) -> list[str]:
+def result_sentences(parsed: dict) -> list[str]:
     """The card's result slide as the writer left it (deleted sentences left out)."""
     return [s["text"] for s in parsed["sentences"] if s["field"] == "RESULT" and not s.get("deleted")]
 
@@ -80,7 +82,7 @@ def build_request(custom_id: str, cfg: dict, paper_text: str, limits_text: str, 
     return {"custom_id": custom_id, "params": {
         "model": c["model"], "max_tokens": c["max_tokens"], "system": system_prompt(cfg),
         "output_config": {"format": {"type": "json_schema", "schema": SCHEMA}, "effort": c["effort"]},
-        "messages": [{"role": "user", "content": user_message(paper_text, limits_text, limits_slide(parsed))}]}}
+        "messages": [{"role": "user", "content": user_message(paper_text, limits_text, result_sentences(parsed))}]}}
 
 
 def parse_answer(text: str) -> dict:
@@ -88,9 +90,11 @@ def parse_answer(text: str) -> dict:
     for c in d["claims"]:
         if c["status"] not in ("scored", "unclear") or c["gap"] not in (0, 1, 2, 3):
             raise ValueError("claim outside the schema")
+        if not isinstance(c["note"], str) or not isinstance(c["evidence_quotes"], list):
+            raise ValueError("claim outside the schema")
     for x in d["limitations"]:
-        bool(x["on_card"]), list(x["quotes"]), str(x["sentence"])
-    str(d["note"])
+        if not (isinstance(x["on_card"], bool) and isinstance(x["quotes"], list) and isinstance(x["sentence"], str)):
+            raise ValueError("limitation outside the schema")
     return d
 
 
@@ -100,7 +104,9 @@ def submit(client, requests: list[dict]) -> str:
 
 
 def read_results(client, batch_id: str, cfg: dict) -> tuple[dict[str, dict | None], float, Counter]:
-    """{custom_id: answer | None (errored or unparsable)}, the batch's cost, counts."""
+    """{custom_id: answer | None (errored, truncated or unparsable)}, the batch's cost, counts.
+    For a None answer (or a custom_id missing from the results) the caller uses
+    `unclear(..., failed=True)`, and `decide` retries it, then holds it (`claims.on_check_failure`)."""
     out, usd, st = {}, 0.0, Counter()
     for cid, text, usage, err in triage.stream_results(client, batch_id):
         usd += triage.cost(usage, cfg["claims"]["model"], cfg)
@@ -117,53 +123,98 @@ def read_results(client, batch_id: str, cfg: dict) -> tuple[dict[str, dict | Non
 
 
 # ---- quotes -> citations ----------------------------------------------------------------------
+# Matching is case-sensitive and verbatim up to: Unicode compatibility forms (NFKC: ligatures,
+# full-width and non-breaking characters), typographic quotes and dashes, invisible characters
+# (soft hyphens, zero-width spaces), runs of whitespace, and words split by a hyphen at a line
+# break ("compu-\ntation" = "computation"; PDF and LaTeX text has many).
 _TRANS = {"\u2018": "'", "\u2019": "'", "\u201c": '"', "\u201d": '"', "\u2013": "-", "\u2014": "-",
-          "\u2212": "-", "\u00a0": " ", "\u2009": " ", "\u202f": " ", "\ufb01": "fi", "\ufb02": "fl"}
+          "\u2212": "-", "\u2010": "-", "\u2011": "-"}
+_INVISIBLE = {"\u00ad", "\u200b", "\u200c", "\u200d", "\u2060", "\ufeff"}
 
 
 def _norm(text: str) -> tuple[str, list[int]]:
-    """Whitespace collapsed, typographic quotes/dashes/ligatures made plain; with the original
-    index of every normalised character."""
-    chars, idx, space = [], [], False
-    for i, ch in enumerate(text):
-        rep = _TRANS.get(ch, ch)
-        if rep.isspace():
-            if space or not chars:
-                continue
-            rep, space = " ", True
-        else:
-            space = False
-        for r in rep:
+    """The normalised text, with the original index of every normalised character."""
+    chars: list[str] = []
+    idx: list[int] = []
+    space = False
+    i, n = 0, len(text)
+    while i < n:
+        ch = text[i]
+        if ch in _INVISIBLE:
+            i += 1
+            continue
+        # a hyphen that ends a line inside a word: drop it and the line break
+        if ch in "-\u2010" and chars and chars[-1].isalpha():
+            j = i + 1
+            while j < n and text[j] in " \t\r":
+                j += 1
+            if j < n and text[j] == "\n":
+                j += 1
+                while j < n and text[j] in " \t\r":
+                    j += 1
+                if j < n and text[j].islower():
+                    i = j
+                    continue
+        rep = unicodedata.normalize("NFKC", _TRANS.get(ch, ch))
+        for r in _TRANS.get(rep, rep) if len(rep) == 1 else rep:
+            if r.isspace():
+                if space or not chars:
+                    continue
+                r, space = " ", True
+            else:
+                space = False
             chars.append(r)
             idx.append(i)
+        i += 1
+    while chars and chars[-1] == " ":
+        chars.pop()
+        idx.pop()
     return "".join(chars), idx
 
 
 def locate(quote: str, texts: list[str]) -> tuple[int, int, int] | None:
-    """(text number, start, end) of the quote in the original text, or None if it isn't there
-    verbatim (up to whitespace and typography)."""
+    """(text number, start, end) of the quote in the original text, or None.
+
+    None when the quote is shorter than MIN_QUOTE_WORDS words, isn't there verbatim (see the
+    normalisation above; case counts), or is ambiguous. Ambiguity rule: a quote found more than
+    once is kept only when every occurrence has the same original text (a claim repeated word for
+    word in the abstract and the introduction); the first one is cited, so the passage the reader
+    sees is the same whichever occurrence was meant. Otherwise it's rejected: which passage it
+    rests on can't be told."""
     q, _ = _norm(quote.strip().strip("\"'\u201c\u201d\u2018\u2019").strip())
-    q = q.strip()
-    if len(q) < MIN_QUOTE:
+    if len(q.split()) < MIN_QUOTE_WORDS:
         return None
+    hits = []
     for n, text in enumerate(texts):
         if not text:
             continue
         t, idx = _norm(text)
         pos = t.find(q)
-        if pos >= 0:
-            return n, idx[pos], idx[pos + len(q) - 1] + 1
-    return None
+        while pos >= 0:
+            hits.append((n, idx[pos], idx[pos + len(q) - 1] + 1))
+            pos = t.find(q, pos + 1)
+    if not hits:
+        return None
+    first = texts[hits[0][0]][hits[0][1]:hits[0][2]]
+    if any(texts[n][a:b] != first for n, a, b in hits[1:]):
+        return None
+    return hits[0]
+
+
+LIMITS_DOC_LABEL = "PAPER LIMITATIONS SECTION: "   # bundle.doc_title shows "<title> (limitations section)"
 
 
 class Located:
     """Turns quotes into Citations-API-shaped char_location citations (the shape `bundle` reads).
-    The paper document is the card's document 0; the limitations section, when the card's
-    documents don't hold it, becomes one extra paper document after them."""
+
+    The paper document is the card's document 0, and its offsets are the card's. The limitations
+    section, when the card's documents don't hold it, becomes its own document after them (index
+    n_docs), titled as the paper's limitations section: its start/end are offsets into that
+    section's text, never into the paper document. On the phone only cited_text is shown."""
 
     def __init__(self, paper_text: str, limits_text: str, n_docs: int, title: str, stats: Counter):
         self.texts, self.n_docs, self.stats = [paper_text, limits_text], n_docs, stats
-        self.title = f"PAPER: {title}".strip()
+        self.titles = [f"PAPER: {title}".strip(), f"{LIMITS_DOC_LABEL}{title}".strip()]
         self.uses_limits_doc = False
 
     def cite(self, quote: str) -> dict | None:
@@ -176,7 +227,7 @@ class Located:
         if n == 1:
             self.uses_limits_doc = True
         return {"type": "char_location", "cited_text": self.texts[n][start:end],
-                "document_index": 0 if n == 0 else self.n_docs, "document_title": self.title,
+                "document_index": 0 if n == 0 else self.n_docs, "document_title": self.titles[n],
                 "start_char_index": start, "end_char_index": end, "file_id": None}
 
     def cite_all(self, quotes: list[str]) -> list[dict]:
@@ -194,19 +245,26 @@ def _words(s: str) -> int:
     return len(s.split())
 
 
-def unclear(reason: str) -> dict:
-    """The result for a paper the check can't judge (no results found, or the call failed)."""
+def unclear(reason: str, failed: bool = False) -> dict:
+    """The result for a paper the check can't judge. failed=True: the check itself failed (batch
+    error, unparsable answer); `claims.on_check_failure` decides what happens to the card."""
     return {"verdict": "unclear", "max_gap": None, "claims_scored": 0, "claims_unclear": 0,
-            "note": None, "limitations": [], "uses_limits_doc": False, "reason": reason}
+            "note": None, "limitations": [], "uses_limits_doc": False, "reason": reason, "failed": failed}
 
 
 def assess(answer: dict, paper_text: str, limits_text: str, n_docs: int, title: str, cfg: dict,
            stats: Counter) -> dict:
     """The verdict from the model's answer and the thresholds in config, with every note and
-    limitation cited by located quotes. No model call."""
+    limitation cited by located quotes. No model call.
+
+    - A claim is scored only when its own quote is located. If an unlocated claim was scored at or
+      above `overstated_at` and no located claim reaches it, the verdict is unclear, never supported.
+    - Dropping needs located evidence: a claim at `drop_at` is "clearly overstated" only when at
+      least one of its evidence quotes is located; otherwise it counts as overstated (downgrade).
+    - The note shown is the worst claim's own note (the model writes one per claim)."""
     c = cfg["claims"]
     loc = Located(paper_text, limits_text, n_docs, title, stats)
-    scored = []
+    scored, unlocated_high = [], False
     for cl in answer.get("claims", []):
         if cl["status"] != "scored":
             stats["claims_claim_unclear"] += 1
@@ -214,22 +272,32 @@ def assess(answer: dict, paper_text: str, limits_text: str, n_docs: int, title: 
         claim_cite = loc.cite(cl["claim_quote"])
         if claim_cite is None:                  # a claim the paper doesn't make verbatim isn't scored
             stats["claims_claim_unlocated"] += 1
+            unlocated_high |= cl["gap"] >= c["overstated_at"]
             continue
-        scored.append((cl["gap"], claim_cite, cl))
+        scored.append((cl["gap"], claim_cite, cl, loc.cite_all(cl.get("evidence_quotes") or [])))
     stats["claims_claim_scored"] += len(scored)
-    if not scored:
-        r = unclear("no claim could be scored")
-        r["claims_unclear"] = len(answer.get("claims", []))
+    n_claims = len(answer.get("claims", []))
+    gap = max((x[0] for x in scored), default=None)
+    if gap is None or (gap < c["overstated_at"] and unlocated_high):
+        r = unclear("no claim could be scored" if gap is None else "an overstated claim couldn't be located")
+        r["claims_scored"], r["claims_unclear"] = len(scored), n_claims - len(scored)
+        if gap is not None:
+            stats["claims_unclear_unlocated_overclaim"] += 1
     else:
-        gap, claim_cite, worst = max(scored, key=lambda x: x[0])
-        verdict = ("clearly_overstated" if gap >= c["drop_at"] else
-                   "overstated" if gap >= c["overstated_at"] else "supported")
+        # the worst claim; among equals, one whose evidence was located
+        gap, claim_cite, worst, evidence = max(scored, key=lambda x: (x[0], bool(x[3])))
+        verdict = "supported"
+        if gap >= c["drop_at"] and evidence:
+            verdict = "clearly_overstated"
+        elif gap >= c["overstated_at"]:
+            verdict = "overstated"
+            if gap >= c["drop_at"]:
+                stats["claims_drop_without_evidence"] += 1     # downgraded instead of dropped
         r = {"verdict": verdict, "max_gap": gap, "claims_scored": len(scored),
-             "claims_unclear": len(answer.get("claims", [])) - len(scored), "note": None,
-             "limitations": [], "reason": ""}
+             "claims_unclear": n_claims - len(scored), "note": None, "limitations": [], "reason": "",
+             "failed": False}
         if verdict == "overstated":
-            text = " ".join((answer.get("note") or "").split())
-            evidence = loc.cite_all(worst.get("evidence_quotes") or [])
+            text = " ".join((worst.get("note") or "").split())
             if not text:
                 r["reason"] = "no note written"
             elif _words(text) > c["note_max_words"]:
@@ -257,8 +325,8 @@ def assess(answer: dict, paper_text: str, limits_text: str, n_docs: int, title: 
 # ---- the limits slide ------------------------------------------------------------------------------
 def apply(parsed: dict, result: dict, cfg: dict, stats: Counter) -> None:
     """Fill the limits block: the note (first) and the stated limitations the card lacks (most
-    important first), within the block's own word cap. The writer's result text is untouched. Their verdicts come from the span check that follows.
-    Must run after the card's span check and uncited rule (they don't know the LIMITS field)."""
+    important first), within the block's own word cap. The writer's result text is untouched.
+    The added sentences' verdicts come from the span check that follows. Must run after the card's span check and uncited rule (they don't know the LIMITS field)."""
     if any("verdict" not in s for s in parsed["sentences"] if s["field"] != FIELD):
         raise ValueError("run the span check and the uncited rule before claims.apply")
     c = cfg["claims"]
@@ -320,27 +388,46 @@ def apply_span(parsed: dict, items: dict[int, str], got: dict[int, dict], stats:
 
 
 def span_check_added(ask: checks.Ask, parsed: dict, kinds: list[str], stats: Counter) -> None:
-    """The sync form (eval, or a near-deadline run): the same checker prompt as the span check."""
+    """The sync form, for the eval and tests only: the night never calls the regular API, so it
+    uses `span_items` -> `span_request` (Message Batches) -> `span_answer` -> `apply_span`."""
     items = span_items(parsed, kinds)
     got = checks._ask_items(ask, checks.SPAN_SYSTEM, checks.SPAN_SCHEMA, items, stats, "claims_span") if items else {}
     apply_span(parsed, items, got, stats)
 
 
 # ---- decision ----------------------------------------------------------------------------------------
-def decide(parsed: dict, result: dict, cfg: dict, stats: Counter) -> dict:
-    """keep / downgrade / drop, and what the bundle records (`bundle.build_card(claims=...)`).
+ACTIONS = ("keep", "downgrade", "drop", "retry", "held")
 
-    clearly overstated -> drop. overstated -> downgrade with the note; if the note didn't survive
-    (unusable, or failed its span check) -> `on_note_failure` (drop, or downgrade without a note).
-    supported / unclear -> keep."""
+
+def decide(parsed: dict, result: dict, cfg: dict, stats: Counter, at_publish: bool = False) -> dict:
+    """What happens to the card, and what the bundle records (`bundle.build_card(claims=...)`).
+
+    - clearly overstated (evidence located) -> drop.
+    - overstated -> downgrade with the note. If the note didn't survive (unusable, or failed its
+      span check): `on_note_failure` "downgrade" (default) keeps it downgraded with no note and the
+      `unverified_claim` flag; "drop" drops it.
+    - supported / unclear -> keep.
+    - the check itself failed (batch error, truncated or unparsable answer): never shipped
+      unchecked. "retry" until publish time (the card stage sends it again in its next collect);
+      at publish (`at_publish=True`) `on_check_failure` decides: "hold" (default) keeps it back for
+      the next night, "unclear" ships it as unclear, "drop" drops it.
+    Only keep and downgrade are built into the bundle."""
     c = cfg["claims"]
     shown = {s.get("role"): s for s in parsed["sentences"] if s["field"] == FIELD and not s.get("deleted")}
     note = shown.get("claims_note")
     v = result["verdict"]
-    if v == "clearly_overstated":
+    unverified = False
+    if result.get("failed"):
+        action = "retry" if not at_publish else {"hold": "held", "unclear": "keep", "drop": "drop"}[c["on_check_failure"]]
+    elif v == "clearly_overstated":
         action = "drop"
     elif v == "overstated":
-        action = "downgrade" if note or c["on_note_failure"] == "downgrade" else "drop"
+        if note:
+            action = "downgrade"
+        elif c["on_note_failure"] == "downgrade":
+            action, unverified = "downgrade", True
+        else:
+            action = "drop"
     else:
         action = "keep"
     lims = result.get("limitations", [])
@@ -348,7 +435,8 @@ def decide(parsed: dict, result: dict, cfg: dict, stats: Counter) -> dict:
                    and not s.get("deleted"))
     on_card = sum(1 for x in lims if x["on_card"])
     stats[f"claims_action:{action}"] += 1
-    return {"action": action, "verdict": v, "downgrade": action == "downgrade",
+    stats["claims_unverified_claim"] += unverified
+    return {"action": action, "verdict": v, "downgrade": action == "downgrade", "unverified_claim": unverified,
             "note": note["text"] if note else None, "penalty": c["downgrade_penalty"] if action == "downgrade" else 0.0,
             "limitations_stated": len(lims), "limitations_on_card": on_card,
             "limitations_added": added_ok, "limitations_shown": on_card + added_ok}

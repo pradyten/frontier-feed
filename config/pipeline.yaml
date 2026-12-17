@@ -367,10 +367,16 @@ claims:
   # Reason: overclaimed papers can still be interesting, so they sink rather than vanish.
   # Tuned by: M3 ranking, how often downgraded cards are still read through.
   downgrade_penalty: 1.0
-  # An overstated card whose note can't be cited (quotes not found, or the span check fails) is
-  # dropped: showing it without the note would pass its overclaim on to the reader (truth first).
-  # "downgrade" keeps it, downgraded, without a note. Tuned by: how often notes fail (run log).
-  on_note_failure: drop
+  # An overstated card whose note can't be cited (quotes not found, or the span check fails):
+  # "downgrade" keeps it with the ranking penalty, no note, and the claims record's
+  # unverified_claim flag set (owner's decision on #38: repair instead of drop); "drop" drops it.
+  # Tuned by: how often notes fail (run log).
+  on_note_failure: downgrade
+  # A card whose check failed (batch error or expiry, truncated or unparsable answer) never ships
+  # unchecked (owner's decision on #38): it is retried in the next collect run, and if it is still
+  # unchecked at publish time, "hold" keeps it back for the next night (outcome "held", counted).
+  # Alternatives: "unclear" ships it with verdict unclear; "drop" drops it.
+  on_check_failure: hold
   # The limits block: its own block on the limits slide, below the writer's result text, with its
   # own word cap (owner's decision on #38, 2026-12-16). The writer's result text keeps its full cap
   # (cards.word_caps.result) and is never trimmed to make room. The note comes first, then the

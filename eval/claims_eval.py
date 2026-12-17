@@ -144,21 +144,35 @@ def stage_cards(client, papers, R, save):
         checks.uncited_rule(ask, parsed, r["input"]["kinds"], st)
         r["card"] = {"parsed": parsed, "stats": dict(st)}
         save()
-        print(f"  {p['id']}: card checked ({len(claims.limits_slide(parsed))} result sentences)", flush=True)
+        print(f"  {p['id']}: card checked ({len(claims.result_sentences(parsed))} result sentences)", flush=True)
 
 
-def stage_claims(client, papers, R, models, save):
+# Estimated cost of one claims request on the Batch API, used only to refuse a batch that would
+# pass --max-usd (estimated: ~7k input and ~3k output tokens incl. thinking; Haiku ~1/20 of Sonnet).
+EST_REQUEST_USD = {"claude-haiku-5-5": 0.004, "claude-sonnet-5-5": 0.025}
+
+
+def stage_claims(client, papers, R, models, save, budget_left):
+    """budget_left(): dollars this run may still spend. Checked before each model's batch (with
+    the batch's estimated cost) and before each paper's span check."""
     for model in models:
         cfg = cfg_for(model)
         todo = [p for p in papers if "card" in R[p["id"]] and model not in R[p["id"]]["models"]]
         if not todo:
             continue
-        print(f"Claims check, {model}: {len(todo)} ...")
         calls = [p for p in todo if R[p["id"]]["input"]["has_results"]]
+        est = len(calls) * EST_REQUEST_USD.get(model, 0.03)
+        if est > budget_left():
+            print(f"Stopping before the {model} batch: estimated ${est:.2f}, ${budget_left():.2f} left of --max-usd.")
+            return
+        print(f"Claims check, {model}: {len(todo)} (estimated ${est:.2f}) ...")
         reqs = [claims.build_request(f"{p['id']}-{model.split('-')[1]}", cfg, R[p["id"]]["input"]["docs"][0]["source"]["data"],
                                      R[p["id"]]["input"]["limits_text"], R[p["id"]]["card"]["parsed"]) for p in calls]
         out = v7.run_batch(client, reqs) if reqs else {}
         for p in todo:
+            if budget_left() <= 0:
+                print("Stopping: --max-usd reached inside the claims stage.")
+                return
             r, inp = R[p["id"]], R[p["id"]]["input"]
             st = Counter()
             msg = out.get(f"{p['id']}-{model.split('-')[1]}")
@@ -177,7 +191,7 @@ def stage_claims(client, papers, R, models, save):
             if not inp["has_results"]:
                 result = claims.unclear("no results found")
             elif answer is None:
-                result = claims.unclear("the check failed")
+                result = claims.unclear("the check failed", failed=True)
                 st["claims_failed"] += 1
             else:
                 result = claims.assess(answer, paper_text, inp["limits_text"], len(inp["kinds"]), title, cfg, st)
@@ -186,7 +200,7 @@ def stage_claims(client, papers, R, models, save):
             kinds, _ = claims.extend_docs(inp["kinds"], [None] * len(inp["kinds"]), result, None)
             claims.span_check_added(v7.make_ask(client, CFG["cards"]["checker_model"], r["usage"], "claims_span"),
                                     parsed, kinds, st)
-            decision = claims.decide(parsed, result, cfg, st)
+            decision = claims.decide(parsed, result, cfg, st, at_publish=True)   # no retries in the eval
             r["models"][model] = {"answer": answer, "result": result, "decision": decision, "stats": dict(st),
                                   "added": [s for s in parsed["sentences"] if s["field"] == claims.FIELD]}
             save()
@@ -233,8 +247,11 @@ def model_summary(rows: list[dict], model: str) -> tuple[list[str], dict]:
         f"| **False alarms**: normal papers flagged | {pct(flag_no, len(no))} |",
         f"| of which dropped | {sum(v(r) == 'clearly_overstated' for r in no)} |",
         f"| Unclear (challenged / normal) | {sum(v(r) == 'unclear' for r in ch)} / {sum(v(r) == 'unclear' for r in no)} |",
-        f"| Actions keep / downgrade / drop | {sum(d(r)['action'] == 'keep' for r in done)} / "
-        f"{sum(d(r)['action'] == 'downgrade' for r in done)} / {sum(d(r)['action'] == 'drop' for r in done)} |",
+        f"| Actions keep / downgrade / drop / held | {sum(d(r)['action'] == 'keep' for r in done)} / "
+        f"{sum(d(r)['action'] == 'downgrade' for r in done)} / {sum(d(r)['action'] == 'drop' for r in done)} / "
+        f"{sum(d(r)['action'] == 'held' for r in done)} |",
+        f"| Downgraded with an unverified claim (no note) | {sum(bool(d(r).get('unverified_claim')) for r in done)} |",
+        f"| Drops avoided for lack of located evidence | {st['claims_drop_without_evidence']} |",
         f"| Overstated notes usable / unusable | {st['claims_note_ok']} / {st['claims_note_unusable']} |",
         f"| Quotes located | {pct(st['claims_quote_found'], st['claims_quote_found'] + st['claims_quote_missing'])} |",
         f"| Added sentences passing the span check | {pct(st['claims_span_supported'] + st['claims_span_partial'], st['claims_sentences_added'])} |",
@@ -308,9 +325,10 @@ def main():
     if not args.report:
         client = ce.anthropic.Anthropic()
         before = spent()
+        left = lambda: args.max_usd - (spent() - before)   # noqa: E731
         stages = [lambda: stage_inputs(client, papers, R, concept_state.load(), save),
                   lambda: stage_cards(client, papers, R, save),
-                  lambda: stage_claims(client, papers, R, models, save)]
+                  lambda: stage_claims(client, papers, R, models, save, left)]
         for run in stages:
             if spent() - before > args.max_usd:
                 print(f"Stopping: spend this run passed ${args.max_usd:.2f}.")

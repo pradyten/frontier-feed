@@ -651,11 +651,29 @@ from arXiv and the curated lane only. The first real nights put that lane at ≈
 |---|---|---|
 | Junk-filter triage, active fields only (no AI-and-ML journal lane) | ≈ $3–4 | ≈ $3–4 |
 | Day-0 judge | $0 | ≈ $1–2 if Haiku (below) |
-| Claims vs evidence (#38) | ≈ $1–2 reserved | ≈ $1–2 reserved |
 | Classics (weekly, ~1 in 15) | within the card count | within the card count |
 | **Left for cards** | **≈ $19–21** | **≈ $17–20** |
-| **Cards a day at $0.071 (checks at list price)** | **≈ 8.9–9.9** | **≈ 8.0–9.4** |
-| **Cards a day at $0.059 (checks batched)** | **≈ 10.7–11.9** | **≈ 9.6–11.3** |
+| **Cards a day at $0.071 (checks at list price), before #38** | **≈ 8.9–9.9** | **≈ 8.0–9.4** |
+| **Cards a day at $0.059 (checks batched), before #38** | **≈ 10.7–11.9** | **≈ 9.6–11.3** |
+
+**Claims vs evidence (#38) is a per-card cost, so it lowers the card count.** The model is config
+(`claims.model`); **the default model is chosen after the #38 eval** (it reports both).
+All **estimated**, not yet measured: one Batch request per written card, ≈ 7k input tokens; output
+≈ 1–2k for Haiku, ≈ 3–6k for Sonnet at effort medium (thinking included); plus the added sentences'
+span check (≈ $0.0005).
+
+| Per card, Batch API | Claims check | Card all-in (checks at list / batched) | Monthly at ≈ 300 cards |
+|---|---|---|---|
+| Haiku | ≈ $0.001–0.002 | ≈ $0.073 / $0.061 | ≈ $0.3–0.6 |
+| Sonnet | ≈ $0.022–0.037 | ≈ $0.094–0.11 / $0.082–0.097 | ≈ $7–11 |
+
+| Cards a day with #38, $25 cap | Until S5 (judge off) | After S5 |
+|---|---|---|
+| Haiku, checks at list / batched | ≈ 9.6–10.0 / 11.5–12.0 | ≈ 8.7–9.6 / 10.4–11.5 |
+| Sonnet, checks at list / batched | ≈ 6.4–7.8 / 7.2–8.9 | ≈ 5.8–7.4 / 6.5–8.5 |
+
+(Cards a day = (cap − fixed lines) ÷ 30 ÷ cost per card, with the fixed lines above: $3–4 until S5,
+$4–6 after.)
 
 **Day-0 judge estimate:**
 - k = 3 judgements of 10 short-listed papers in each of the 5 active groups each night is 4,500 a
@@ -1126,8 +1144,19 @@ plus a note when claims outrun evidence), required before cards reach the phone.
   becomes a char-location citation. Claims, notes and limitations whose quotes aren't found are
   discarded and counted. A citation into the limitations section points at one extra paper
   document (`claims.extend_docs`).
-- **Verdict** = the worst located claim's score against `claims.overstated_at` / `claims.drop_at`;
-  unclear when nothing could be scored or the key sections have no results (no call then).
+- **Verdict** = the worst located claim's score against `claims.overstated_at` / `claims.drop_at`,
+  with three guards (PR #70 review): a claim is scored only when its own quote is located; if an
+  unlocated claim was scored overstated and no located claim is, the verdict is unclear (never
+  supported); a drop needs at least one located evidence quote, else it's overstated (downgrade).
+  Unclear also when nothing could be scored or the key sections have no results (no call then).
+- **Quote locating:** case-sensitive and verbatim up to NFKC, typographic quotes and dashes,
+  invisible characters (soft hyphens, zero-width), whitespace runs, and words split by a hyphen at
+  a line break. At least 5 words. A quote found more than once is kept only when every occurrence
+  reads the same (a claim repeated in abstract and introduction); the first is cited. Otherwise
+  it's rejected.
+- **The note is per claim** in the answer; the one shown is the worst claim's own.
+- **Limitations-section citations** point at their own document (`PAPER LIMITATIONS SECTION:`,
+  shown as "<title> (limitations section)"), so their offsets are never read against the paper.
 - **The limits block (owner's decision on #38, 2026-12-16):** its own block on the limits slide,
   below the writer's result text, with its own word cap (`claims.limits_block_words`, ~40). The
   note comes first, then the stated limitations the card lacks, most important first, while they
@@ -1136,9 +1165,13 @@ plus a note when claims outrun evidence), required before cards reach the phone.
   `check_bundle` checks the block against its own cap, separately from the result. Run after the
   span check and the uncited rule; then the checker model span-checks each added sentence
   (`claims.span_request` in the night, `span_check_added` sync); a failing one is deleted.
-- **Decision:** clearly overstated → drop; overstated → downgrade (note + `claims_note` +
-  `claims.downgrade_penalty` off the prior score), or drop when the note didn't survive
-  (`claims.on_note_failure`); supported or unclear → keep.
+- **Decision (`claims.decide`):** clearly overstated → drop; overstated → downgrade (note +
+  `claims_note` + `claims.downgrade_penalty` off the prior score). If the note can't be verified:
+  `on_note_failure: downgrade` (owner's decision) keeps it downgraded with no note and
+  `claims.unverified_claim: true` in the bundle. Supported or unclear → keep. **A failed check**
+  (batch error, truncated or unparsable answer) never ships unchecked: `retry` until publish, then
+  `on_check_failure: hold` (owner's decision) holds the card for the next night (outcome `held`,
+  counted in the run log). Only keep and downgrade are built.
 - **Wiring:** the cards night stage is still `NotBuilt`; #38 ships the functions it calls.
 
 ## Ingestion, filters, triage and prior score (spike S4, #28)

@@ -68,6 +68,9 @@ def wikipedia_url(title: str) -> str:
 # Document titles in the card call are labels for the writer (cards.documents); the phone shows
 # the plain title: the paper's title, the outlet, or the Wikipedia article (attribution).
 _TITLE = [(re.compile(r"^BACKGROUND: .* \(Wikipedia: (.+)\)$"), r"\1"),
+          # the claims check's citations into a limitations section the card's documents don't hold
+          # (#38): its own document, so start/end are offsets into that section, not the paper
+          (re.compile(r"^PAPER LIMITATIONS SECTION: (.+)$"), r"\1 (limitations section)"),
           (re.compile(r"^EXPERT COMMENTARY \((.+)\)$"), r"\1"),
           (re.compile(r"^PAPER: (.+)$"), r"\1"),
           (re.compile(r"^PAPER METADATA$"), "Paper metadata")]
@@ -139,8 +142,8 @@ def build_card(*, parsed: dict, kinds: list[str], doc_urls: list[str | None], pa
         the ranking downgrade (prior score minus its penalty). Never build a card it says to drop.
         kinds / doc_urls must then come from `claims.extend_docs`.
     """
-    if claims and claims["action"] == "drop":
-        raise ValueError("the claims check dropped this card; don't build it")
+    if claims and claims["action"] not in ("keep", "downgrade"):
+        raise ValueError(f"the claims check says {claims['action']}; don't build this card")
     shaped = as_card(parsed, {})                        # the V7 doors parsing (connects, questions)
     wiki = {_key(c["name"]): c.get("wikipedia_title") for c in concepts}
     status = {_key(k): v for k, v in statuses.items()}
@@ -169,7 +172,8 @@ def build_card(*, parsed: dict, kinds: list[str], doc_urls: list[str | None], pa
     prior = float(pick.get("prior_score") or 0.0)
     if claims:
         claims_note = claims["note"]
-        prior -= claims["penalty"] if claims["downgrade"] else 0.0
+        if claims["downgrade"]:
+            prior = round(prior - claims["penalty"], 3)   # rounded only here: 4.1 - 1.0 != 3.1 in floats
     slides.append({"kind": "doors", "connects": shaped["doors"]["connects_to"],
                    "questions": shaped["doors"]["open_questions"],
                    "source": {"text": shaped["doors"]["source"], "url": paper["url"],
@@ -180,7 +184,7 @@ def build_card(*, parsed: dict, kinds: list[str], doc_urls: list[str | None], pa
         "lane": pick["lane"], "why_picked": {"kind": pick["why_kind"], "reason": pick["why_reason"]},
         "evidence": {"level": evidence_level, "criticism": pick.get("criticism")},
         "claims_note": claims_note, "abstract_only": bool(pick.get("abstract_only")),
-        "prior_score": round(prior, 3),
+        "prior_score": prior,
         "created": created.isoformat(), "expires": (created + timedelta(days=retention_days)).isoformat(),
         "figure": figure, "key_statement": key_statement, "slides": slides, "concepts": card_concepts,
         "topics": list(pick.get("topics") or []),
@@ -193,7 +197,8 @@ def build_card(*, parsed: dict, kinds: list[str], doc_urls: list[str | None], pa
         "prompt_version": prompt_version,
     } | ({"claims": {"verdict": claims["verdict"], "downgrade": claims["downgrade"],
                      "limitations_stated": claims["limitations_stated"],
-                     "limitations_shown": claims["limitations_shown"]}} if claims else {})
+                     "limitations_shown": claims["limitations_shown"]}
+                     | ({"unverified_claim": True} if claims.get("unverified_claim") else {})} if claims else {})
 
 
 def make_bundle(cards: list[dict], run_date: date) -> dict:

@@ -55,6 +55,7 @@
                         "description": "Clearly overstated cards are dropped, so they never appear."},
             "downgrade": {"type": "boolean", "description": "Ranking downgrade: the prior score already has the penalty subtracted."},
             "limitations_stated": {"type": "integer", "minimum": 0, "description": "Limitations the paper itself states (located verbatim)."},
+            "unverified_claim": {"const": true, "description": "Overstated, but the note couldn't be verified against the paper (quotes not found, or its span check failed): downgraded without a note (owner's decision on #38). Absent otherwise."},
             "limitations_shown": {"type": "integer", "minimum": 0, "description": "Of those, how many the card carries (in the writer's result text or the limits block)."}
           }
         },

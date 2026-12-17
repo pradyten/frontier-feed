@@ -86,12 +86,12 @@ CLAIMS_B = {
     "claims": [{"claim": "The layer makes any qubit last longer.",
                 "claim_quote": "We conclude that the layer makes any qubit last ten times longer.",
                 "status": "scored", "gap": 2, "missing_evidence": "Tests on more than one device.",
-                "evidence_quotes": ["The test used a single device."]}],
+                "evidence_quotes": ["The test used a single device."],
+                "note": "The paper says the layer helps any qubit, but it was tested on one device."}],
     "limitations": [
         {"sentence": "Only one device was tested.", "quotes": ["The test used a single device."], "on_card": True},
         {"sentence": "The layer wasn't tried at warmer temperatures.",
          "quotes": ["The layer was not tested above 20 millikelvin."], "on_card": False}],
-    "note": "The paper says the layer helps any qubit, but it was tested on one device.",
 }
 SPAN_CLAIMS_B = {"supported": [6, 7]}               # the added note and limitation
 

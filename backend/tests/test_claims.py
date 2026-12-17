@@ -29,17 +29,17 @@ def cfg(**over):
 def answer(gap=2, status="scored", claim_quote="Our robot policy works on any robot arm and in any home.",
            evidence=("We tested the policy on two arms in one laboratory kitchen.",),
            note="The paper says the policy works on any arm, but it was tested on two arms in one lab.",
-           lims=None):
+           lims=None, extra_claims=()):
     return {"claims": [{"claim": "Works anywhere", "claim_quote": claim_quote, "status": status, "gap": gap,
-                        "missing_evidence": "Tests on other arms and homes.", "evidence_quotes": list(evidence)}],
+                        "missing_evidence": "Tests on other arms and homes.", "evidence_quotes": list(evidence),
+                        "note": note}, *extra_claims],
             "limitations": lims if lims is not None else [
                 {"sentence": "It fails on see-through objects.", "quotes": ["The policy fails when objects are transparent."],
                  "on_card": False},
                 {"sentence": "Lighting changes weren't studied.", "quotes": ["Lighting changes were not studied."],
                  "on_card": True},
                 {"sentence": "All tests were in one building.", "quotes": ["All tests ran in a single building"],
-                 "on_card": False}],
-            "note": note}
+                 "on_card": False}]}
 
 
 def card_parsed():
@@ -59,14 +59,49 @@ def assess(ans, c=None, limits=LIMITS, stats=None):
 
 # ---- locating quotes ---------------------------------------------------------------------------
 def test_locate_is_verbatim_up_to_whitespace_and_typography():
-    text = "He said \u201cit works\u201d \u2014 twice.\nSuccess was 81%  on\tseen objects."
+    text = "He said \u201cit works every time\u201d \u2014 twice.\nSuccess was 81%  on\tseen objects."
     n, a, b = claims.locate("Success was 81% on seen objects.", [text])
     assert n == 0 and text[a:b] == "Success was 81%  on\tseen objects."
-    n, a, b = claims.locate('said "it works" - twice', [text])
-    assert text[a:b] == "said \u201cit works\u201d \u2014 twice"
+    n, a, b = claims.locate('said "it works every time" - twice', [text])
+    assert text[a:b] == "said \u201cit works every time\u201d \u2014 twice"
     assert claims.locate("Success was 82% on seen objects.", [text]) is None      # a changed number
-    assert claims.locate("works", [text]) is None                                   # too short to mean anything
-    assert claims.locate("other homes may differ", ["no", LIMITS])[0] == 1
+    assert claims.locate("so other homes may differ", ["nothing here at all", LIMITS])[0] == 1
+
+
+def test_locate_is_case_sensitive():
+    assert claims.locate("success was 81% on seen objects.", ["Success was 81% on seen objects."]) is None
+
+
+def test_locate_needs_five_words():
+    assert claims.locate("on seen objects", ["Success was 81% on seen objects."]) is None
+    assert claims.locate("81% on seen objects only", ["81% on seen objects only."]) is not None
+
+
+@pytest.mark.parametrize("text", [
+    "The model uses a \ufb01xed learning rate in all runs.",            # ligature (NFKC)
+    "The model uses a fi\u00adxed learning rate in all runs.",          # soft hyphen
+    "The model uses a fi\u200bxed learning rate in all runs.",          # zero-width space
+    "The model uses a fi-\nxed learning rate in all runs.",             # hyphen at a line break
+    "The model uses a fi- \n  xed learning rate in all runs.",
+    "The\u00a0model uses a fixed learning rate in all runs.",            # non-breaking space
+    "The model uses a fixed learning rate in all runs.",       # full-width letters (NFKC)
+])
+def test_locate_normalises_pdf_and_unicode_artefacts(text):
+    hit = claims.locate("The model uses a fixed learning rate", [text])
+    assert hit is not None and hit[1] == 0 and text[hit[2] - 4:hit[2]] in ("rate", "ｒａｔｅ")
+
+
+def test_a_real_hyphen_before_a_line_break_and_a_capital_stays():
+    assert claims.locate("results for the state of the art", ["results for the state-\nOf the art"]) is None
+
+
+def test_ambiguous_quotes_are_rejected_unless_every_occurrence_reads_the_same():
+    same = "We show it works on every arm. Intro. We show it works on every arm."
+    n, a, b = claims.locate("We show it works on every arm.", [same])
+    assert (a, b) == (0, 30)                                                     # the first occurrence
+    differ = "We show it works on every arm. Later: We show it  works on every arm."
+    assert claims.locate("We show it works on every arm.", [differ]) is None   # same words, different text
+    assert claims.locate("We show it works on every arm.", [same.split(" Intro")[0], same]) is not None
 
 
 def test_citations_point_into_the_card_documents():
@@ -76,6 +111,8 @@ def test_citations_point_into_the_card_documents():
     assert c["document_index"] == 0 and PAPER[c["start_char_index"]:c["end_char_index"]] == c["cited_text"]
     d = loc.cite("so other homes may differ")
     assert d["document_index"] == 3 and loc.uses_limits_doc                     # the extra limitations doc
+    assert LIMITS[d["start_char_index"]:d["end_char_index"]] == d["cited_text"]  # offsets into that section
+    assert bundle.doc_title(d["document_title"]) == "T (limitations section)"   # never shown as the paper
     assert loc.cite("a sentence that the paper never wrote") is None
     assert st == Counter(claims_quote_found=2, claims_quote_missing=1)
 
@@ -85,6 +122,33 @@ def test_citations_point_into_the_card_documents():
                                          (3, "clearly_overstated")])
 def test_verdict_follows_the_thresholds(gap, verdict):
     assert assess(answer(gap=gap))["verdict"] == verdict
+
+
+def test_no_drop_without_located_evidence():
+    st = Counter()
+    r = assess(answer(gap=3, evidence=("Evidence the paper never reports anywhere.",)), stats=st)
+    assert r["verdict"] == "overstated" and st["claims_drop_without_evidence"] == 1
+
+
+def test_an_unlocated_overclaim_makes_the_verdict_unclear_not_supported():
+    other = {"claim": "x", "claim_quote": "A claim the paper does not make anywhere.", "status": "scored", "gap": 2,
+             "missing_evidence": "", "evidence_quotes": [], "note": ""}
+    r = assess(answer(gap=0, extra_claims=(other,)))
+    assert r["verdict"] == "unclear" and r["claims_scored"] == 1
+    other["gap"] = 1                                       # a slight stretch that can't be located: no effect
+    assert assess(answer(gap=0, extra_claims=(other,)))["verdict"] == "supported"
+    # a located overclaim still counts when another one can't be located
+    other["gap"] = 3
+    assert assess(answer(gap=2, extra_claims=(other,)))["verdict"] == "overstated"
+
+
+def test_the_note_is_the_worst_claims_own():
+    worse = {"claim": "y", "claim_quote": "Our robot policy works on any robot arm and in any home.",
+             "status": "scored", "gap": 2, "missing_evidence": "", "evidence_quotes": [
+                 "Success was 81% on   seen objects and 40% on new ones."],
+             "note": "The note for the worse claim, which is the one shown."}
+    r = assess(answer(gap=1, note="A note for a claim that only stretches slightly.", extra_claims=(worse,)))
+    assert r["note"]["text"] == "The note for the worse claim, which is the one shown."
 
 
 def test_thresholds_are_config():
@@ -197,17 +261,31 @@ def test_unchecked_added_sentences_never_ship():
     assert all(s.get("deleted") for s in p["sentences"] if s["field"] == claims.FIELD)
 
 
-def test_note_failure_drops_by_default_or_downgrades_by_config():
+def test_note_failure_downgrades_with_the_unverified_flag_by_default():
+    """Owner's decision on #38: repair instead of drop."""
     *_, d, _, _, _ = checked_card(gap=2, span={4: "not_supported", "all": True})
-    assert d["action"] == "drop" and d["note"] is None
-    *_, d, _, _, _ = checked_card(gap=2, span={4: "not_supported", "all": True}, c=cfg(on_note_failure="downgrade"))
-    assert d["action"] == "downgrade" and d["note"] is None
+    assert d["action"] == "downgrade" and d["note"] is None and d["unverified_claim"]
+    assert d["penalty"] == CFG["claims"]["downgrade_penalty"]
+    *_, d, _, _, _ = checked_card(gap=2, span={4: "not_supported", "all": True}, c=cfg(on_note_failure="drop"))
+    assert d["action"] == "drop"
+    *_, d, _, _, _ = checked_card(gap=2)
+    assert d["action"] == "downgrade" and not d["unverified_claim"]
 
 
 def test_clearly_overstated_is_dropped_and_unclear_kept():
     assert checked_card(gap=3)[2]["action"] == "drop"
     r = claims.unclear("no results found")
     assert claims.decide(card_parsed(), r, CFG, Counter())["action"] == "keep"
+
+
+def test_a_failed_check_is_retried_then_held_never_shipped_unchecked():
+    """Owner's decision on #38: retry in the next collect, hold at publish time."""
+    r, st = claims.unclear("the check failed", failed=True), Counter()
+    assert claims.decide(card_parsed(), r, CFG, st)["action"] == "retry"
+    assert claims.decide(card_parsed(), r, CFG, st, at_publish=True)["action"] == "held"
+    assert st["claims_action:held"] == 1 and st["claims_action:retry"] == 1
+    assert claims.decide(card_parsed(), r, cfg(on_check_failure="unclear"), Counter(), at_publish=True)["action"] == "keep"
+    assert claims.decide(card_parsed(), r, cfg(on_check_failure="drop"), Counter(), at_publish=True)["action"] == "drop"
 
 
 def test_the_writers_result_text_is_never_trimmed_for_the_limits_block():
@@ -233,6 +311,8 @@ def test_bundle_carries_the_note_the_limitations_and_the_downgrade():
                               "limitations_shown": 2}
     assert card["prior_score"] == pytest.approx(4.1 - CFG["claims"]["downgrade_penalty"])
     assert "limits" not in b["cards"][0]["slides"][3]                             # nothing to add: no block
+    assert "unverified_claim" not in card["claims"]
+    assert b["cards"][0]["prior_score"] == 3.4                                    # no claims: unchanged
 
 
 def _words(n):
@@ -260,13 +340,39 @@ def test_limits_block_only_on_the_result_slide():
                bundle.check_bundle(b, CFG["cards"]["word_caps"], CFG["cards"]["cap_tolerance"]))
 
 
-def test_a_dropped_card_is_never_built():
-    p, r, d, st, kinds, urls = checked_card(gap=3)
-    with pytest.raises(ValueError, match="dropped"):
-        bundle.build_card(parsed=p, kinds=kinds, doc_urls=urls, paper={"title": "t", "url": "https://example.org/p",
-                          "arxiv_id": "2612.00002"}, pick={}, evidence_level="preprint", concepts=[], statuses={},
-                          stats={}, rewritten=False, gate_model="g", hook_model="h", prompt_version="v",
-                          created=bundle_example.RUN_DATE, claims=d)
+def _build(p, kinds, urls, d, prior=0.0):
+    return bundle.build_card(parsed=p, kinds=kinds, doc_urls=urls, paper={"title": "t", "url": "https://example.org/p",
+                             "arxiv_id": "2612.00002"}, pick={"group": "g", "lane": "fresh", "why_kind": "expert",
+                             "why_reason": "r", "prior_score": prior}, evidence_level="preprint", concepts=[],
+                             statuses={}, stats={}, rewritten=False, gate_model="g", hook_model="h",
+                             prompt_version="v", created=bundle_example.RUN_DATE, claims=d)
+
+
+def _with_citations(p):
+    for s in p["sentences"]:
+        if not s["citations"]:
+            s["citations"] = [{"type": "char_location", "cited_text": "x", "document_index": 0,
+                               "document_title": "PAPER: t", "start_char_index": 0, "end_char_index": 1}]
+    return p
+
+
+@pytest.mark.parametrize("action", ["drop", "held", "retry"])
+def test_only_kept_or_downgraded_cards_are_built(action):
+    p, r, d, st, kinds, urls = checked_card(gap=2)
+    with pytest.raises(ValueError, match=action):
+        _build(p, kinds, urls, {**d, "action": action})
+
+
+def test_unverified_claim_reaches_the_bundle_and_prior_is_rounded_only_when_downgraded():
+    p, r, d, st, kinds, urls = checked_card(gap=2, span={4: "not_supported", "all": True})
+    card = _build(_with_citations(p), kinds, urls, d, prior=4.1)
+    assert card["claims"]["unverified_claim"] is True and card["claims_note"] is None
+    assert card["prior_score"] == 3.1
+    errs = bundle._validator().iter_errors(bundle.make_bundle([card], bundle_example.RUN_DATE))
+    assert [e for e in errs if "claims" in map(str, e.absolute_path)] == []    # the minimal card lacks slides
+    p2, r2, d2, *_ = checked_card(gap=0)
+    kept = _build(_with_citations(p2), kinds, urls, d2, prior=3.14159)
+    assert kept["prior_score"] == 3.14159 and "unverified_claim" not in kept["claims"]
 
 
 def test_claims_record_rejects_clearly_overstated_in_the_schema():
@@ -286,6 +392,8 @@ def test_request_uses_config_and_hides_title_and_authors():
     body = prm["messages"][0]["content"]
     assert PAPER in body and LIMITS in body and "A robot paper" not in body
     assert "- It succeeded 81% of the time on seen objects." in body and "A deleted one." not in body
+    assert claims.result_sentences(card_parsed()) == ["It succeeded 81% of the time on seen objects.",
+                                                       "New objects were harder."]
     json.dumps(req)                                               # batch requests must serialise
 
 

@@ -15,14 +15,14 @@ For a claim scored 2 or 3, say in missing_evidence what evidence the claim would
 List the limitations, caveats and failure cases the paper itself states (in a limitations section, the discussion, or caveats inside the results), most important first, at most 4. Only what the paper says about its own work: not limitations you notice yourself, and not future-work wishes that aren't framed as a limit. For each, say whether the card's limits slide already conveys it (on_card).
 
 3. QUOTES
-Every claim, every missing-evidence statement and every limitation needs quotes: short passages copied exactly, character for character, from the paper text you were given (one sentence or a clause; never paraphrased, never joined from two places, never from the card). A quote that isn't in the text verbatim is discarded, and the item with it.
+Every claim, every missing-evidence statement and every limitation needs quotes: short passages of at least five words, copied exactly, character for character (same capitals), from the paper text you were given (one sentence or a clause; never paraphrased, never joined from two places, never from the card; pick a passage that appears only once, or word for word the same each time). A quote that isn't in the text verbatim is discarded, and the item with it.
 - claim_quote: where the paper states the claim.
 - evidence_quotes: the results passages that show how far the evidence goes (for a score of 2 or 3: the passages showing the narrower evidence).
 - limitation quotes: where the paper states the limitation.
 
 4. SENTENCES FOR THE CARD
 The reader is curious and not a specialist in this field. Write in plain words, with no symbols or notation, no names of baselines, datasets or models unless the sentence needs them, and say nothing the quotes don't support.
-- note: only when some claim scores 2 or 3. One sentence (at most 30 words) that says what the paper claims and what its results actually show, e.g. "The paper says the method works on any robot, but it was tested on two arms in one lab." Not an accusation and no judgement words ("misleading", "hype"). Otherwise an empty string.
+- each claim's note: only for a claim scored 2 or 3. One sentence (at most 30 words) about that claim: what the paper claims and what its results actually show, e.g. "The paper says the method works on any robot, but it was tested on two arms in one lab." Not an accusation and no judgement words ("misleading", "hype"). For every other claim, an empty string.
 - each limitation's sentence: at most 20 words, the paper's own limitation in plain words.
 
 Answer in the JSON format requested.
