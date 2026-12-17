@@ -195,14 +195,16 @@ class Http:
         # follow redirects by hand, checking each target before it's requested
         r = self._client.request(method, url, params=params, json=json_body, headers=headers,
                                  follow_redirects=False)
-        for _ in range(self.MAX_REDIRECTS):
-            if not (r.is_redirect and r.next_request is not None):
-                return r
+        hops = 0
+        while r.is_redirect and r.next_request is not None:
+            if hops >= self.MAX_REDIRECTS:
+                raise httpx.TooManyRedirects("too many redirects", request=r.request)
             nxt = str(r.next_request.url)
             if refuse(nxt):
                 raise HttpError(f"refused redirect: {where(nxt)}", host=urlsplit(nxt).netloc, kind="refused")
             r = self._client.send(r.next_request, follow_redirects=False)
-        raise httpx.TooManyRedirects("too many redirects", request=r.request)
+            hops += 1
+        return r
 
     def get(self, url: str, **kw):
         return self.request("GET", url, **kw)

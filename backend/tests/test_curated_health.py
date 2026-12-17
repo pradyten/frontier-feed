@@ -14,6 +14,8 @@ referenced_works_count; `cited_by:<W id>` lists the works a commentary cites.
 from collections import Counter
 from datetime import date
 
+import pytest
+
 from frontier_feed import config, curated, night
 from frontier_feed.http import HttpError
 from frontier_feed.ingest import commentary, feeds
@@ -229,6 +231,32 @@ def test_a_redirect_to_a_refused_host_is_never_followed():
     seen.clear()
     assert http.get("https://blog.example/p/2", refuse=lambda u: "never.example" in u) == "<html></html>"
     assert seen == ["https://blog.example/p/2", "https://www.nature.com/articles/s41591-026-1"]
+
+
+def test_manual_redirects_allow_max_hops_and_handle_relative_and_303():
+    """Exactly MAX_REDIRECTS hops succeed, one more fails; relative Location resolves, 303 becomes GET."""
+    import httpx
+
+    from frontier_feed.http import Http
+    seen = []
+
+    def handler(req):
+        seen.append((req.method, str(req.url)))
+        n = int(req.url.path.rsplit("/", 1)[-1])
+        if req.url.path.startswith("/post/"):
+            return httpx.Response(303, headers={"location": f"/r/{n}"})
+        if n > 0:
+            return httpx.Response(302, headers={"location": f"/r/{n - 1}"})   # relative
+        return httpx.Response(200, text="ok")
+    http = Http(transport=httpx.MockTransport(handler), sleep=lambda s: None, max_retries=0)
+    never = lambda u: "never.example" in u  # noqa: E731
+    assert http.get(f"https://a.example/r/{Http.MAX_REDIRECTS}", refuse=never, cache=False) == "ok"
+    assert seen[-1] == ("GET", "https://a.example/r/0")
+    seen.clear()
+    assert http.post("https://a.example/post/2", json_body={"q": 1}, refuse=never, cache=False) == "ok"
+    assert [m for m, _ in seen] == ["POST", "GET", "GET", "GET"]
+    with pytest.raises(HttpError):
+        http.get(f"https://a.example/r/{Http.MAX_REDIRECTS + 1}", refuse=never, cache=False)
 
 
 def test_article_page_failures_are_counted():
