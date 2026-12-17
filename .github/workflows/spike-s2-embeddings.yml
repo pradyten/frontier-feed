@@ -1,0 +1,60 @@
+# Spike S2 (#3): embeddings. Runs only on the spike branch, never on main. No secrets are used:
+# Hugging Face, arXiv, Crossref and Semantic Scholar are all called anonymously. Paper text stays in
+# the runner's temp folder; only aggregate numbers leave as annotations.
+name: Spike S2 embeddings
+
+on:
+  push:
+    branches: [spike/3-embeddings]
+
+permissions:
+  contents: read
+
+jobs:
+  s2:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      HF_HUB_DISABLE_TELEMETRY: "1"
+      PYTHONUNBUFFERED: "1"
+      S: backend/spikes/s2_embeddings.py
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Runner hardware
+        run: |
+          echo "::notice title=S2 spike: runner::$(nproc) vCPU, $(free -m | awk '/Mem/{print $2}') MB RAM, $(lscpu | sed -n 's/Model name: *//p')"
+      - name: Fetch metadata and S2 coverage
+        run: python $S fetch
+      - name: venv A (sentence-transformers, model2vec)
+        run: |
+          t0=$(date +%s)
+          python -m venv /tmp/va
+          /tmp/va/bin/pip -q install torch --index-url https://download.pytorch.org/whl/cpu
+          /tmp/va/bin/pip -q install "sentence-transformers==6.3.0" "model2vec==0.13.0" numpy
+          echo "::notice title=S2 spike: install A::$(( $(date +%s)-t0 ))s, $(du -sm /tmp/va | cut -f1) MB, $(/tmp/va/bin/pip freeze | grep -E '^(torch|transformers|sentence-transformers|model2vec)==' | tr '\n' ' ')"
+      - name: venv B (adapters, for SPECTER2)
+        run: |
+          t0=$(date +%s)
+          python -m venv /tmp/vb
+          /tmp/vb/bin/pip -q install torch --index-url https://download.pytorch.org/whl/cpu
+          /tmp/vb/bin/pip -q install "adapters==1.3.0" numpy
+          echo "::notice title=S2 spike: install B::$(( $(date +%s)-t0 ))s, $(du -sm /tmp/vb | cut -f1) MB, $(/tmp/vb/bin/pip freeze | grep -E '^(torch|transformers|adapters)==' | tr '\n' ' ')"
+      - name: potion-base-8M (static)
+        continue-on-error: true
+        run: HF_HOME=/tmp/hf_potion taskset -c 0,1 /tmp/va/bin/python $S embed --model potion8m
+      - name: granite-embedding-small-english-r2
+        continue-on-error: true
+        run: HF_HOME=/tmp/hf_granite taskset -c 0,1 /tmp/va/bin/python $S embed --model granite_small_r2
+      - name: SPECTER2 (proximity adapter)
+        continue-on-error: true
+        run: HF_HOME=/tmp/hf_specter2 taskset -c 0,1 /tmp/vb/bin/python $S embed --model specter2
+      - name: SPECTER3-small
+        continue-on-error: true
+        run: HF_HOME=/tmp/hf_specter3 taskset -c 0,1 /tmp/va/bin/python $S embed --model specter3_small
+      - name: S2 API vectors
+        run: /tmp/va/bin/python $S s2vec
+      - name: Score
+        run: /tmp/va/bin/python $S score
