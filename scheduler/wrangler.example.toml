@@ -1,0 +1,23 @@
+# Copy to wrangler.toml (gitignored) and fill in the placeholders there. Never commit the copy:
+# it holds the schedule and the private repo's name. The token is NOT set here (see README step 3).
+name = "ff-scheduler"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+
+# No public URL: the Worker only runs on its Cron Triggers.
+workers_dev = false
+preview_urls = false
+
+[triggers]
+# UTC, standard 5-field cron. One line per schedule; the free plan allows 5 per account.
+crons = [
+  "<SUBMIT CRON>",
+  "<COLLECT CRON>",
+  "<WATCHDOG CRON>",
+]
+
+[vars]
+GH_REPO = "<owner>/<private job repo>"
+GH_REF = "main"
+# Each cron above, spelled exactly the same, mapped to the workflow file(s) it starts.
+JOBS = { "<SUBMIT CRON>" = "submit.yml", "<COLLECT CRON>" = "collect.yml", "<WATCHDOG CRON>" = "watchdog.yml" }

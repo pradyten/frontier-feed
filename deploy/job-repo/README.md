@@ -115,9 +115,10 @@ nights, two more repository secrets are needed (same form as step 5):
 | `OPENALEX_API_KEY` | a free OpenAlex key (openalex.org); it gives $1 a day of list calls |
 | `SEMANTIC_SCHOLAR_API_KEY` | optional; the watch list's influential-citation refresh (#55) |
 
-**Schedules:** plain UTC crons only, no `timezone:` key (#55: scheduled runs with it started
-12–17 hours late; plain UTC is being measured). Each workflow passes `FF_SCHEDULE` (the cron that
-fired) so every run logs how late it started, and a late submit raises an alert.
+**Schedules:** the runs are started by the scheduler Worker (`scheduler/README.md`, DECISIONS
+2026-12-16), not by GitHub's cron, which started them 11–16 hours late (#55). Crons are plain UTC.
+Each workflow passes `FF_SCHEDULE` (the cron that fired: `github.event.schedule`, or the Worker's
+`schedule` input) so every run logs how late it started, and a late submit raises an alert.
 
 
 ## What the job writes

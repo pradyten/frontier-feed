@@ -26,3 +26,12 @@ jobs:
       - name: Backend tests
         working-directory: backend
         run: python -m pytest -q
+
+  scheduler:
+    # The scheduler Worker's unit tests: plain Node, no packages (Node is on the runner image).
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Scheduler tests
+        working-directory: scheduler
+        run: node --test test/index.test.js

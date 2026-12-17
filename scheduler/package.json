@@ -1,0 +1,9 @@
+{
+  "name": "frontier-feed-scheduler",
+  "private": true,
+  "type": "module",
+  "description": "Cloudflare Worker that starts the nightly job's workflows on time",
+  "scripts": {
+    "test": "node --test test/index.test.js"
+  }
+}

@@ -38,6 +38,8 @@ FORBIDDEN = [
     "data/*",                                    # app data lives in the top-level data/ only
     "texts/*", "*/texts/*",
     "cards.json", "*/cards.json", "cards.html", "*/cards.html", "state.json", "*/state.json",
+    # scheduler Worker's local config: the schedule and the private repo's name
+    "scheduler/wrangler.toml", "scheduler/wrangler.json", "scheduler/wrangler.jsonc", ".dev.vars",
 ]
 # Example files are meant to be committed.
 ALLOWED = ["*.example.*", "*.example", ".env.example"]
