@@ -81,7 +81,7 @@ NV_ARTICLE = """<html><body><p>Commentary text.
 
 def test_nature_medicine_archive_window_and_companion_link():
     spec = {s["name"]: s for s in _sources()}["nm_news_views"]
-    page1 = f"{spec['url']}&page=1"
+    page1 = spec["url"].replace("{year}", "2026") + "&page=1"
     http = PagedHttp({page1: NV_PAGE,
                       "https://www.nature.com/articles/s41591-026-00001-1": NV_ARTICLE})
     items = feeds.collect(http, [spec], date(2026, 11, 15), date(2026, 11, 30))
@@ -92,6 +92,61 @@ def test_nature_medicine_archive_window_and_companion_link():
     assert it.refs == [("doi", "10.1038/s41591-026-09999-9"), ("doi", "10.1056/aioa2600001")]
     # the oldest item on page 1 is before the window, so page 2 is never requested
     assert not any("page=2" in u for u in http.urls)
+
+
+def test_nature_archive_urls_take_year_from_window():
+    """#74: no source hard-codes a year; the listing year comes from the window."""
+    for s in _sources():
+        if s["kind"] == "nature_archive":
+            assert "year={year}" in s["url"], s["name"]
+            assert "year=20" not in s["url"], s["name"]
+
+
+NV_PAGE_2027 = f"""<html><body><ul>
+<li>{_archive_article("s41591-027-00001-1", "2027-01-02")}</li>
+<li>{_archive_article("s41591-026-00009-9", "2026-12-20")}</li>
+</ul></body></html>"""
+
+NV_PAGE_DEC = f"""<html><body><ul>
+<li>{_archive_article("s41591-026-00008-8", "2026-12-30")}</li>
+<li>{_archive_article("s41591-026-00007-7", "2026-12-18")}</li>
+</ul></body></html>"""
+
+
+def _listing(spec: dict, year: int, page: int = 1) -> str:
+    return spec["url"].replace("{year}", str(year)) + f"&page={page}"
+
+
+def test_nature_archive_window_across_new_year_fetches_both_years():
+    spec = {s["name"]: s for s in _sources()}["nm_news_views"]
+    http = PagedHttp({_listing(spec, 2027): NV_PAGE_2027, _listing(spec, 2026): NV_PAGE_DEC})
+    items = feeds.nature_archive_items(http, spec, date(2026, 12, 26), date(2027, 1, 3))
+    assert sorted(i.published for i in items) == [date(2026, 12, 30), date(2027, 1, 2)]
+    assert _listing(spec, 2027) in http.urls and _listing(spec, 2026) in http.urls
+    assert not any("{year}" in u for u in http.urls)
+
+
+def test_nature_archive_normal_window_fetches_current_year_only():
+    spec = {s["name"]: s for s in _sources()}["nm_news_views"]
+    http = PagedHttp({_listing(spec, 2027): NV_PAGE_2027})
+    items = feeds.nature_archive_items(http, spec, date(2027, 1, 1), date(2027, 1, 7))
+    assert [i.published for i in items] == [date(2027, 1, 2)]
+    assert all("year=2027" in u for u in http.urls)
+
+
+NV_ARTICLE_SELF = """<html><body><p>Commentary text.
+<a href="https://doi.org/10.1038/s41591-026-00001-1">Cite this article</a>
+<a href="/articles/s41591-026-00001-1">permalink</a>
+<a href="https://www.nature.com/articles/s41591-026-09999-9">companion Article</a></p></body></html>"""
+
+
+def test_commentary_never_counts_its_own_doi():
+    url = "https://www.nature.com/articles/s41591-026-00001-1"
+    refs = feeds.extract_refs(NV_ARTICLE_SELF, ["d41586"], url)
+    assert refs == [("doi", "10.1038/s41591-026-09999-9")]
+    # a page that links only to itself yields no ref at all
+    only_self = '<a href="https://doi.org/10.1038/s41591-026-00001-1">cite</a>'
+    assert feeds.extract_refs(only_self, ["d41586"], url) == []
 
 
 SUBSTACK_RSS = """<?xml version="1.0" encoding="UTF-8"?>

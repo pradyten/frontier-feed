@@ -43,30 +43,36 @@ class FeedItem:
 def extract_refs(html: str, exclude: list[str], base_url: str = "") -> list[tuple[str, str]]:
     """Paper references in a page or feed item: DOIs (doi.org links and publisher URLs that embed
     a DOI), arXiv ids, and nature.com/articles/sXXXXX ids (DOI 10.1038/...). Links whose text
-    matches an `exclude` pattern (the outlet's own DOIs) are dropped. Order kept, duplicates removed."""
+    matches an `exclude` pattern (the outlet's own DOIs) are dropped, and so is the page's own id
+    (`base_url`): a commentary is never a pick of itself. Order kept, duplicates removed."""
     soup = BeautifulSoup(html or "", "lxml")
     hrefs = [urljoin(base_url, a.get("href", "")) for a in soup.find_all("a")]
+    own = set(_href_refs(base_url)) if base_url else set()
     out: list[tuple[str, str]] = []
     for h in hrefs:
         if any(re.search(p, h, re.I) for p in exclude):
             continue
-        m = ARXIV_RE.search(h)
-        if m:
-            out.append(("arxiv", norm_arxiv(m.group(1))))
-            continue
-        m = NATURE_ARTICLE_RE.search(h)
-        if m:
-            out.append(("doi", "10.1038/" + m.group(1).lower()))
-            continue
-        m = DOI_RE.search(h)
-        if m and ("doi" in h.lower() or "/abstract/" in h.lower() or "/full/" in h.lower()):
-            out.append(("doi", norm_doi(m.group(1).rstrip(".,;)"))))
+        out.extend(r for r in _href_refs(h) if r not in own)
     seen, uniq = set(), []
     for r in out:
         if r not in seen:
             seen.add(r)
             uniq.append(r)
     return uniq
+
+
+def _href_refs(h: str) -> list[tuple[str, str]]:
+    """The paper id one link points to, if any (empty list if none)."""
+    m = ARXIV_RE.search(h)
+    if m:
+        return [("arxiv", norm_arxiv(m.group(1)))]
+    m = NATURE_ARTICLE_RE.search(h)
+    if m:
+        return [("doi", "10.1038/" + m.group(1).lower())]
+    m = DOI_RE.search(h)
+    if m and ("doi" in h.lower() or "/abstract/" in h.lower() or "/full/" in h.lower()):
+        return [("doi", norm_doi(m.group(1).rstrip(".,;)")))]
+    return []
 
 
 def _entry_date(e) -> date | None:
@@ -122,11 +128,28 @@ def _page_url(base: str, page: int, mode: str) -> str:
     return f"{base}{sep}paged={page}"
 
 
+def archive_years(day_from: date, day_to: date) -> list[int]:
+    """Calendar years the window touches, newest first (two when it crosses New Year)."""
+    return list(range(day_to.year, day_from.year - 1, -1))
+
+
 def nature_archive_items(http: Http, spec: dict, day_from: date, day_to: date) -> list[FeedItem]:
-    """Nature News & Views / Research Highlights from the HTML archive listing."""
+    """Nature News & Views / Research Highlights from the HTML archive listing. The listing is
+    filtered by year, so the URL carries a `{year}` placeholder filled from the window (#74)."""
+    if "{year}" not in spec["url"]:
+        return _nature_archive_listing(http, spec, spec["url"], day_from, day_to)
+    items: list[FeedItem] = []
+    for year in archive_years(day_from, day_to):
+        listing = spec["url"].replace("{year}", str(year))
+        items += _nature_archive_listing(http, spec, listing, day_from, day_to)
+    return list({i.url: i for i in items}.values())
+
+
+def _nature_archive_listing(http: Http, spec: dict, listing: str, day_from: date,
+                            day_to: date) -> list[FeedItem]:
     items = []
     for page in range(1, spec.get("max_pages", 3) + 1):
-        url = f"{spec['url']}&page={page}"
+        url = f"{listing}&page={page}"
         try:
             soup = BeautifulSoup(http.get(url), "lxml")
         except HttpError as e:
@@ -160,7 +183,9 @@ def resolve_links(http: Http, items: list[FeedItem], spec: dict) -> None:
             from .crossref import reference_dois
             m = DOI_RE.search(it.url)
             if m:
-                it.refs = [("doi", d) for d in reference_dois(http, m.group(1))][: spec.get("max_refs", 5)]
+                own = norm_doi(m.group(1))
+                it.refs = [("doi", d) for d in reference_dois(http, m.group(1))
+                           if d != own][: spec.get("max_refs", 5)]
             continue
         try:
             html = http.get(it.url)
