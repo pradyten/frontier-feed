@@ -5,7 +5,10 @@ plugins {
 
 android {
     namespace = "dev.frontierfeed"
-    compileSdk = 37
+    // Compose BOM 2026.12.00 needs Android 17's first minor SDK (37.1) to compile against.
+    compileSdk {
+        version = release(37) { minorApiLevel = 1 }
+    }
 
     defaultConfig {
         applicationId = "dev.frontierfeed"
