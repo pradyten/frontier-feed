@@ -1,0 +1,81 @@
+# Android app: build, unit tests and lint on every PR and push to main that touches the app, the
+# card schema or this workflow. No secrets: the app's storage credential is scanned on the phone
+# and never exists in the repo or in CI.
+name: Android
+
+on:
+  pull_request:
+    paths:
+      - "android/**"
+      - "schemas/**"
+      - "scripts/sigv4_vectors.py"
+      - ".github/workflows/android.yml"
+  push:
+    branches: [main, feat/58-android-start]   # TEMP: branch entry removed before the PR
+    paths:
+      - "android/**"
+      - "schemas/**"
+      - "scripts/sigv4_vectors.py"
+      - ".github/workflows/android.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      # The signer's test vectors must match what botocore produces today.
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: SigV4 vectors are up to date
+        run: |
+          pip install --quiet botocore
+          python scripts/sigv4_vectors.py --check
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      # Validates the Gradle wrapper and caches dependencies. The "basic" cache provider is MIT;
+      # the default "enhanced" one uses a proprietary library.
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-provider: basic
+
+      - name: Build, unit tests, lint
+        working-directory: android
+        run: ./gradlew --stacktrace :core:model:test :core:r2:test testDebugUnitTest assembleDebug lintDebug
+
+      - name: Room schema is committed
+        run: |
+          git add -N android/core/data/schemas
+          git diff --exit-code --stat -- android/core/data/schemas || {
+            echo "::error::Room schema changed: commit android/core/data/schemas (artifact room-schema)"; exit 1; }
+
+      - name: Upload Room schema
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: room-schema
+          path: android/core/data/schemas
+          if-no-files-found: ignore
+
+      - name: Upload test and lint reports
+        if: failure()
+        uses: actions/upload-artifact@v6
+        with:
+          name: reports
+          path: |
+            android/**/build/reports/
+            android/**/build/test-results/
+          if-no-files-found: ignore
