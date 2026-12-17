@@ -102,15 +102,62 @@ class CredentialStoreTest {
         assertEquals(CredentialStore.State.Lost, store().load())
     }
 
-    @Test fun keystoreErrorMeansRescan() {
+    private fun throwingKeys(e: () -> Throwable) = object : KeyProvider {
+        override fun get(): SecretKey? = throw e()
+        override fun getOrCreate(): SecretKey = throw e()
+        override fun delete() {}
+    }
+
+    @Test fun unrecoverableKeyMeansRescan() {
         store().save(payload)
-        val failing = object : KeyProvider {
-            override fun get(): SecretKey? = throw java.security.UnrecoverableKeyException("gone")
-            override fun getOrCreate(): SecretKey = throw java.security.UnrecoverableKeyException("gone")
-            override fun delete() {}
-        }
-        assertEquals(CredentialStore.State.Lost, CredentialStore(file, failing).load())
+        val s = CredentialStore(file, throwingKeys { java.security.UnrecoverableKeyException("gone") })
+        assertEquals(CredentialStore.State.Lost, s.load())
         assertFalse(file.exists())
+    }
+
+    @Test fun transientKeystoreErrorKeepsTheCredential() {
+        store().save(payload)
+        val before = file.readBytes()
+        for (e in listOf<() -> Throwable>(
+            { java.security.KeyStoreException("busy") },
+            { java.security.ProviderException("keystore daemon died") },
+        )) {
+            assertEquals(CredentialStore.State.Unavailable, CredentialStore(file, throwingKeys(e)).load())
+            assertArrayEquals(before, file.readBytes())
+        }
+        assertEquals(payload.cards, (store().load() as CredentialStore.State.Ready).payload.cards)   // still there
+    }
+
+    @Test fun ioErrorKeepsTheCredential() {
+        store().save(payload)
+        // A file that exists but can't be read: a directory in its place makes readBytes() fail.
+        val dirFile = tmp.root.resolve("as-dir")
+        dirFile.mkdir()
+        assertEquals(CredentialStore.State.Unavailable, CredentialStore(dirFile, keys).load())
+        assertTrue(dirFile.exists())
+        assertTrue(keys.key != null)
+    }
+
+    @Test fun markRejectedDoesNothingWhileUnavailable() {
+        store().save(payload)
+        val before = file.readBytes()
+        CredentialStore(file, throwingKeys { java.security.KeyStoreException("busy") }).markRejected()
+        assertArrayEquals(before, file.readBytes())
+        assertFalse((store().load() as CredentialStore.State.Ready).rejected)
+    }
+
+    @Test fun concurrentUseIsSafe() {
+        store().save(payload)
+        val s = store()
+        val threads = (1..8).map { i ->
+            Thread {
+                repeat(50) { if (i % 2 == 0) s.save(payload) else assertTrue(s.load() is CredentialStore.State.Ready) }
+            }
+        }
+        val errors = java.util.Collections.synchronizedList(mutableListOf<Throwable>())
+        threads.forEach { t -> t.setUncaughtExceptionHandler { _, e -> errors += e }; t.start() }
+        threads.forEach { it.join() }
+        assertTrue(errors.toString(), errors.isEmpty())
     }
 
     @Test fun clearRemovesFileAndKey() {

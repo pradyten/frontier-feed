@@ -28,6 +28,13 @@ class R2Exception(val status: Int, val operation: String) : IOException("R2 $ope
     val isAuth: Boolean get() = status == 401 || status == 403
 }
 
+/**
+ * A response body bigger than the client's cap. Not a network error: retrying won't help, so
+ * callers treat the object as unusable instead of retrying.
+ */
+class ResponseTooLargeException(val operation: String, val limitBytes: Long) :
+    IOException("R2 $operation response is over $limitBytes bytes")
+
 sealed interface GetResult {
     class Found(val body: ByteArray, val etag: String?) : GetResult
     data object NotModified : GetResult
@@ -41,7 +48,9 @@ class ListPage(val keys: List<String>, val nextContinuationToken: String?)
  * One client per bucket and token. Calls block; run them off the main thread.
  *
  * Requests are path-style (https://<account>.r2.cloudflarestorage.com/<bucket>/<key>), region
- * "auto". Network failures surface as IOException; HTTP errors as [R2Exception].
+ * "auto". Network failures surface as IOException; HTTP errors as [R2Exception]. A body over
+ * [maxBodyBytes] throws [ResponseTooLargeException] without reading the rest, so a corrupt or
+ * hostile object can't exhaust the phone's memory.
  */
 class R2Client(
     endpoint: String,
@@ -51,6 +60,7 @@ class R2Client(
     private val http: OkHttpClient,
     private val clock: () -> Instant = Instant::now,
     private val meter: OpsMeter = OpsMeter.NONE,
+    private val maxBodyBytes: Long = DEFAULT_MAX_BODY_BYTES,
 ) {
     private val base: HttpUrl = endpoint.trimEnd('/').toHttpUrl()
     private val signer = SigV4Signer(accessKeyId, secretAccessKey)
@@ -62,7 +72,7 @@ class R2Client(
             return when {
                 r.code == 304 -> GetResult.NotModified
                 r.code == 404 -> GetResult.NotFound
-                r.isSuccessful -> GetResult.Found(r.body.bytes(), r.header("ETag"))
+                r.isSuccessful -> GetResult.Found(readCapped(r, "get"), r.header("ETag"))
                 else -> throw R2Exception(r.code, "get")
             }
         }
@@ -92,8 +102,17 @@ class R2Client(
         }
         call("GET", "", q, emptyMap(), null, null, OpClass.A).use { r ->
             if (!r.isSuccessful) throw R2Exception(r.code, "list")
-            return ListXml.parse(r.body.string())
+            return ListXml.parse(readCapped(r, "list").decodeToString())
         }
+    }
+
+    private fun readCapped(r: Response, operation: String): ByteArray {
+        val body = r.body
+        if (body.contentLength() > maxBodyBytes) throw ResponseTooLargeException(operation, maxBodyBytes)
+        val source = body.source()
+        // request(n) reads until n bytes are buffered or the body ends; true means it is too big.
+        if (source.request(maxBodyBytes + 1)) throw ResponseTooLargeException(operation, maxBodyBytes)
+        return source.readByteArray()
     }
 
     private fun call(
@@ -117,6 +136,9 @@ class R2Client(
     }
 
     companion object {
+        /** Bundles are a few hundred KB (estimated); 8 MB leaves ample room. */
+        const val DEFAULT_MAX_BODY_BYTES: Long = 8L * 1024 * 1024
+
         /** The Host header OkHttp sends: host, plus ":port" when it isn't the scheme's default. */
         fun hostHeader(url: HttpUrl): String =
             if (url.port == HttpUrl.defaultPort(url.scheme)) url.host else "${url.host}:${url.port}"

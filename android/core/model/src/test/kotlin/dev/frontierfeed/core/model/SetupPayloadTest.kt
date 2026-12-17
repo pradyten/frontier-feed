@@ -64,6 +64,19 @@ class SetupPayloadTest {
         assertEquals(Problem.EXPIRED, problem(code(x = "\"2026-12-16\"")))
     }
 
+    @Test fun oversizedInputIsRefusedBeforeParsing() {
+        assertTrue(code().length < SetupPayload.MAX_LENGTH)
+        assertEquals(Problem.TOO_LONG, problem(code() + " ".repeat(SetupPayload.MAX_LENGTH)))
+        // Deeply nested junk is refused on length alone, never handed to the JSON parser.
+        assertEquals(Problem.TOO_LONG, problem("[".repeat(100_000)))
+    }
+
+    @Test fun unknownFieldsAreRefused() {
+        val extra = code().dropLast(1) + ""","debug":true}"""
+        assertEquals(Problem.UNKNOWN_FIELD, problem(extra))
+        assertEquals(Problem.UNKNOWN_FIELD, problem("""{"ff":1,"endpoint":"https://example.org"}"""))
+    }
+
     @Test fun toStringNeverShowsTheSecret() {
         val p = (SetupPayload.parse(code(), today) as ParseResult.Valid).payload
         assertFalse(p.toString().contains(secret))

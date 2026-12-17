@@ -88,12 +88,58 @@ class SyncEngineTest {
         routes["/ff-cards-dev/bundles/2026-12-16.json"] = { ok(TestBundles.bundle("2026-12-16", good = 2, bad = 1)) }
         routes["/ff-cards-dev/bundles/2026-12-17.json"] = { ok("{\"schema_version\":\"9\",\"run_date\":\"2026-12-17\",\"cards\":[]}") }
 
-        assertEquals(SyncOutcome.Synced(bundles = 3, cards = 5, skippedCards = 1, unusableBundles = 1), engine.run())
-        assertEquals(setOf("2026-12-15", "2026-12-16", "2026-12-17"), store.bundles.keys)
+        assertEquals(
+            SyncOutcome.Synced(bundles = 2, cards = 5, skippedCards = 1, unusableBundles = 0, deferredBundles = 1),
+            engine.run(),
+        )
+        assertEquals("the newer-version bundle isn't stored", setOf("2026-12-15", "2026-12-16"), store.bundles.keys)
         assertEquals(5, store.cardIds.size)
-        assertEquals("\"i1\"", store.etag)
+        assertEquals("1|\"i1\"", store.etag)
         assertEquals("synced", store.outcome)
         assertFalse("outside the 90-day window: never fetched", paths().any { "2026-08-01" in it })
+    }
+
+    @Test fun unusableBundleIsStoredAndNotRefetched() {
+        routes["/ff-cards-dev/index.json"] = { ok(TestBundles.index("2026-12-17" to 1), "\"i1\"") }
+        routes["/ff-cards-dev/bundles/2026-12-17.json"] = { ok("<html>not json</html>") }
+        assertEquals(SyncOutcome.Synced(1, 0, 0, 1), engine.run())
+        assertTrue(store.bundles.getValue("2026-12-17") is DecodedBundle.Unusable)
+    }
+
+    @Test fun deferredBundleIsFetchedAgainAfterAnAppUpdate() {
+        routes["/ff-cards-dev/index.json"] = { ok(TestBundles.index("2026-12-17" to 1), "\"i1\"") }
+        routes["/ff-cards-dev/bundles/2026-12-17.json"] = { ok("{\"schema_version\":\"9\",\"run_date\":\"2026-12-17\",\"cards\":[]}") }
+        engine.run()
+        assertTrue(store.bundles.isEmpty())
+        // An older app version stored a tag for schema 0: this app ignores it and re-reads the index.
+        store.etag = "0|\"i1\""
+        routes["/ff-cards-dev/bundles/2026-12-17.json"] = { ok(TestBundles.bundle("2026-12-17", good = 1)) }
+        seen.clear()
+        assertEquals(SyncOutcome.Synced(1, 1, 0, 0), engine.run())
+        assertNull("stale tag not sent", seen.first().headers["If-None-Match"])
+    }
+
+    @Test fun oversizedBundleIsUnusableNotRetried() {
+        val small = object : SyncCredentials {
+            override fun cardsClient(): R2Client = R2Client(
+                server.url("/").toString(), "ff-cards-dev", "00000000000000000000000000000fff", "0".repeat(64),
+                OkHttpClient(), { Instant.parse("2026-12-17T08:00:00Z") }, maxBodyBytes = 4096,
+            )
+            override fun markRejected() = Unit
+        }
+        routes["/ff-cards-dev/index.json"] = { ok(TestBundles.index("2026-12-17" to 1), "\"i1\"") }
+        routes["/ff-cards-dev/bundles/2026-12-17.json"] = { ok(" ".repeat(5000)) }
+        assertEquals(SyncOutcome.Synced(1, 0, 0, 1), SyncEngine(store, small, { today }, { 0L }).run())
+        assertEquals(DecodedBundle.Unusable("too-large"), store.bundles.getValue("2026-12-17"))
+    }
+
+    @Test fun unavailableCredentialRetries() {
+        val engine = SyncEngine(store, object : SyncCredentials {
+            override fun cardsClient(): R2Client? = throw CredentialUnavailableException()
+            override fun markRejected() = error("must not be called")
+        }, { today }, { 0L })
+        assertEquals(SyncOutcome.RetryLater("credential-unavailable"), engine.run())
+        assertTrue(paths().isEmpty())
     }
 
     @Test fun unchangedIndexIs304() {

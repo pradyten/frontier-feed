@@ -58,6 +58,7 @@ private fun StatusScreen(container: AppContainer, onSync: () -> Unit) {
             setUp = when (val s = container.credentials.load()) {
                 CredentialStore.State.None -> "Not set up yet"
                 CredentialStore.State.Lost -> "Storage access was lost: set up again"
+                CredentialStore.State.Unavailable -> "Storage access can't be read right now; it will retry"
                 is CredentialStore.State.Ready ->
                     if (s.rejected) "Storage refused the token: set up again" else "Set up (renew by ${s.payload.expires})"
             }

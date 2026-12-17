@@ -6,6 +6,7 @@ import dev.frontierfeed.core.data.DeviceId
 import dev.frontierfeed.core.data.FeedDatabase
 import dev.frontierfeed.core.data.KeystoreKeyProvider
 import dev.frontierfeed.core.r2.R2Client
+import dev.frontierfeed.core.sync.CredentialUnavailableException
 import dev.frontierfeed.core.sync.RoomOpsMeter
 import dev.frontierfeed.core.sync.RoomSyncStore
 import dev.frontierfeed.core.sync.SyncCredentials
@@ -28,7 +29,11 @@ class AppContainer(context: Context) {
 
     private val syncCredentials = object : SyncCredentials {
         override fun cardsClient(): R2Client? {
-            val s = credentials.load() as? CredentialStore.State.Ready ?: return null
+            val s = when (val state = credentials.load()) {
+                is CredentialStore.State.Ready -> state
+                CredentialStore.State.Unavailable -> throw CredentialUnavailableException()
+                CredentialStore.State.None, CredentialStore.State.Lost -> return null
+            }
             if (s.rejected) return null
             val c = s.payload.cards
             return R2Client(s.payload.endpoint, c.bucket, c.accessKeyId, c.secretAccessKey, http, meter = RoomOpsMeter(database.feedDao()))

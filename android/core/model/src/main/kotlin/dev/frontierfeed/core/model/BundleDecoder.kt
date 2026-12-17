@@ -15,8 +15,14 @@ sealed interface DecodedBundle {
     /** [skipped] counts cards that failed to decode or validate, or had an unknown schema version. */
     data class Ok(val runDate: String, val cards: List<ValidCard>, val skipped: Int) : DecodedBundle
 
-    /** The bundle as a whole couldn't be read: not JSON, wrong shape, or an unknown schema version. */
+    /** The bundle as a whole couldn't be read: not JSON or the wrong shape. Never refetched. */
     data class Unusable(val reason: String) : DecodedBundle
+
+    /**
+     * Written with a schema version this app doesn't know (a newer job). Not stored, so it is
+     * fetched again once an app update understands it.
+     */
+    data class UnsupportedVersion(val version: String) : DecodedBundle
 }
 
 /**
@@ -32,8 +38,9 @@ object BundleDecoder {
         } ?: return DecodedBundle.Unusable("not-json-object")
 
         val version = root.string("schema_version") ?: return DecodedBundle.Unusable("no-schema-version")
-        if (version != SUPPORTED_SCHEMA_VERSION) return DecodedBundle.Unusable("schema-version-$version")
+        if (version != SUPPORTED_SCHEMA_VERSION) return DecodedBundle.UnsupportedVersion(version)
         val runDate = root.string("run_date") ?: return DecodedBundle.Unusable("no-run-date")
+        if (!SchemaLimits.isDate(runDate)) return DecodedBundle.Unusable("bad-run-date")
         val cards = root["cards"] as? JsonArray ?: return DecodedBundle.Unusable("no-cards")
 
         val ok = mutableListOf<ValidCard>()

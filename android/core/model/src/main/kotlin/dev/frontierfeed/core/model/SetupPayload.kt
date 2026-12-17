@@ -58,6 +58,10 @@ class SetupPayload(
     companion object {
         const val VERSION = 1
 
+        /** Characters; a real code is about 300. */
+        const val MAX_LENGTH = 1024
+        private val KEYS = setOf("ff", "a", "c", "s", "x")
+
         private val ACCOUNT_ID = Regex("^[0-9a-f]{32}$")
         // S3/R2 bucket names: 3-63 lowercase letters, digits and hyphens, not starting/ending with '-'.
         private val BUCKET = Regex("^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$")
@@ -69,12 +73,16 @@ class SetupPayload(
 
         /** Parses and checks a set-up code. [today] is the phone's date, for the expiry check. */
         fun parse(text: String, today: LocalDate): ParseResult {
+            // A real code is about 300 bytes. Anything far bigger is refused before any parsing.
+            if (text.length > MAX_LENGTH) return ParseResult.Invalid(Problem.TOO_LONG)
             val root = try {
                 CardJson.parseToJsonElement(text.trim()) as? JsonObject
             } catch (_: SerializationException) {
                 null
             } ?: return ParseResult.Invalid(Problem.NOT_A_SETUP_CODE)
 
+            // Version 1 has exactly these fields; anything else means a different or newer code.
+            if (!KEYS.containsAll(root.keys)) return ParseResult.Invalid(Problem.UNKNOWN_FIELD)
             val ff = (root["ff"] as? JsonPrimitive)?.takeIf { !it.isString }?.content?.toIntOrNull()
                 ?: return ParseResult.Invalid(Problem.NOT_A_SETUP_CODE)
             if (ff != VERSION) return ParseResult.Invalid(Problem.UNSUPPORTED_VERSION)
@@ -112,7 +120,9 @@ class SetupPayload(
 
     /** Why a code was refused. The set-up screen turns these into plain messages. */
     enum class Problem {
+        TOO_LONG,
         NOT_A_SETUP_CODE,
+        UNKNOWN_FIELD,
         UNSUPPORTED_VERSION,
         BAD_ACCOUNT_ID,
         BAD_CARDS_TOKEN,

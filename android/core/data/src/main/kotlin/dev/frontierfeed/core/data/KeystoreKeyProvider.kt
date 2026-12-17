@@ -20,6 +20,8 @@ class KeystoreKeyProvider(private val alias: String = "ff-credentials-v1") : Key
 
     override fun get(): SecretKey? = store.getKey(alias, null) as? SecretKey
 
+    /** Synchronized so two callers (worker and UI) can't both create a key and lose one. */
+    @Synchronized
     override fun getOrCreate(): SecretKey = get() ?: KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE).run {
         init(
             KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
@@ -32,6 +34,7 @@ class KeystoreKeyProvider(private val alias: String = "ff-credentials-v1") : Key
         generateKey()
     }
 
+    @Synchronized
     override fun delete() {
         val s = store
         if (s.containsAlias(alias)) s.deleteEntry(alias)

@@ -38,7 +38,9 @@ jobs:
           python-version: "3.12"
       - name: SigV4 vectors are up to date
         run: |
-          pip install --quiet botocore
+          # Pinned so a botocore release can't change the vectors under an unrelated PR; bump
+          # it on purpose (latest on PyPI at 2026-12-17) and re-run scripts/sigv4_vectors.py.
+          pip install --quiet "botocore==1.45.3"
           python scripts/sigv4_vectors.py --check
 
       - uses: actions/setup-java@v6

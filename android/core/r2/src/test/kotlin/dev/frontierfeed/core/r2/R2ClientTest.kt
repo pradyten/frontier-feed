@@ -8,6 +8,7 @@ import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -54,6 +55,20 @@ class R2ClientTest {
         assertEquals("/ff-cards/index.json", req.target)
         assertSignatureValid(req)
         assertEquals(listOf(OpClass.B), ops)
+    }
+
+    private fun capped(max: Long) = R2Client(server.url("/").toString(), "ff-cards", keyId, secret, OkHttpClient(), { now }, maxBodyBytes = max)
+
+    @Test fun bodyAtTheCapIsRead() {
+        server.enqueue(MockResponse.Builder().code(200).body("x".repeat(100)).build())
+        assertEquals(100, (capped(100).get("b.json") as GetResult.Found).body.size)
+    }
+
+    @Test fun oversizedBodyIsRefused() {
+        server.enqueue(MockResponse.Builder().code(200).body("x".repeat(101)).build())   // Content-Length known
+        assertThrows(ResponseTooLargeException::class.java) { capped(100).get("b.json") }
+        server.enqueue(MockResponse.Builder().code(200).chunkedBody("x".repeat(101), 10).build())   // length unknown
+        assertThrows(ResponseTooLargeException::class.java) { capped(100).get("b.json") }
     }
 
     @Test fun getIfNoneMatchIsSignedAndGives304() {

@@ -5,9 +5,11 @@ import dev.frontierfeed.core.model.BundleIndex
 import dev.frontierfeed.core.model.BundleRef
 import dev.frontierfeed.core.model.CardJson
 import dev.frontierfeed.core.model.DecodedBundle
+import dev.frontierfeed.core.model.SUPPORTED_SCHEMA_VERSION
 import dev.frontierfeed.core.r2.GetResult
 import dev.frontierfeed.core.r2.R2Client
 import dev.frontierfeed.core.r2.R2Exception
+import dev.frontierfeed.core.r2.ResponseTooLargeException
 import kotlinx.serialization.SerializationException
 import java.io.IOException
 import java.time.LocalDate
@@ -24,9 +26,15 @@ interface SyncStore {
     fun recordOutcome(outcome: String, atMillis: Long)
 }
 
+/** The stored credential exists but couldn't be read just now (e.g. a Keystore hiccup). */
+class CredentialUnavailableException : Exception("credential unavailable")
+
 /** Access to the cards bucket from the stored set-up code. */
 interface SyncCredentials {
-    /** A client for the cards bucket, or null when not set up, lost, or rejected by R2. */
+    /**
+     * A client for the cards bucket, or null when not set up, lost, or rejected by R2.
+     * @throws CredentialUnavailableException when it may be readable later: the sync retries.
+     */
     fun cardsClient(): R2Client?
     /** R2 answered 401/403: stop syncing until the reader re-scans. */
     fun markRejected()
@@ -37,7 +45,14 @@ sealed interface SyncOutcome {
 
     data object NotSetUp : SyncOutcome { override val code = "not-set-up" }
     data object UpToDate : SyncOutcome { override val code = "up-to-date" }
-    data class Synced(val bundles: Int, val cards: Int, val skippedCards: Int, val unusableBundles: Int) : SyncOutcome {
+    /** [deferredBundles]: written for a newer app (unknown schema version); fetched again after an update. */
+    data class Synced(
+        val bundles: Int,
+        val cards: Int,
+        val skippedCards: Int,
+        val unusableBundles: Int,
+        val deferredBundles: Int = 0,
+    ) : SyncOutcome {
         override val code = "synced"
     }
     data object Rejected : SyncOutcome { override val code = "rejected" }
@@ -74,7 +89,11 @@ class SyncEngine(
     }
 
     private fun sync(): SyncOutcome {
-        val client = credentials.cardsClient() ?: return SyncOutcome.NotSetUp
+        val client = try {
+            credentials.cardsClient()
+        } catch (_: CredentialUnavailableException) {
+            return SyncOutcome.RetryLater("credential-unavailable")
+        } ?: return SyncOutcome.NotSetUp
         return try {
             syncWith(client)
         } catch (e: R2Exception) {
@@ -90,7 +109,12 @@ class SyncEngine(
     }
 
     private fun syncWith(client: R2Client): SyncOutcome {
-        val (indexBytes, etag) = when (val r = client.get(INDEX_KEY, store.indexEtag())) {
+        val indexResult = try {
+            client.get(INDEX_KEY, storedEtag())
+        } catch (_: ResponseTooLargeException) {
+            return SyncOutcome.IndexUnreadable
+        }
+        val (indexBytes, etag) = when (val r = indexResult) {
             GetResult.NotModified -> return SyncOutcome.UpToDate
             GetResult.NotFound -> return SyncOutcome.UpToDate   // nothing published yet
             is GetResult.Found -> r.body to r.etag
@@ -114,21 +138,42 @@ class SyncEngine(
         var cards = 0
         var skipped = 0
         var unusable = 0
+        var deferred = 0
         for (ref in wanted) {
-            val body = when (val r = client.get(ref.key)) {
-                is GetResult.Found -> r.body
-                else -> continue   // gone since the index was written (retention); not an error
+            val decoded = try {
+                when (val r = client.get(ref.key)) {
+                    is GetResult.Found -> BundleDecoder.decode(r.body)
+                    else -> continue   // gone since the index was written (retention); not an error
+                }
+            } catch (_: ResponseTooLargeException) {
+                DecodedBundle.Unusable("too-large")
             }
-            val decoded = BundleDecoder.decode(body)
+            if (decoded is DecodedBundle.UnsupportedVersion) {
+                deferred++   // not stored: an app update can read it later
+                continue
+            }
             store.storeBundle(ref, decoded, nowMillis())
             bundles++
             when (decoded) {
                 is DecodedBundle.Ok -> { cards += decoded.cards.size; skipped += decoded.skipped }
                 is DecodedBundle.Unusable -> unusable++
+                is DecodedBundle.UnsupportedVersion -> Unit
             }
         }
-        store.setIndexEtag(etag)
-        return if (bundles == 0) SyncOutcome.UpToDate else SyncOutcome.Synced(bundles, cards, skipped, unusable)
+        store.setIndexEtag(etag?.let { "$SUPPORTED_SCHEMA_VERSION|$it" })
+        return if (bundles == 0 && deferred == 0) SyncOutcome.UpToDate
+        else SyncOutcome.Synced(bundles, cards, skipped, unusable, deferred)
+    }
+
+    /**
+     * The stored index ETag is tagged with the schema version this app reads. After an app update
+     * that reads a newer version, the tag differs, so the index is fetched again in full and
+     * bundles deferred for their version are picked up.
+     */
+    private fun storedEtag(): String? {
+        val tagged = store.indexEtag() ?: return null
+        val prefix = "$SUPPORTED_SCHEMA_VERSION|"
+        return if (tagged.startsWith(prefix)) tagged.removePrefix(prefix) else null
     }
 
     private fun parseDate(s: String): LocalDate? = try {
