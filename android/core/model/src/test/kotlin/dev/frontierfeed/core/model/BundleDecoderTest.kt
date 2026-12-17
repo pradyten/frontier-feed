@@ -92,12 +92,15 @@ class BundleDecoderTest {
             else -> error("bad path")
         }
 
+    /** Skipped count for a bundle holding only [card]: 0 if it is kept, 1 if it is refused. */
+    private fun alone(card: JsonElement) = (BundleDecoder.decode(bundleOf(card)) as DecodedBundle.Ok).skipped
+
     private fun s(n: Int, prefix: String = "") = JsonPrimitive(prefix + "x".repeat(n - prefix.length))
 
     /** At the limit the card is kept; one code point over, it is skipped. */
     private fun limit(path: List<Any>, max: Int, prefix: String = "") {
-        assertEquals("$path at $max", 0, skippedFor(edit(goodCard, path, s(max, prefix))))
-        assertEquals("$path at ${max + 1}", 1, skippedFor(edit(goodCard, path, s(max + 1, prefix))))
+        assertEquals("$path at $max", 0, alone(edit(goodCard, path, s(max, prefix))))
+        assertEquals("$path at ${max + 1}", 1, alone(edit(goodCard, path, s(max + 1, prefix))))
     }
 
     @Test fun textLimits() {
@@ -119,14 +122,14 @@ class BundleDecoderTest {
 
     @Test fun figureCaptionLimit() {
         val withFigure = goodCard.with("figure", JsonObject(mapOf("url" to JsonPrimitive("https://example.org/f.png"), "caption" to s(600))))
-        assertEquals(0, skippedFor(withFigure))
-        assertEquals(1, skippedFor(edit(withFigure, listOf("figure", "caption"), s(601))))
+        assertEquals(0, alone(withFigure))
+        assertEquals(1, alone(edit(withFigure, listOf("figure", "caption"), s(601))))
     }
 
     @Test fun lengthsCountCodePointsNotUtf16Units() {
         // 600 emoji are 1200 UTF-16 units but 600 code points: within the 600 limit.
         val emoji = JsonPrimitive("\uD83D\uDE00".repeat(600))
-        assertEquals(0, skippedFor(edit(goodCard, listOf("slides", 1, "sentences", 0, "text"), emoji)))
+        assertEquals(0, alone(edit(goodCard, listOf("slides", 1, "sentences", 0, "text"), emoji)))
     }
 
     @Test fun emptyRequiredText() {
