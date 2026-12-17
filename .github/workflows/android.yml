@@ -1,0 +1,86 @@
+# Android app: build, unit tests and lint on every PR and push to main that touches the app, the
+# card schema or this workflow. No secrets: the app's storage credential is scanned on the phone
+# and never exists in the repo or in CI.
+name: Android
+
+on:
+  pull_request:
+    paths:
+      - "android/**"
+      - "schemas/**"
+      - "scripts/sigv4_vectors.py"
+      - ".github/workflows/android.yml"
+  push:
+    branches: [main]
+    paths:
+      - "android/**"
+      - "schemas/**"
+      - "scripts/sigv4_vectors.py"
+      - ".github/workflows/android.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      # The signer's test vectors must match what botocore produces today.
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: SigV4 vectors are up to date
+        run: |
+          # Pinned so a botocore release can't change the vectors under an unrelated PR; bump
+          # it on purpose (latest on PyPI at 2026-12-17) and re-run scripts/sigv4_vectors.py.
+          pip install --quiet "botocore==1.45.3"
+          python scripts/sigv4_vectors.py --check
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      # Validates the Gradle wrapper and caches dependencies. The "basic" cache provider is MIT;
+      # the default "enhanced" one uses a proprietary library.
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-provider: basic
+
+      - name: Build, unit tests, lint
+        working-directory: android
+        run: ./gradlew --continue :core:model:test :core:r2:test testDebugUnitTest assembleDebug lintDebug
+
+      - name: Room schema is committed
+        run: |
+          git add -N android/core/data/schemas
+          git diff --exit-code --stat -- android/core/data/schemas || {
+            echo "::error::Room schema changed: commit android/core/data/schemas (artifact room-schema)"
+            # table layout only, no data: printed so it can be copied from the log too
+            for f in $(find android/core/data/schemas -name '*.json'); do echo "== $f"; cat "$f"; echo; echo "== end"; done
+            exit 1; }
+
+      - name: Upload Room schema
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: room-schema
+          path: android/core/data/schemas
+          if-no-files-found: ignore
+
+      - name: Upload test and lint reports
+        if: failure()
+        uses: actions/upload-artifact@v6
+        with:
+          name: reports
+          path: |
+            android/**/build/reports/
+            android/**/build/test-results/
+          if-no-files-found: ignore
