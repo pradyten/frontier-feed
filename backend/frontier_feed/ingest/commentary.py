@@ -22,7 +22,9 @@ Facts this adapter relies on (measured with the OpenAlex API, 17 Dec 2026):
 
 Filters used (help.openalex.org, via Context7, 17 Dec 2026): `primary_location.source.id`,
 `type`, `from_publication_date`, `to_publication_date`, `cited_by` (works a given work cites),
-and `select`. List calls cost $0.10 per 1,000; a night makes one per source plus one per item.
+and `select`; the Crossref fallback dates its DOIs with `doi:a|b|...` (an OR filter, already used
+by openalex.topics_for_arxiv). List calls cost $0.10 per 1,000; a night makes one per source plus
+one per item (two for an item that falls back to Crossref).
 """
 
 from __future__ import annotations
@@ -49,9 +51,10 @@ def _ref(doi: str) -> tuple[str, str]:
 
 
 def companion_refs(cited: list[dict], item_date: date | None, own: str | None, max_age_days: int,
-                   max_refs: int) -> list[tuple[str, str]]:
-    """The commentary's companion paper(s): references published at most `max_age_days` before
-    the commentary (or after it: a companion can be dated later), newest first."""
+                   max_refs: int = 1) -> list[tuple[str, str]]:
+    """The commentary's companion paper: its newest reference published at most `max_age_days`
+    before the commentary (or after it: a companion can be dated later). `max_refs` > 1 takes the
+    next newest too (newest first); config keeps it at 1 (decision 2026-12-17)."""
     picks = []
     for w in cited:
         doi, pub = _doi(w), w.get("publication_date")
@@ -70,12 +73,32 @@ def companion_refs(cited: list[dict], item_date: date | None, own: str | None, m
     return out[:max_refs]
 
 
+def _crossref_companion(oa, http: Http, own: str, published: date | None, max_age: int,
+                        max_refs: int) -> list[tuple[str, str]]:
+    """The companion from Crossref's reference list, under the same age rule: Crossref gives DOIs
+    without dates, so their publication dates come from one OpenAlex list call (`doi:a|b|...`).
+    A reference OpenAlex doesn't know has no date and can't pass the age rule, so it's skipped."""
+    from .crossref import reference_dois
+    from .openalex import MAX_OR
+    dois = list(dict.fromkeys(d for d in (norm_doi(x) for x in reference_dois(http, own)) if d != own))
+    if not dois:
+        return []
+    dated = []
+    for i in range(0, len(dois), MAX_OR):
+        chunk = dois[i:i + MAX_OR]
+        dated += oa._get("/works", filter="doi:" + "|".join(chunk), select="id,doi,publication_date",
+                         per_page=MAX_OR).get("results", [])
+        oa.list_calls += 1
+    return companion_refs(dated, published, own, max_age, max_refs)
+
+
 def items(oa, http: Http, spec: dict, day_from: date, day_to: date, defaults: dict, stats) -> list:
     """FeedItems for one `openalex_commentary` source. `oa` is an OpenAlex client."""
     from .feeds import FeedItem, SourceUnreadable
     look = int(spec.get("lookback_days", defaults.get("lookback_days", 21)))
     max_age = int(spec.get("companion_max_age_days", defaults.get("companion_max_age_days", 120)))
-    max_refs = int(spec.get("max_refs", 3))
+    # the companion is the newest reference (decision 2026-12-17), so one ref unless config says more
+    max_refs = int(spec.get("max_refs", 1))
     filt = (f"primary_location.source.id:{spec['openalex_source']},type:{spec.get('work_type', 'other')},"
             f"from_publication_date:{day_from - timedelta(days=look)},to_publication_date:{day_to}")
     try:
@@ -94,7 +117,10 @@ def items(oa, http: Http, spec: dict, day_from: date, day_to: date, defaults: di
         pub = w.get("publication_date")
         it = FeedItem(spec["name"], spec["tier"], f"https://doi.org/{own}",
                       date.fromisoformat(pub) if pub else None)
-        if w.get("referenced_works_count"):
+        # Crossref only when OpenAlex has no references for it (yet) or its call failed; references
+        # that exist but are all too old mean no recent companion, and Crossref wouldn't change that
+        need_crossref = not w.get("referenced_works_count")
+        if not need_crossref:
             try:
                 cited = oa._get("/works", filter=f"cited_by:{w['id'].rsplit('/', 1)[-1]}",
                                 select="id,doi,publication_date", per_page=100).get("results", [])
@@ -102,11 +128,10 @@ def items(oa, http: Http, spec: dict, day_from: date, day_to: date, defaults: di
                 it.refs = companion_refs(cited, it.published, own, max_age, max_refs)
             except HttpError as e:
                 stats[f"page_fetch_failed:{spec['name']}:{describe(e)}"] += 1
-        if not it.refs and spec.get("crossref_fallback", True):
-            # OpenAlex has no references for it (yet): Crossref's list, in citation order
-            from .crossref import reference_dois
+                need_crossref = True
+        if need_crossref and spec.get("crossref_fallback", True):
             try:
-                it.refs = [_ref(norm_doi(d)) for d in reference_dois(http, own) if norm_doi(d) != own][:max_refs]
+                it.refs = _crossref_companion(oa, http, own, it.published, max_age, max_refs)
                 if it.refs:
                     stats[f"crossref_fallback:{spec['name']}"] += 1
             except HttpError as e:

@@ -17,7 +17,7 @@ import re
 from collections import Counter
 from dataclasses import dataclass, field
 from datetime import date
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import unquote, urljoin, urlsplit
 
 import feedparser
 from bs4 import BeautifulSoup
@@ -101,16 +101,22 @@ def _entry_html(e) -> str:
     return "\n".join(parts)
 
 
-def rss_items(http: Http, spec: dict, day_from: date, day_to: date) -> list[FeedItem]:
-    """Items of one RSS/Atom source dated inside the window, paging back as configured."""
+def rss_items(http: Http, spec: dict, day_from: date, day_to: date, refuse=None) -> list[FeedItem]:
+    """Items of one RSS/Atom source dated inside the window, paging back as configured.
+    `refuse(url)`: URLs the job never loads (a feed on a refused host is a source error)."""
     items: list[FeedItem] = []
     urls = spec["urls"] if "urls" in spec else [spec["url"]]
     failed: list[str] = []
     for base in urls:
         for page in range(1, spec.get("max_pages", 1) + 1):
             url = base if page == 1 else _page_url(base, page, spec.get("paging", "paged"))
+            if refuse and refuse(url):
+                log.warning("feed %s: a host the job never loads", spec["name"])
+                if page == 1:
+                    failed.append("no_fetch_host")
+                break
             try:
-                feed = feedparser.parse(http.get(url))
+                feed = feedparser.parse(http.get(url, **({"refuse": refuse} if refuse else {})))
             except HttpError as e:
                 log.warning("feed %s failed: %s", spec["name"], describe(e))
                 if page == 1:
@@ -158,16 +164,37 @@ def _own_doi(url: str) -> str | None:
     return refs[0][1] if refs and refs[0][0] == "doi" else None
 
 
-def _no_fetch(url: str, hosts: list[str]) -> bool:
-    host = urlsplit(url).netloc.lower()
-    return any(host == h or host.endswith("." + h) for h in hosts)
+DOI_HOSTS = ("doi.org", "dx.doi.org")
+
+
+def no_fetch(defaults: dict | None):
+    """`refuse(url) -> bool` from config `curated`: a host in `no_fetch_hosts` (or a subdomain), or
+    a doi.org link whose DOI starts with a `no_fetch_doi_prefixes` entry (10.1038/ resolves to
+    nature.com). None when nothing is refused."""
+    hosts = [h.lower() for h in (defaults or {}).get("no_fetch_hosts", [])]
+    prefixes = [p.lower() for p in (defaults or {}).get("no_fetch_doi_prefixes", [])]
+    if not hosts and not prefixes:
+        return None
+
+    def refuse(url: str) -> bool:
+        u = urlsplit(url)
+        host = (u.hostname or "").lower()
+        if any(host == h or host.endswith("." + h) for h in hosts):
+            return True
+        path = unquote(u.path).lstrip("/").lower()
+        return host in DOI_HOSTS and any(path.startswith(p) for p in prefixes)
+    return refuse
 
 
 def resolve_links(http: Http, items: list[FeedItem], spec: dict, stats: Counter | None = None,
-                  no_fetch_hosts: list[str] | None = None) -> None:
+                  no_fetch_hosts: list[str] | None = None, refuse=None) -> None:
     """Fetch the article page (or the Crossref reference list, `links_via: crossref_refs`) for
-    items whose feed entry had no paper links. Failures are counted per source and error class."""
+    items whose feed entry had no paper links. Failures are counted per source and error class.
+    `refuse(url)` (see `no_fetch`) names pages never loaded, including after a redirect;
+    `no_fetch_hosts` is the older host-only form."""
     stats = stats if stats is not None else Counter()
+    if refuse is None and no_fetch_hosts:
+        refuse = no_fetch({"no_fetch_hosts": no_fetch_hosts})
     if spec.get("item_is_paper"):
         return
     for it in items:
@@ -180,12 +207,15 @@ def resolve_links(http: Http, items: list[FeedItem], spec: dict, stats: Counter 
                 it.refs = [("doi", d) for d in reference_dois(http, own)
                            if d != norm_doi(own)][: spec.get("max_refs", 5)]
             continue
-        if _no_fetch(it.url, no_fetch_hosts or []):
+        if refuse and refuse(it.url):
             stats[f"page_fetch_skipped:{spec['name']}"] += 1     # a host the job never loads
             continue
         try:
-            html = http.get(it.url)
+            html = http.get(it.url, **({"refuse": refuse} if refuse else {}))
         except HttpError as e:
+            if e.kind == "refused":                              # redirected to a refused host
+                stats[f"page_fetch_skipped:{spec['name']}"] += 1
+                continue
             stats[f"page_fetch_failed:{spec['name']}:{describe(e)}"] += 1
             log.warning("page fetch failed (%s): %s", spec["name"], describe(e))
             continue
@@ -220,8 +250,9 @@ def collect(http: Http, specs: list[dict], day_from: date, day_to: date,
                     oa = OpenAlex(http)
                 items = commentary.items(oa, http, spec, day_from, day_to, defaults or {}, stats)
             elif spec["kind"] == "rss":
-                items = rss_items(http, spec, day_from, day_to)
-                resolve_links(http, items, spec, stats, (defaults or {}).get("no_fetch_hosts", []))
+                refuse = no_fetch(defaults)
+                items = rss_items(http, spec, day_from, day_to, refuse)
+                resolve_links(http, items, spec, stats, refuse=refuse)
             else:
                 raise SourceUnreadable(f"unknown_kind_{spec['kind']}")
             for it in items:

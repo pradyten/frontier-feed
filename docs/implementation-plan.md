@@ -246,10 +246,15 @@ logging helper refuses free text from card, profile or gesture objects (tested).
     `type:other`, publication dates from `curated.lookback_days` (21) before the window to its end
     (OpenAlex can date a piece to its issue and indexes a day or more late), and the journal's DOI
     prefix. Then one `cited_by:<W id>` call per item: the companion paper is the newest reference
-    no older than `curated.companion_max_age_days` (120). An item with no OpenAlex references takes
-    Crossref's reference list. The item URL is its doi.org link. `curated.no_fetch_hosts`
-    (nature.com) is never fetched by the article-page path either. This replaces the
-    `nature_archive` HTML adapter (#74), which is removed.
+    no older than `curated.companion_max_age_days` (120); one ref per item (`max_refs: 1`). Only
+    when OpenAlex lists no references for the item (`referenced_works_count` 0) or the `cited_by`
+    call fails does it fall back to Crossref's reference list, dated with one OpenAlex `doi:a|b|...`
+    call and held to the same newest-within-120-days rule. References that exist but are all too old
+    mean no companion, with no fallback. The item URL is its doi.org link. `curated.no_fetch_hosts`
+    (nature.com) and doi.org links under `curated.no_fetch_doi_prefixes` (10.1038/) are never
+    fetched: not as feed URLs, article pages, or redirect targets (`Http.request(refuse=...)`
+    follows redirects by hand and checks each one). This replaces the `nature_archive` HTML adapter
+    (#74), which is removed.
   - A source that can't be read is an error, not a quiet week (first Dev run, 17 Dec): a first
     request that fails, an RSS URL that answers with a non-feed page, an OpenAlex call that fails.
     Each is counted as `source_error:<name>:<why>`; refused article pages as
@@ -260,7 +265,12 @@ logging helper refuses free text from card, profile or gesture objects (tested).
     nights in a row with no usable items (`curated/source_health.json` in the job bucket). Silent
     means no items, or items of which none linked a paper while fetches failed. At
     `zero_alert_nights` (per source, default `curated.zero_alert_nights`) it opens a
-    "Curated source silent: <name>" alert; items coming back close it.
+    "Curated source silent: <name>" alert; items coming back close it (only a streak that had
+    reached the limit closes the alert). Counted once per night, except that a night counted
+    silent turns healthy if a later run that night gets items. A night where the curated lane
+    failed (`curated_failed:*`) or a source has no `feed_items:<name>` count is not measured and
+    leaves the streak unchanged. OpenAlex N&V sources alert after 10 (NM) and 14 (NMI) nights: the
+    21-day look-back already absorbs their quiet spells.
   - An item never counts its own id as a paper ref (`extract_refs` drops the page's own DOI or
     arXiv id; the Crossref path drops the item's own DOI). Matters for Nature Medicine and Nature
     Machine Intelligence N&V, whose own DOIs look like article DOIs (s41591, s42256).

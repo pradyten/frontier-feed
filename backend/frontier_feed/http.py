@@ -133,8 +133,13 @@ class Http:
     # ---- request -----------------------------------------------------------------------------
     def request(self, method: str, url: str, *, params: dict | None = None, json_body=None,
                 headers: dict | None = None, cache: bool = True, expect_json: bool = False,
-                give_up_at: float | None = None):
-        """Returns text (or parsed JSON when expect_json). Raises HttpError on final failure."""
+                give_up_at: float | None = None, refuse=None):
+        """Returns text (or parsed JSON when expect_json). Raises HttpError on final failure.
+        `refuse(url) -> bool`: URLs never loaded. Checked on the URL and on every redirect before
+        it's followed, so a link that redirects to a refused host is never loaded (HttpError with
+        kind `refused`)."""
+        if refuse and refuse(url):
+            raise HttpError(f"refused: {where(url)}", host=urlsplit(url).netloc, kind="refused")
         cpath = self._cache_path(method, url, params, json_body) if cache else None
         if cpath and cpath.exists():
             self.cache_hits[urlsplit(url).netloc] += 1
@@ -149,7 +154,7 @@ class Http:
         for attempt in range(pol.max_retries + 1):
             self._wait(host)
             try:
-                r = self._client.request(method, url, params=params, json=json_body, headers=headers)
+                r = self._send(method, url, params, json_body, headers, refuse)
             except httpx.HTTPError as e:
                 status, kind = None, type(e).__name__
                 r = None
@@ -181,6 +186,23 @@ class Http:
             delay = min(max(delay * 2, wait), pol.backoff_max_s)
         err = f"HTTP {status}" if status else kind
         raise HttpError(f"{err}: {where(url)}", status=status, host=host, kind=kind)
+
+    MAX_REDIRECTS = 10
+
+    def _send(self, method, url, params, json_body, headers, refuse):
+        if not refuse:
+            return self._client.request(method, url, params=params, json=json_body, headers=headers)
+        # follow redirects by hand, checking each target before it's requested
+        r = self._client.request(method, url, params=params, json=json_body, headers=headers,
+                                 follow_redirects=False)
+        for _ in range(self.MAX_REDIRECTS):
+            if not (r.is_redirect and r.next_request is not None):
+                return r
+            nxt = str(r.next_request.url)
+            if refuse(nxt):
+                raise HttpError(f"refused redirect: {where(nxt)}", host=urlsplit(nxt).netloc, kind="refused")
+            r = self._client.send(r.next_request, follow_redirects=False)
+        raise httpx.TooManyRedirects("too many redirects", request=r.request)
 
     def get(self, url: str, **kw):
         return self.request("GET", url, **kw)

@@ -44,7 +44,7 @@ def test_health_sources_configured():
         s = by_name[name]
         assert (s["tier"], s["kind"], s["openalex_source"], s["doi_prefix"]) == \
             (tier, "openalex_commentary", source, prefix)
-        assert s.get("enabled", True) and s["work_type"] == "other" and s["max_refs"] == 3
+        assert s.get("enabled", True) and s["work_type"] == "other" and s["max_refs"] == 1   # newest reference only (decision 2026-12-17)
 
 
 def test_held_and_rejected_sources_absent():

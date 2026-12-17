@@ -104,8 +104,11 @@ def _silent_tonight(name: str, stats: Counter) -> tuple[bool, list[str]]:
 def source_health(storage, cfg: dict, night: str, stats: Counter, alert=None, clear=None) -> list[str]:
     """Count, per enabled curated source, the nights in a row it gave nothing usable, and alert
     once a source reaches its limit (`zero_alert_nights` on the source, else
-    `curated.zero_alert_nights`). A source that gives items again has its alert closed. Counted
-    once per night, so a stage that runs ingestion twice doesn't double-count. Returns the
+    `curated.zero_alert_nights`). A source that gives items again has its alert closed (only if
+    its streak had reached the limit, so no alert was open otherwise). Counted once per night, so
+    a stage that runs ingestion twice doesn't double-count; but a night first counted silent
+    becomes healthy if a later run that night gets items. A source not measured tonight (the
+    curated lane failed, or no `feed_items:<name>` count) isn't counted either way. Returns the
     titles of the alerts opened or kept open."""
     from . import alerts
     alert = alert or alerts.open_issue
@@ -113,21 +116,28 @@ def source_health(storage, cfg: dict, night: str, stats: Counter, alert=None, cl
     state, etag = storage.get_json("job", HEALTH_KEY)
     state = state or {}
     default = int(cfg["curated"]["zero_alert_nights"])
+    lane_failed = any(k.startswith("curated_failed:") for k in stats)
     titles = []
     for spec in feeds.enabled(cfg["sources"]):
         name = spec["name"]
         row = state.setdefault(name, {"zero_nights": 0, "last_night": None, "last_items_night": None})
+        if lane_failed or f"feed_items:{name}" not in stats:
+            continue                             # not measured tonight: neither silent nor healthy
         silent, errs = _silent_tonight(name, stats)
         title = f"{SILENT}: {name}"
-        if row["last_night"] != night:
+        limit = int(spec.get("zero_alert_nights", default))
+        counted_silent = row["last_night"] == night and row["last_items_night"] != night
+        if row["last_night"] != night or (counted_silent and not silent):
+            prev = row["zero_nights"]
             row["last_night"] = night
             if silent:
                 row["zero_nights"] += 1
             else:
+                # healthy tonight (a night counted silent earlier tonight is taken back)
                 row["zero_nights"] = 0
                 row["last_items_night"] = night
-                clear(title, f"Night {night}: {name} gave items again.")
-        limit = int(spec.get("zero_alert_nights", default))
+                if prev >= limit:
+                    clear(title, f"Night {night}: {name} gave items again.")
         if silent and row["zero_nights"] >= limit:
             why = ("errors tonight: " + ", ".join(errs)) if errs else "no errors: the source answered with no items"
             alert(title, f"Night {night}: curated source `{name}` has given no usable items for "
