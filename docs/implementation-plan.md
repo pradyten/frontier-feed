@@ -1211,6 +1211,19 @@ blocked from the cloud workspace).
 - **Spend guard.** Before each batch: measured spend + batches still running + this batch's
   estimate must stay under $9.5 (and the month under $30); at $5 the run prints the note to post.
   The Anthropic client is the night's batch-only client.
+- **No batch is paid twice.** Before each `batches.create`, a "submitting" marker (fingerprint of
+  the custom_ids, request count, time) goes into the state file and its estimate is booked as
+  pending. After an interrupt, the next run matches the marker against `batches.list` by creation
+  time and request count, using the first custom_id when several match. If that can't settle it,
+  the run refuses with Console instructions, and the estimate keeps counting against the stop.
+- **The hard stop doesn't rest on one estimate.** Batches hold at most 3,000 requests. After a
+  kind's first batch, its estimates use the measured cost per request × 1.15. Within $1.5 of the
+  stop, a batch's worst case (every request at `max_tokens`) must fit too.
+- **Sonnet runs without up-front thinking** (`thinking: between_tools`, the lowest setting Sonnet
+  5.5 accepts) and with `max_tokens` 128. Sonnet runs only through the plan's gate (every Haiku
+  AUC CI includes 0.5) or `--force-sonnet`.
+- **Source type can't stand in for the label.** Negatives match the positives' mix of arXiv,
+  journal and preprint, and judge AUC is also reported within each type.
 - **OpenReview needs a login even for public notes** (docs.openreview.net), so the run reads
   `OPENREVIEW_USERNAME` / `OPENREVIEW_PASSWORD`. Without them, or if reviews aren't public, the
   judge uses curated picks only (the approved fallback).

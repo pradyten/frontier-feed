@@ -47,7 +47,7 @@ def render(t: dict, s5: dict, cfg: dict, spend) -> str:
               f">= {an['stable_jaccard']}.", ""]
         groups = sorted({r["group"] for r in bu})
         sigs = sorted({r["signal"] for r in bu}, key=lambda s: ["cites", "influential", "commentary", "reuse",
-                                                                 "accepted", "any", "any_no_commentary"].index(s))
+                                                                 "accepted", "any", "any_no_commentary", "any_no_accepted"].index(s))
         L += ["### Age at which each signal becomes visible (days; – = never by 150)", "",
               "| Field | " + " | ".join(sigs) + " |", "|---|" + "---|" * len(sigs)]
         for g in groups:
@@ -58,13 +58,14 @@ def render(t: dict, s5: dict, cfg: dict, spend) -> str:
             L.append(f"| {g} | " + " | ".join(row) + " |")
         L.append("")
         for g in groups:
-            L += [f"### {g}", "", "| Signal | Age | Fired | Lift [CI] | AUC [CI] | Lift, post-age citations only | "
+            L += [f"### {g}", "", "| Signal | Age | Fired / picked | Lift [CI] | AUC [CI] | Lift, post-age citations only | "
                   "Lift vs any outcome / without O2 | Jaccard next wk | tau next wk |",
                   "|---|---|---|---|---|---|---|---|---|"]
             for r in bu:
-                if r["group"] != g or r["signal"] not in ("cites", "influential", "commentary", "reuse", "any", "any_no_commentary"):
+                if r["group"] != g or r["signal"] not in ("cites", "influential", "commentary", "reuse", "any",
+                                                          "any_no_commentary", "any_no_accepted"):
                     continue
-                L.append(f"| {r['signal']} | {r['age']} | {r['fired']}/{r['n']} | {f(r['lift'])} {ci(r['lift_lo'], r['lift_hi'])} | "
+                L.append(f"| {r['signal']} | {r['age']} | {r['fired']}/{r['n']} / {r.get('picked', '–')} | {f(r['lift'])} {ci(r['lift_lo'], r['lift_hi'])} | "
                          f"{f(r['auc'])} {ci(r['auc_lo'], r['auc_hi'])} | {f(r['lift_post'])} | "
                          f"{f(r['lift_any'])} / {f(r['lift_any_no_o2'])} | {f(r['jaccard_next'])} | {f(r['tau_next'])} |")
             L.append("")
@@ -89,24 +90,26 @@ def render(t: dict, s5: dict, cfg: dict, spend) -> str:
               "on the sample (meas.). Random baseline: lift 1 by definition, CI at the same pick count. "
               "Triage baseline: top picks by the day-0 triage composite at the same volume (titles hidden).", "",
               "| Field | Outcome | Commentary signal | Min picks/day | Window | Bar | Wk2 picks/day (est.) | Wk2 lift [CI] | "
-              "Wk2 recall | Median days to pick | Random CI | Triage lift |",
-              "|---|---|---|---|---|---|---|---|---|---|---|---|"]
+              "Wk2 lift, post-window citations only | Wk2 recall | Median days to pick | Random CI | Triage lift |",
+              "|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
         for g, res in sorted(ch.items()):
             for label, e in res.items():
                 o, wc = label.split("|")
                 p, w2 = e.get("chosen_on_week1"), e.get("week2") or {}
                 if not p:
-                    L.append(f"| {g} | {o} | {wc} | {f(e['min_per_day'])} | – | no cell meets the volume | | | | | | |")
+                    L.append(f"| {g} | {o} | {wc} | {f(e['min_per_day'])} | – | no cell meets the volume | | | | | | | |")
                     continue
                 L.append(f"| {g} | {o} | {wc} | {f(e['min_per_day'])} | {p['window']} | {p['bar']} | {f(w2.get('per_day'))} | "
-                         f"{f(w2.get('lift'))} {ci(w2.get('lift_lo'), w2.get('lift_hi'))} | {f(w2.get('recall'))} | "
+                         f"{f(w2.get('lift'))} {ci(w2.get('lift_lo'), w2.get('lift_hi'))} | {f(w2.get('lift_post'))} | {f(w2.get('recall'))} | "
                          f"{f(w2.get('median_days'), 0)} | {ci(*(e.get('random_ci') or (None, None)))} | {f(e.get('triage_lift'))} |")
         L.append("")
         for g, cells in sorted((t.get("grid") or {}).items()):
             L += [f"Top grid cells, {g}, week 1, outcome O1 (meas.; per_day est.):", "",
-                  "| Window | Bar | Picks | Picks/day | Lift | Recall |", "|---|---|---|---|---|---|"]
+                  "| Window | Bar | Picks | Picks/day | Lift | Lift, post-window citations only | Recall |",
+                  "|---|---|---|---|---|---|---|"]
             for c in cells[:8]:
-                L.append(f"| {c['window']} | {c['bar']} | {c['picks']} | {f(c['per_day'])} | {f(c['lift'])} | {f(c['recall'])} |")
+                L.append(f"| {c['window']} | {c['bar']} | {c['picks']} | {f(c['per_day'])} | {f(c['lift'])} | "
+                         f"{f(c.get('lift_post'))} | {f(c['recall'])} |")
             L.append("")
     ov = t.get("o1_vs_openalex") or {}
     if ov:
@@ -120,7 +123,9 @@ def render(t: dict, s5: dict, cfg: dict, spend) -> str:
     jt = t.get("judge") or {}
     if jt.get("setups"):
         L += ["## 3. Day-0 judge vs experts (meas.)", "",
-              "Recall@s: share of expert picks that would make a short-list of s on a night with the field's "
+              "Targets `curated:<type>` are the same scores within one source type (arXiv / journal / "
+              "preprint): if the overall AUC is high but these are near 0.5, the source line, not the paper, "
+              "drove it. Recall@s: share of expert picks that would make a short-list of s on a night with the field's "
               "expected survivors (est. re-weighting). Fields under "
               f"{s5['judge']['min_positives']} positives are 'not measurable per field' (pooled result counts).", "",
               "| Field | Target | Setup | n (pos) | AUC [CI] | Median pct rank | Recall@10 / 20 / 40 | Measurable |",
@@ -143,6 +148,12 @@ def render(t: dict, s5: dict, cfg: dict, spend) -> str:
                 g, target, _ = k.split("|")
                 L.append(f"| {g} | {target} | " + " | ".join(f(v.get(i, v.get(str(i)))) for i in range(1, s5["judge"]["k_max"] + 1)) + " |")
             L.append("")
+        mix = jt.get("source_mix") or {}
+        if mix:
+            L += ["Source types in the judge set (meas.):", ""]
+            for k, v in sorted(mix.items()):
+                L.append(f"- {k}: positives {v['positives']}, negatives {v['negatives']}")
+            L.append("")
         L.append(f"Pairwise position bias, share of 'A' answers (meas.): {f(jt.get('position_bias_A'))}")
         cpc = jt.get("cost_per_call") or {}
         if cpc:
@@ -158,8 +169,8 @@ def render(t: dict, s5: dict, cfg: dict, spend) -> str:
                 L.append(f"| {k} | {v:.3f} | {v * 30:.2f} |")
             L.append(f"\nCost per call (meas.): " + ", ".join(f"{k} ${v:.5f}" for k, v in cpc.items()))
         L.append("")
-        haiku = [r for k, r in jt["setups"].items() if not k.endswith("J3_curve") and r.get("auc_lo") is not None]
-        if haiku and all(r["auc_lo"] <= 0.5 <= r["auc_hi"] for r in haiku):
+        from .s5 import sonnet_allowed
+        if sonnet_allowed(t):
             L.append("**Every Haiku setup's AUC CI includes 0.5: the plan allows one Sonnet re-run of the best setup "
                      f"(<= ${s5['judge']['sonnet_max_usd']}).**\n")
 
@@ -176,7 +187,9 @@ def render(t: dict, s5: dict, cfg: dict, spend) -> str:
           "not visible here). The live watch list's first weeks measure the shift.",
           "- Reuse dates are Hugging Face repo creation dates, not when the paper link was added; Spaces are counts only.",
           f"- Commentary sources not rebuildable for past periods: {', '.join(sgc['commentary']['not_rebuildable'])}.",
-          "- Journal acceptance uses the publication date as a stand-in.", "",
+          "- Journal acceptance uses the publication date as a stand-in, and overlaps outcome O3 (a top venue is "
+          "an acceptance): read `any_no_accepted` for the signal without it.",
+          "- The $30 monthly guard sees only this machine's development spend log, not other machines' runs.", "",
           "## Spend", "",
           f"S5 batches (meas.): ${spend.measured:.2f}; still running (est.): ${spend.pending:.2f}. "
           f"Hard stop ${s5['budget']['max_usd']:.2f}.", ""]

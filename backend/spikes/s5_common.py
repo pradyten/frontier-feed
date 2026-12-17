@@ -11,12 +11,13 @@ it exposes the Message Batches API and nothing else, so no call can go to the fu
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
 import sys
 import time
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 import yaml
@@ -77,27 +78,47 @@ def usage_cost(usage: dict, model: str, pipeline: dict) -> float:
     return (usage.get("input_tokens", 0) * pr["input"] + usage.get("output_tokens", 0) * pr["output"]) / 1e6
 
 
-def estimate_requests(reqs: list[dict], kind: str, s5: dict, pipeline: dict) -> float:
-    """Conservative cost estimate for requests not yet run: system + user characters /
-    chars_per_token for input; `est_output_tokens[kind]` for output."""
+def estimate_requests(reqs: list[dict], kind: str, s5: dict, pipeline: dict, calibration: dict | None = None) -> float:
+    """Cost estimate for requests not yet run. Before any batch of this kind has run: system + user
+    characters / chars_per_token for input and `est_output_tokens[kind]` for output. After one has:
+    the measured cost per request of that kind x `calibration_margin`, or the heuristic if higher."""
     b = s5["budget"]
     total = 0.0
     for r in reqs:
         p = r["params"]
         chars = len(p.get("system") or "") + sum(len(m["content"]) for m in p["messages"])
-        usage = {"input_tokens": chars / b["chars_per_token"], "output_tokens": b["est_output_tokens"][kind]}
+        out_tok = min(b["est_output_tokens"][kind], p.get("max_tokens") or b["est_output_tokens"][kind])
+        usage = {"input_tokens": chars / b["chars_per_token"], "output_tokens": out_tok}
         total += usage_cost(usage, p["model"], pipeline)
+    cal = (calibration or {}).get(kind)
+    if cal and cal.get("n"):
+        total = max(total, len(reqs) * cal["usd"] / cal["n"] * b["calibration_margin"])
+    return total
+
+
+def worst_case(reqs: list[dict], s5: dict, pipeline: dict) -> float:
+    """Every request uses its whole max_tokens for output (thinking counts against it)."""
+    b = s5["budget"]
+    total = 0.0
+    for r in reqs:
+        p = r["params"]
+        chars = len(p.get("system") or "") + sum(len(m["content"]) for m in p["messages"])
+        total += usage_cost({"input_tokens": chars / b["chars_per_token"], "output_tokens": p["max_tokens"]},
+                            p["model"], pipeline)
     return total
 
 
 # ---- spend ledger -------------------------------------------------------------------------------
 class Spend:
-    """data/s5/spend.json: {"batches": {id: {"usd", "what", "collected"}}, "pending": {id: est}}."""
+    """data/s5/spend.json: {"batches": {id: {"usd", "what", "day"}}, "pending": {id or marker: est},
+    "per_request": {kind: {"usd", "n"}}}. Pending covers batches running and submissions whose
+    outcome is unknown (an interrupt during create): both count against the hard stop."""
 
     def __init__(self, s5: dict, path: Path | None = None):
         self.s5 = s5
         self.path = path or out("spend.json")
         self.data = store.load(self.path, {"batches": {}, "pending": {}})
+        self.data.setdefault("per_request", {})
 
     @property
     def measured(self) -> float:
@@ -107,21 +128,39 @@ class Spend:
     def pending(self) -> float:
         return round(sum(self.data["pending"].values()), 4)
 
-    def check(self, estimate: float, what: str) -> None:
-        """Raise BudgetExceeded if this batch could take spend past the hard stop."""
+    def check(self, estimate: float, what: str, worst: float | None = None) -> None:
+        """Raise BudgetExceeded if this batch could take spend past the hard stop. Near the stop
+        (less than `near_cap_usd` left after the estimate), the worst case must fit too."""
         b = self.s5["budget"]
-        after = self.measured + self.pending + estimate
+        base = self.measured + self.pending
+        after = base + estimate
         if after > b["max_usd"]:
             raise BudgetExceeded(
-                f"{what}: measured ${self.measured:.2f} + running ${self.pending:.2f} + this batch "
+                f"{what}: measured ${self.measured:.2f} + running/unresolved ${self.pending:.2f} + this batch "
                 f"~${estimate:.2f} = ${after:.2f} > hard stop ${b['max_usd']:.2f}. Stop and report (plan).")
+        if worst is not None and b["max_usd"] - after < b["near_cap_usd"] and base + worst > b["max_usd"]:
+            raise BudgetExceeded(
+                f"{what}: near the hard stop, this batch's worst case (every request at max_tokens) "
+                f"${worst:.2f} could take spend to ${base + worst:.2f} > ${b['max_usd']:.2f}. Stop and report.")
         month = month_dev_spend()
         if month + self.pending + estimate > b["monthly_dev_cap_usd"]:
-            raise BudgetExceeded(f"{what}: this month's development spend would pass "
+            raise BudgetExceeded(f"{what}: this month's development spend in this machine's log would pass "
                                  f"${b['monthly_dev_cap_usd']:.0f} (how-we-work §4). Ask the owner.")
 
     def submitted(self, batch_id: str, estimate: float) -> None:
         self.data["pending"][batch_id] = round(estimate, 4)
+        self._save()
+
+    def move_pending(self, old: str, new: str | None) -> None:
+        """A submission marker resolved to a batch id (or to nothing: never created)."""
+        est = self.data["pending"].pop(old, 0.0)
+        if new:
+            self.data["pending"][new] = est
+        self._save()
+
+    def calibrate(self, kind: str, usd: float, n: int) -> None:
+        c = self.data["per_request"].setdefault(kind, {"usd": 0.0, "n": 0})
+        c["usd"], c["n"] = round(c["usd"] + usd, 6), c["n"] + n
         self._save()
 
     def collected(self, batch_id: str, usd: float, what: str) -> None:
@@ -156,26 +195,92 @@ def anthropic_client():
     return ac()
 
 
+class BatchUnresolved(RuntimeError):
+    pass
+
+
+def fingerprint(chunk: list[dict]) -> str:
+    return hashlib.sha256("\n".join(sorted(r["custom_id"] for r in chunk)).encode()).hexdigest()[:24]
+
+
+def _created(b) -> datetime | None:
+    c = getattr(b, "created_at", None)
+    if isinstance(c, str):
+        c = datetime.fromisoformat(c.replace("Z", "+00:00"))
+    return c
+
+
+def _total(b) -> int:
+    rc = getattr(b, "request_counts", None)
+    if rc is None:
+        return -1
+    return sum(int(getattr(rc, k, 0) or 0) for k in ("processing", "succeeded", "errored", "canceled", "expired"))
+
+
+def reconcile(client, marker: dict, window_s: int = 900) -> str | None:
+    """Find the batch an interrupted submission may have created: created within `window_s` after
+    the marker was written, with the same number of requests. If several match, the one whose
+    results (when ended) carry this submission's first custom_id. Returns its id, None when no batch
+    matches (create never reached the API), or raises BatchUnresolved when it can't tell."""
+    at = datetime.fromisoformat(marker["at"])
+    cands = []
+    try:
+        for b in client.messages.batches.list(limit=100):
+            c = _created(b)
+            if c is None:
+                continue
+            if c < at - timedelta(seconds=60):
+                break                                   # listed newest first
+            if c <= at + timedelta(seconds=window_s) and _total(b) == marker["n"]:
+                cands.append(b)
+    except BatchUnresolved:
+        raise
+    except Exception as e:                              # noqa: BLE001
+        raise BatchUnresolved(f"could not list batches ({type(e).__name__})") from e
+    if not cands:
+        return None
+    if len(cands) == 1:
+        return cands[0].id
+    sure = []
+    for b in cands:                                     # several: only an ended batch's ids can tell
+        if getattr(b, "processing_status", "") == "ended":
+            ids = {r.custom_id for r in client.messages.batches.results(b.id)}
+            if marker["first_id"] in ids:
+                sure.append(b)
+    if len(sure) == 1:
+        return sure[0].id
+    raise BatchUnresolved(f"{len(cands)} batches match an interrupted submission")
+
+
 def run_batches(name: str, reqs: list[dict], kind: str, s5: dict, pipeline: dict, *,
                 dry_run: bool = False, client=None, poll_s: int = 60) -> dict[str, dict]:
     """Run `reqs` through the Batch API, resumably. Results go to data/s5/batches/<name>.jsonl as
     {"id", "text", "usage", "err"}; a re-run skips ids already collected and re-attaches to batches
     still running (state in <name>.state.json), so a stopped laptop run never pays twice.
-    Missing or failed items are retried once. Returns {custom_id: parsed JSON} for successes.
-    dry_run: print counts and the estimate, call nothing."""
+
+    Before each create, a "submitting" marker (fingerprint, request count, time) is written to the
+    state file and its estimate is booked as pending. If the run dies between create and saving the
+    batch id, the next run reconciles the marker against `batches.list`; if that can't settle it,
+    the run refuses (BatchUnresolved) and the marker's estimate keeps counting against the hard stop.
+    Each request is submitted at most twice (a failed or missing item is retried once).
+    Returns {custom_id: parsed JSON} for successes. dry_run: print counts and the estimate, call nothing."""
     res_path = out("batches", f"{name}.jsonl")
     state_path = out("batches", f"{name}.state.json")
     done = {r["id"]: r for r in store.iter_jsonl(res_path)}
     state = store.load(state_path, {"running": [], "attempts": {}})
-    todo = [r for r in reqs if r["custom_id"] not in done or done[r["custom_id"]].get("err")]
-    est = estimate_requests(todo, kind, s5, pipeline)
+    state.setdefault("submitting", [])
     spend = Spend(s5)
+    todo = [r for r in reqs if r["custom_id"] not in done or done[r["custom_id"]].get("err")]
+    est = estimate_requests(todo, kind, s5, pipeline, spend.data["per_request"])
     print(f"[{name}] {len(reqs)} requests, {len(reqs) - len(todo)} done, {len(todo)} to run; "
           f"estimated ${est:.2f} (estimated); spent so far ${spend.measured:.2f} (measured)", flush=True)
     if dry_run:
         return _parsed(done)
     client = client or anthropic_client()
     by_id = {r["custom_id"]: r for r in reqs}
+
+    def save():
+        store.dump(state_path, state)
 
     def collect(batch_id: str, what: str):
         while client.messages.batches.retrieve(batch_id).processing_status != "ended":
@@ -188,33 +293,60 @@ def run_batches(name: str, reqs: list[dict], kind: str, s5: dict, pipeline: dict
         store.append_jsonl(res_path, rows)
         for r in rows:
             done[r["id"]] = r
+        if batch_id not in spend.data["batches"]:
+            spend.calibrate(kind, usd, len(rows))
         spend.collected(batch_id, usd, what)
+
+    for m in list(state["submitting"]):                # an interrupt during create
+        try:
+            bid = reconcile(client, m)
+        except BatchUnresolved as e:
+            save()
+            raise BatchUnresolved(
+                f"[{name}] {e}. Open the Claude Console > Batches (workspace of this key), look for a batch "
+                f"created around {m['at']} with {m['n']} requests. If one exists, add its id to 'running' in "
+                f"{state_path} and remove the 'submitting' entry; if none exists, just remove the entry. Its "
+                f"estimate (${m['estimate']:.2f}) counts against the hard stop until then.") from e
+        state["submitting"].remove(m)
+        spend.move_pending(m["marker"], bid)
+        if bid:
+            state["running"].append(bid)
+            print(f"[{name}] recovered an interrupted submission: batch ...{bid[-6:]}", flush=True)
+        save()
 
     for b in list(state["running"]):                   # re-attach first
         collect(b, name)
         state["running"].remove(b)
-        store.dump(state_path, state)
+        save()
 
-    for attempt in range(2):
+    step = s5["budget"]["max_batch_requests"]
+    for _ in range(2):
         todo = [r for r in reqs if (r["custom_id"] not in done or done[r["custom_id"]].get("err"))
                 and state["attempts"].get(r["custom_id"], 0) < 2]
         if not todo:
             break
-        step = s5["budget"]["max_batch_requests"]
         for i in range(0, len(todo), step):
             chunk = todo[i:i + step]
-            e = estimate_requests(chunk, kind, s5, pipeline)
-            spend.check(e, name)
-            bid = triage.submit(client, chunk)
-            spend.submitted(bid, e)
+            e = estimate_requests(chunk, kind, s5, pipeline, spend.data["per_request"])
+            spend.check(e, name, worst_case(chunk, s5, pipeline))
+            fp = fingerprint(chunk)
+            marker = {"marker": "submitting:" + fp, "fingerprint": fp, "n": len(chunk),
+                      "first_id": chunk[0]["custom_id"], "at": datetime.now(timezone.utc).isoformat(),
+                      "estimate": round(e, 4)}
+            state["submitting"].append(marker)
             for r in chunk:
                 state["attempts"][r["custom_id"]] = state["attempts"].get(r["custom_id"], 0) + 1
+            spend.submitted(marker["marker"], e)
+            save()
+            bid = triage.submit(client, chunk)
+            state["submitting"].remove(marker)
             state["running"].append(bid)
-            store.dump(state_path, state)
+            spend.move_pending(marker["marker"], bid)
+            save()
             print(f"[{name}] batch ...{bid[-6:]}: {len(chunk)} requests, ~${e:.2f} (estimated)", flush=True)
             collect(bid, name)
             state["running"].remove(bid)
-            store.dump(state_path, state)
+            save()
     return _parsed(done)
 
 
@@ -234,6 +366,20 @@ def env_present(name: str) -> bool:
 
 
 # ---- OpenAlex with a daily stop -----------------------------------------------------------------
+def openalex_server_usage(h) -> float | None:
+    """Today's usage of this key as OpenAlex counts it (GET /rate-limit: free, help.openalex.org),
+    so spend from other machines or jobs sharing the key counts too. None when unavailable."""
+    key = os.environ.get("OPENALEX_API_KEY")
+    if h is None or not key:
+        return None
+    try:
+        r = h.get("https://api.openalex.org/rate-limit", params={"api_key": key}, expect_json=True, cache=False)
+        return float((r.get("rate_limit") or {}).get("daily_used_usd"))
+    except Exception:                                    # noqa: BLE001
+        return None
+
+
+
 def metered_openalex(h, s5: dict, usage_path: Path | None = None):
     """OpenAlex client whose list-call usage (meta.cost_usd) is summed per day in
     data/s5/openalex_usage.json; it raises OpenAlexDailyStop once today's usage reaches
@@ -242,6 +388,12 @@ def metered_openalex(h, s5: dict, usage_path: Path | None = None):
     from frontier_feed.ingest.openalex import OpenAlex
 
     path = usage_path or out("openalex_usage.json")
+    server = openalex_server_usage(h)
+    if server is not None:                               # the key's usage today, from any machine
+        usage = store.load(path, {})
+        today = date.today().isoformat()
+        usage[today] = max(usage.get(today, 0.0), server)
+        store.dump(path, usage)
 
     class Metered(OpenAlex):
         def _get(self, p, **kw):

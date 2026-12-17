@@ -65,10 +65,14 @@ def paper_text(item: dict, show_authors: bool = False, show_venue: bool = False)
 
 def _req(custom_id: str, model: str, s5: dict, system: str, content: str, schema: dict, max_tokens=None) -> dict:
     j = s5["judge"]
-    return {"custom_id": custom_id, "params": {
-        "model": model, "max_tokens": max_tokens or j["max_tokens"], "system": system,
-        "output_config": {"format": {"type": "json_schema", "schema": schema}, "effort": j["effort"]},
-        "messages": [{"role": "user", "content": content}]}}
+    max_tokens = max_tokens or (j.get("max_tokens_by_model") or {}).get(model) or j["max_tokens"]
+    params = {"model": model, "max_tokens": max_tokens, "system": system,
+              "output_config": {"format": {"type": "json_schema", "schema": schema}, "effort": j["effort"]},
+              "messages": [{"role": "user", "content": content}]}
+    thinking = (j.get("thinking") or {}).get(model)
+    if thinking:
+        params["thinking"] = dict(thinking)      # e.g. Sonnet 5.5: between_tools (no up-front thinking)
+    return {"custom_id": custom_id, "params": params}
 
 
 # ---- judge requests -------------------------------------------------------------------------------
@@ -179,8 +183,8 @@ def k_curve(runs: dict[str, dict[int, float]], positives: set[str], k_max: int, 
 
 # ---- triage baseline and junk filter ----------------------------------------------------------------
 def triage_requests(recs: list[dict], cfg: dict, hide_title: bool) -> list[dict]:
-    """triage_v1 on the abstract only (no related papers), authors never shown; titles hidden
-    when hide_title (C1: contamination control). Field enum = the active groups."""
+    """triage_v1 on the abstract only (no related papers), authors never shown; title and venue
+    hidden when hide_title (C1: contamination control). Field enum = the active groups."""
     from frontier_feed import store
     tc = cfg["triage"]
     sys_p = triage.system_prompt()
@@ -191,6 +195,7 @@ def triage_requests(recs: list[dict], cfg: dict, hide_title: bool) -> list[dict]
         c = store.candidate_from_dict(r["c"])
         if hide_title:
             c.title = HIDDEN_TITLE
+            c.venue = ""                                 # a journal name would leak prestige too
         c.signals = []                                   # curation signals would leak the outcome
         out.append({"custom_id": rid("T", c.key), "params": {
             "model": tc["model"], "max_tokens": tc["max_tokens"], "system": sys_p, "output_config": fmt,

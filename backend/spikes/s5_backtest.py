@@ -20,6 +20,9 @@ from collections import defaultdict
 from . import s5_stats as st
 
 SIGNALS = ["cites", "influential", "commentary", "reuse", "accepted"]
+# "any" signal variants and the signals each leaves out. any_no_commentary: commentary is also
+# outcome O2; any_no_accepted: journal acceptance overlaps outcome O3 (a top venue is an acceptance).
+ANY_VARIANTS = {"any": (), "any_no_commentary": ("commentary",), "any_no_accepted": ("accepted",)}
 
 
 def by_group(papers: list[dict]) -> dict[str, list[dict]]:
@@ -40,8 +43,8 @@ def outcomes(ps: list[dict], share: float, post_after: int | None = None) -> dic
 
 
 def signal_scores(ps: list[dict], sig: str, t: int) -> dict[str, float]:
-    if sig in ("any", "any_no_commentary"):
-        sigs = SIGNALS if sig == "any" else [s for s in SIGNALS if s != "commentary"]
+    if sig in ANY_VARIANTS:
+        sigs = [s for s in SIGNALS if s not in ANY_VARIANTS[sig]]
         per = [st.percentile_ranks({p["key"]: st.count_at(p["ev"][s], t) for p in ps}) for s in sigs]
         # max percentile among signals that have fired; papers with nothing get 0
         return {p["key"]: max([pr[p["key"]] for pr, s in zip(per, sigs) if st.count_at(p["ev"][s], t) > 0],
@@ -63,7 +66,7 @@ def buildup(papers: list[dict], s5: dict, seed: int = 0) -> list[dict]:
     for g, ps in sorted(by_group(papers).items()):
         keys = sorted(p["key"] for p in ps)
         o = outcomes(ps, sg["outcome_top_share"])
-        for sig in SIGNALS + ["any", "any_no_commentary"]:
+        for sig in SIGNALS + list(ANY_VARIANTS):
             for t in sg["ages"]:
                 sc = signal_scores(ps, sig, t)
                 top = fired_top(sc, sg["top_signal_share"], seed)
@@ -76,7 +79,7 @@ def buildup(papers: list[dict], s5: dict, seed: int = 0) -> list[dict]:
                 jac = st.jaccard(top, fired_top(nxt, sg["top_signal_share"], seed))
                 rows.append({
                     "group": g, "signal": sig, "age": t, "n": len(ps), "n_outcome": len(o["O1"]),
-                    "fired": sum(1 for v in sc.values() if v > 0),
+                    "fired": sum(1 for v in sc.values() if v > 0), "picked": len(top),
                     "lift": lf, "lift_lo": lo, "lift_hi": hi, "auc": au, "auc_lo": alo, "auc_hi": ahi,
                     "lift_post": st.lift(top, post, set(keys)),
                     "lift_any": st.lift(top, o["any"], set(keys)),
@@ -155,6 +158,7 @@ def grid(ps: list[dict], s5: dict, scale: float, days: int, outcome: set[str],
     keys = {p["key"] for p in ps}
     cells = []
     for w in s5["backtest"]["windows"]:
+        post = outcomes(ps, s5["signals"]["outcome_top_share"], post_after=w)["O1_post"]
         for bar in bars(s5, include_commentary):
             picked, when = set(), []
             for p in ps:
@@ -162,20 +166,22 @@ def grid(ps: list[dict], s5: dict, scale: float, days: int, outcome: set[str],
                 if d is not None:
                     picked.add(p["key"])
                     when.append(d)
-            cells.append(_cell(picked, when, outcome, keys, scale, days, w, bar_name(bar), bar))
+            cells.append(_cell(picked, when, outcome, keys, scale, days, w, bar_name(bar), bar, post))
         for x in s5["backtest"]["field_relative_top"]:
             sc = {p["key"]: float(st.count_at(p["ev"]["cites"], w)) for p in ps}
             picked = {k for k in st.top_share(sc, x, seed) if sc[k] > 0}
             cells.append(_cell(picked, [w] * len(picked), outcome, keys, scale, days, w,
-                               f"top {x:.0%} of field by citations at day {w}", {"field_relative": x}))
+                               f"top {x:.0%} of field by citations at day {w}", {"field_relative": x}, post))
     return cells
 
 
-def _cell(picked, when, outcome, keys, scale, days, w, name, bar):
+def _cell(picked, when, outcome, keys, scale, days, w, name, bar, post=None):
+    """`post`: O1 on citations received after the window only (no overlap with what the bar saw)."""
     prec, rec = st.precision_recall(picked, outcome, keys)
     return {"window": w, "bar": name, "bar_spec": bar, "picks": len(picked),
             "per_day": len(picked) * scale / days, "precision": prec, "recall": rec,
-            "lift": st.lift(picked, outcome, keys), "median_days": st.median(when)}
+            "lift": st.lift(picked, outcome, keys), "median_days": st.median(when),
+            "lift_post": st.lift(picked, post, keys) if post is not None else None}
 
 
 def evaluate_cell(ps: list[dict], cell: dict, s5: dict, scale: float, days: int, outcome: set[str], seed: int = 0) -> dict:
@@ -193,7 +199,8 @@ def evaluate_cell(ps: list[dict], cell: dict, s5: dict, scale: float, days: int,
             if d is not None:
                 picked.add(p["key"])
                 when.append(d)
-    out = _cell(picked, when, outcome, set(keys), scale, days, w, cell["bar"], bar)
+    post = outcomes(ps, s5["signals"]["outcome_top_share"], post_after=w)["O1_post"]
+    out = _cell(picked, when, outcome, set(keys), scale, days, w, cell["bar"], bar, post)
     an = s5["analysis"]
     out["lift_lo"], out["lift_hi"] = st.lift_ci(picked, outcome, keys, n=an["bootstrap"], ci=an["ci"], seed=seed)
     return out
@@ -217,11 +224,13 @@ def random_baseline(keys: list[str], outcome: set[str], n_pick: int, reps: int =
 
 
 def triage_baseline(ps: list[dict], outcome: set[str], n_pick: int, seed: int = 0) -> float | None:
-    """Day-0 triage alone at the same pick volume: top n_pick by triage composite."""
+    """Day-0 triage alone at the same pick rate as the bar's n_pick among ps."""
     sc = {p["key"]: p["triage"] for p in ps if p.get("triage") is not None}
     if not sc or n_pick <= 0:
         return None
-    top = st.top_share(sc, n_pick / len(sc), seed)
+    # same pick *rate* as the bar: triage covers a subset of the papers, so it picks
+    # n_pick / len(ps) of the papers it scored
+    top = st.top_share(sc, n_pick / len(ps), seed)
     return st.lift(top, outcome, set(sc))
 
 

@@ -15,7 +15,13 @@ budget:
   # headroom for low-effort thinking.
   chars_per_token: 3.5
   est_output_tokens: {junk: 250, triage: 400, score: 200, pair: 200, probe: 200}
-  max_batch_requests: 20000   # API limit is 100,000 per batch (platform docs); smaller batches lose less on a failure
+  # Requests per batch (API limit 100,000, platform docs). Small, so one batch can't overshoot much:
+  # after the first batch of a kind, estimates use its measured cost per request x calibration_margin.
+  max_batch_requests: 3000
+  calibration_margin: 1.15
+  # With less than this left under the hard stop after a batch's estimate, its worst case (every
+  # request at max_tokens) must fit too, or the run stops.
+  near_cap_usd: 1.5
 
 # ---- OpenAlex metering (plan: stop for the day at $0.8; the free key allows $1/day) -----------
 openalex:
@@ -72,11 +78,10 @@ signals:
   hf_groups: [ai_ml, robotics, pharma_health]
   openalex_date_check_n: 300      # plan: a 300-paper check of S2 dates against OpenAlex cites: lists
   commentary:
-    # The plan's rebuildable commentary: Nature archives (one URL per year), APS Physics via Crossref,
+    # The plan's rebuildable commentary: Nature archives (feeds.py fills {year} per window year, #74), APS Physics via Crossref,
     # AAS Nova, blogs and Quanta by paging their feeds further back than the night does.
     from: "2025-01-13"
     max_pages: 40
-    nature_years: [2025, 2026]
     not_rebuildable: [ieee_spectrum, aps_editors_suggestions]   # RSS keeps recent items only (S4)
 
 # ---- Analysis thresholds (plan §1 "Measurement"; method thresholds, open to change) -------------
@@ -148,6 +153,16 @@ judge:
   probe: {n_per_cohort: 300, contaminated_above: 0.05, title_match_jaccard: 0.6}
   sonnet_model: claude-sonnet-5-5    # only if every Haiku setup's AUC CI includes 0.5 (<= $3.5)
   sonnet_max_usd: 3.5
+  # `thinking` sent per model. Sonnet 5.5 thinks by default and rejects {type: disabled}; its lowest
+  # setting is between_tools, accepted at effort high or below (platform docs, checked 2026-12-17).
+  # Haiku runs as the nightly job does (effort low, no thinking field).
+  thinking: {claude-sonnet-5-5: {type: between_tools}}
+  # Without up-front thinking the answer is a ~10-token JSON object, so a small cap bounds the worst
+  # case (the hard stop checks max_tokens near the cap): Sonnet J2 on ~1,900 papers is at most ~$2.6.
+  max_tokens_by_model: {claude-sonnet-5-5: 128}
+  # Negatives drawn to match the positives' mix of source types (arXiv / journal / preprint), so
+  # "journal article" vs "arXiv preprint" can't stand in for the label. AUC is also reported per type.
+  match_source_mix: true
 
 # ICLR 2027 reviews as the second expert target for AI and ML and robotics (plan choice 1; approved).
 # OpenReview API v2: api2.openreview.net; notes need a logged-in token even when public

@@ -108,6 +108,7 @@ def phase_preflight(a, s5, cfg):
         if spec["name"] in s5["signals"]["commentary"]["not_rebuildable"]:
             continue
         url = spec.get("url") or spec["urls"][0]
+        url = url.replace("{year}", str(date.today().year))
         check(f"feed {spec['name']}", lambda url=url: "ok" if h.get(url) else "empty")
 
     def anth():
@@ -249,12 +250,8 @@ def fetch_commentary(h, s5, cfg) -> list[dict]:
     for spec in cfg["sources"]:
         if spec["name"] in cs["not_rebuildable"]:
             continue
-        if spec["kind"] == "nature_archive":
-            for y in cs["nature_years"]:
-                specs.append({**spec, "url": spec["url"].rsplit("year=", 1)[0] + f"year={y}",
-                              "max_pages": cs["max_pages"]})
-        else:
-            specs.append({**spec, "max_pages": max(spec.get("max_pages", 1), cs["max_pages"])})
+        # Nature archives: feeds.py fills {year} for every year the window touches (#74)
+        specs.append({**spec, "max_pages": max(spec.get("max_pages", 1), cs["max_pages"])})
     items = feeds.collect(h, specs, d0, d1)
     out = [{"kind": k, "id": i, "source": it.source, "url": it.url,
             "date": it.published.isoformat() if it.published else None, "tier": it.tier}
@@ -501,12 +498,48 @@ def judge_set(s5, cfg) -> list[dict]:
     out = [item(r, True) for r in pos]
     for g, size in s5["judge"]["set_size"].items():
         n_have = sum(1 for x in out if x["group"] == g) + sum(1 for x in iclr if x["group"] == g)
-        negs = [r for r in pool if r["c"]["group"] == g and co.cand(r).key not in pos_keys]
-        random.Random(f"{s5['seed']}:neg:{g}").shuffle(negs)
-        out += [item(r, False) for r in negs[: max(0, size - n_have)]]
+        negs = [item(r, False) for r in pool if r["c"]["group"] == g and co.cand(r).key not in pos_keys]
+        out += select_negatives(negs, [x for x in out if x["group"] == g and x["positive"]],
+                                max(0, size - n_have), f"{s5['seed']}:neg:{g}", s5["judge"]["match_source_mix"])
     out += iclr
     write_jsonl("judge_set.jsonl", out)
     return out
+
+
+def select_negatives(negs: list[dict], positives: list[dict], n: int, seed: str, match: bool) -> list[dict]:
+    """n random negatives. With match, in the positives' mix of source types (arXiv / journal /
+    preprint), so the source line can't stand in for the label; a type the pool runs short of is
+    filled from the others (the report's per-type AUC shows what's left)."""
+    negs = sorted(negs, key=lambda x: x["jid"])
+    random.Random(seed).shuffle(negs)
+    if not match or not positives or n <= 0:
+        return negs[:n]
+    mix = Counter(p["source_kind"] for p in positives)
+    picked, used = [], set()
+    for kind, k in sorted(mix.items()):
+        quota = round(n * k / len(positives))
+        for x in negs:
+            if quota <= 0 or len(picked) >= n:
+                break
+            if x["source_kind"] == kind and x["jid"] not in used:
+                picked.append(x)
+                used.add(x["jid"])
+                quota -= 1
+    for x in negs:                                       # fill a shortfall from any type
+        if len(picked) >= n:
+            break
+        if x["jid"] not in used:
+            picked.append(x)
+            used.add(x["jid"])
+    return picked
+
+
+def sonnet_allowed(tables: dict | None) -> bool:
+    """The plan's gate: a Sonnet re-run only if every Haiku setup's AUC CI includes 0.5."""
+    rows = [r for k, r in ((tables or {}).get("judge") or {}).get("setups", {}).items()
+            if not k.endswith("J3_curve") and "@" not in k and ":" not in k.split("|")[1]
+            and r.get("measurable") and r.get("auc_lo") is not None]
+    return bool(rows) and all(r["auc_lo"] <= 0.5 <= r["auc_hi"] for r in rows)
 
 
 def phase_judge(a, s5, cfg):
@@ -517,8 +550,12 @@ def phase_judge(a, s5, cfg):
     j = s5["judge"]
     model = a.model or j["model"]
     if model != j["model"]:
-        print(f"[judge] model override {model}: allowed only if every Haiku setup's AUC CI includes 0.5 "
-              f"(plan), at most ${j['sonnet_max_usd']}", flush=True)
+        if not sonnet_allowed(store.load(cm.OUT / "tables.json")) and not getattr(a, "force_sonnet", False):
+            print(f"[judge] {model} refused: the plan allows it only when every Haiku setup's AUC CI includes "
+                  "0.5 (run --phase backtest first). Override with --force-sonnet only on the product "
+                  "channel's say-so.", flush=True)
+            return False
+        print(f"[judge] model override {model}: at most ${j['sonnet_max_usd']} (plan)", flush=True)
         s5 = dict(s5, budget=dict(s5["budget"], max_usd=min(s5["budget"]["max_usd"],
                                                              cm.Spend(s5).measured + j["sonnet_max_usd"])))
     sys_p = (cm.ROOT / j["prompt"]).read_text(encoding="utf-8")
@@ -628,7 +665,7 @@ def judge_tables(s5, cfg) -> dict:
     items = read_jsonl("judge_set.jsonl")
     index = {k: tuple(v) for k, v in store.load(cm.OUT / "judge_index.json", {}).items()}
     j = s5["judge"]
-    out = {"setups": {}, "cost_per_call": {}, "counts": {}}
+    out = {"setups": {}, "cost_per_call": {}, "counts": {}, "source_mix": {}}
     results = {}
     for path in sorted((cm.OUT / "batches").glob("judge_*.jsonl")):
         setup = path.stem[len("judge_"):]                 # J1 ... venue, or e.g. J3_claude_sonnet_5_5
@@ -651,7 +688,9 @@ def judge_tables(s5, cfg) -> dict:
             posset = {it["jid"] for it in its if (it.get("positive_cut2") if target == "iclr_cut2" else it["positive"])}
             ids = {it["jid"] for it in its}
             out["counts"][f"{g}|{target}"] = {"n": len(its), "positives": len(posset)}
-            measurable = len(posset) >= j["min_positives"]
+            out["source_mix"][f"{g}|{target}"] = {
+                "positives": dict(Counter(it["source_kind"] for it in its if it["jid"] in posset)),
+                "negatives": dict(Counter(it["source_kind"] for it in its if it["jid"] not in posset))}
             night = sum(j["nightly_survivors"].values()) if g == "pooled" else j["nightly_survivors"].get(g, 100)
             cand = {
                 "J1": {k: v[0] for k, v in scores.get("J1", {}).items() if 0 in v},
@@ -663,16 +702,22 @@ def judge_tables(s5, cfg) -> dict:
             for label, runs in scores.items():           # a Sonnet re-run, if any: mean of its runs
                 if "@" in label:
                     cand[label] = {k: sum(v.values()) / len(v) for k, v in runs.items()}
-            for setup, sc in cand.items():
-                sc = {k: v for k, v in sc.items() if k in ids}
-                if not sc or not (posset & set(sc)):
-                    continue
-                lo, hi = st.auc_ci(sc, posset, n=s5["analysis"]["bootstrap"], ci=s5["analysis"]["ci"], seed=s5["seed"])
-                out["setups"][f"{g}|{target}|{setup}"] = {
-                    "measurable": measurable, "n": len(sc), "positives": len(posset & set(sc)),
-                    "auc": st.auc(sc, posset), "auc_lo": lo, "auc_hi": hi,
-                    "median_pct_rank": st.median_percentile_rank(sc, posset),
-                    "recall": {s: st.shortlist_recall(sc, posset, s, night) for s in j["shortlist_sizes"]}}
+            kind_of = {it["jid"]: it["source_kind"] for it in its}
+            strata = [(target, ids)]
+            if target == "curated":                       # AUC within each source type: no source leak
+                strata += [(f"{target}:{k}", {i for i in ids if kind_of[i] == k}) for k in sorted(set(kind_of.values()))]
+            for tname, sids in strata:
+                for setup, sc in cand.items():
+                    sc = {k: v for k, v in sc.items() if k in sids}
+                    if not sc or not (posset & set(sc)) or not (set(sc) - posset):
+                        continue
+                    lo, hi = st.auc_ci(sc, posset, n=s5["analysis"]["bootstrap"], ci=s5["analysis"]["ci"], seed=s5["seed"])
+                    npos = len(posset & set(sc))
+                    out["setups"][f"{g}|{tname}|{setup}"] = {
+                        "measurable": npos >= j["min_positives"], "n": len(sc), "positives": npos,
+                        "auc": st.auc(sc, posset), "auc_lo": lo, "auc_hi": hi,
+                        "median_pct_rank": st.median_percentile_rank(sc, posset),
+                        "recall": {s: st.shortlist_recall(sc, posset, s, night) for s in j["shortlist_sizes"]}}
             if "J2" in scores:
                 runs = {k: v for k, v in scores["J2"].items() if k in ids}
                 out["setups"][f"{g}|{target}|J3_curve"] = jd.k_curve(runs, posset, j["k_max"], j["k_subsamples"], s5["seed"])
@@ -719,6 +764,7 @@ def main(argv=None) -> int:
     ap.add_argument("--max-usd", type=float, default=None, help="lower the hard stop below config (never above)")
     ap.add_argument("--setup", default=None, help="judge setups, comma-separated (J1,J2,J3,J4,venue)")
     ap.add_argument("--model", default=None, help="judge model override (Sonnet fallback only)")
+    ap.add_argument("--force-sonnet", action="store_true", help="run --model even if the plan's gate isn't met")
     ap.add_argument("--refresh", action="store_true", help="re-run fetch steps whose output exists")
     a = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s",
