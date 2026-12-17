@@ -8,8 +8,9 @@ Every run records its Actions minutes and R2 operations in the month's ledger, w
 cards/status.json, and raises alerts (plan section 9). Output is counts, stage names and error
 classes only: never card text, gestures or the reader profile (CLAUDE.md).
 
-Real nights run ingestion and the junk filter (`triage`, #54, night.py); the cards stage comes in
-#57, so until then a real night publishes an empty bundle. --dry-run nights use fake batches that
+Real nights run ingestion and the junk filter (`triage`, #54, night.py), the day-0 judge, the watch
+list and the cards stage (#57, cards/stage.py); their bundles go to `review/` in the cards bucket
+until #38 ships (config `cards.night.publish_prefix`). --dry-run nights use fake batches that
 end after a set time and make no network or LLM calls (#53).
 """
 
@@ -55,25 +56,40 @@ class Publish:
     """Writes the night's bundle (validated by check_bundle) and adds it to cards/index.json."""
     name, final = "publish", True
 
-    def __init__(self, storage: Storage, cfg: dict):
+    def __init__(self, storage: Storage, cfg: dict, cards_stage=None):
         self.s, self.cfg = storage, cfg
+        self.cards_stage = cards_stage          # the night's Cards stage (shares its client and clock)
 
     def start(self, night, stage, now):
-        cards: list[dict] = []                  # dry run: no cards; M1a-6 fills this
+        counts: dict = {}
+        if night.get("dry_run"):
+            cards: list[dict] = []              # dry run: no cards
+            prefix = ""
+        else:
+            # the cards stage's passed cards; unfinished ones are carried to the next night (#57)
+            from .cards.stage import Cards, finalize
+            cards_stage = self.cards_stage or Cards(self.s, self.cfg)
+            cards, counts = finalize(cards_stage, night, now)
+            # real cards go to the review folder until #38 ships (M1c); the phone reads bundles/
+            prefix = self.cfg["cards"]["night"]["publish_prefix"]
         b = bundle.make_bundle(cards, datetime.fromisoformat(night["night"]).date())
         problems = bundle.check_bundle(b, self.cfg["cards"]["word_caps"], self.cfg["cards"]["cap_tolerance"])
         if problems:
             raise RuntimeError(f"bundle failed check_bundle: {len(problems)} problems")
-        key = f"bundles/{night['night']}.json"
+        key = f"{prefix}bundles/{night['night']}.json"
         self.s.put_json("cards", key, b)
-        index, etag = self.s.get_json("cards", INDEX_KEY)
+        index_key = f"{prefix}{INDEX_KEY}"
+        index, etag = self.s.get_json("cards", index_key)
         index = index or {"bundles": []}
         index["bundles"] = [x for x in index["bundles"] if x["date"] != night["night"]]
         index["bundles"].append({"date": night["night"], "key": key, "cards": len(cards)})
         index["bundles"].sort(key=lambda x: x["date"])
-        self.s.put_json("cards", INDEX_KEY, index)
+        self.s.put_json("cards", index_key, index)
+        if not night.get("dry_run"):
+            from .cards.stage import mark_published
+            mark_published(cards_stage, night, cards)    # only once the bundle is written
         night["published"] = {"at": iso(now), "cards": len(cards), "key": key}
-        stage["counts"] = {"cards": len(cards)}
+        stage["counts"] = {**counts, "cards": len(cards)}
         return None
 
 
@@ -82,8 +98,10 @@ def stages(storage: Storage, cfg: dict, dry_run: bool) -> list:
         from . import night
         from .judge_day0 import Judge
         from .watchlist import Watchlist
+        from .cards.stage import Cards
+        cards = Cards(storage, cfg)
         return [night.Triage(storage, cfg), Judge(storage, cfg), Watchlist(storage, cfg),
-                night.NotBuilt("cards"), Publish(storage, cfg)]
+                cards, Publish(storage, cfg, cards)]
     m = cfg["job"]["dry_run_batch_minutes"]
     return [DryBatch("triage", m["triage"]), DryBatch("cards", m["cards"]), Publish(storage, cfg)]
 
@@ -208,8 +226,14 @@ def cards_ran(night: dict) -> bool:
 def night_outcome(night: dict) -> dict:
     """A closed night's outcome for status.json: counts, failed stages and error classes, cap."""
     pacer = ((cards_stage(night) or {}).get("counts") or {}).get("pacer") or {}
+    counts = (cards_stage(night) or {}).get("counts") or {}
     return {"night": night["night"], "close_reason": night.get("close_reason"),
             "cards": (night.get("published") or {}).get("cards", 0), "cards_ran": cards_ran(night),
+            # nothing to write: no pick tonight and nothing carried or started (#57). A night with
+            # picks the pacer didn't start (0 cards planned) still alerts. Common until S5 turns on
+            # the day-0 judge and proven picks; a status note, not an alert.
+            "no_picks": cards_ran(night) and "papers" in counts and int(counts["papers"] or 0) == 0
+            and int(counts.get("picks_tonight") or 0) == 0 and int(counts.get("picks_waiting") or 0) == 0,
             "failures_by_stage": {st["name"]: st.get("last_error") or st["status"] for st in night["stages"]
                                   if st["status"] == "failed" or st.get("failures")},
             "cap_limited": bool(pacer.get("cap_limited")),
@@ -239,7 +263,7 @@ def night_alerts(closed: list[dict]) -> list[str]:
             alerts.open_issue(t, f"Night {n['night']} closed with a failed stage: {stages}. It published "
                                  f"{o['cards']} cards. The run log in the job bucket has the counts.", labels=("bug",))
             titles.append(t)
-        elif o["cards_ran"] and not o["cards"]:
+        elif o["cards_ran"] and not o["cards"] and not o.get("no_picks"):
             t = f"{NO_CARDS} ({n['night']})"
             alerts.open_issue(t, f"Night {n['night']} closed ({o['close_reason']}) with zero cards published. "
                                  "The run log in the job bucket has the per-stage counts.")
@@ -280,6 +304,8 @@ def feed_notices(cfg: dict, now: datetime, last_publish: dict | None, last_night
     if last_night:
         if last_night["close_reason"] == "failed":
             out.append("Last night failed: " + ", ".join(last_night["failures_by_stage"]))
+        elif last_night.get("no_picks"):
+            out.append("No new picks last night")
         elif last_night["cards_ran"] and not last_night["cards"]:
             out.append("Last night published no cards")
         if last_night["cap_limited"]:
