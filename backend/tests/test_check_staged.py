@@ -62,6 +62,7 @@ def test_clean_change_passes(repo):
     "config/reader_profile.local.yaml", "config/concept_state.local.yaml", ".env", "keys/server.pem",
     "data/s4/review.json", "eval/papers/p.pdf", "eval/labels/l.csv", "eval/commentary/c.json",
     "backend/spikes/out/x.json", "eval/out/texts/s1/a.html", "cards.json", ".claude/settings.local.json",
+    "scheduler/wrangler.toml", "scheduler/wrangler.jsonc", "scheduler/.dev.vars",
 ])
 def test_forbidden_paths(path):
     assert cs.forbidden(path)
@@ -71,6 +72,7 @@ def test_forbidden_paths(path):
     "config/reader_profile.example.yaml", ".env.example", "config/pipeline.yaml",
     "android/app/src/main/java/ff/data/Repo.kt", "backend/frontier_feed/data/x.py",
     "backend/frontier_feed/cards/checks.py", "prompts/card_v7.txt", ".claude/settings.json",
+    "scheduler/wrangler.example.toml", "scheduler/src/index.js",
 ])
 def test_allowed_paths(path):
     assert not cs.forbidden(path)

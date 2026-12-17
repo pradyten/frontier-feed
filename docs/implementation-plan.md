@@ -207,6 +207,22 @@ logging helper refuses free text from card, profile or gesture objects (tested).
   - Made-up ids came back as misses from OpenAlex and Semantic Scholar, and as zero reuse (HTTP 404)
     from Hugging Face.
 
+**Scheduler (DECISIONS 2026-12-16, built in `scheduler/`).** A Cloudflare Worker's Cron
+Triggers start the private workflows through `workflow_dispatch`, because GitHub's own cron started
+runs 11–16 hours late (measured, #55).
+- The Worker maps each cron to a workflow file through config (`JOBS`). Its token is
+  fine-grained, on the job repo only, with *Actions: read and write*. Crons, the repo name and the
+  token live only in Cloudflare or in a gitignored `scheduler/wrangler.toml`.
+- It sends the cron as the `schedule` input. The three workflow templates in
+  `deploy/job-repo/.github/workflows/` define that input and pass it on as `FF_SCHEDULE`, so the
+  late-start check keeps working.
+- Anything but a 2xx answer fails the invocation (5xx, 429, network errors and 20 s timeouts are
+  retried twice). The handler awaits the retries, so the invocation stays alive through them.
+- GitHub's cron is removed from submit and collect once the Worker is verified. It stays on the
+  watchdog as an independent fallback.
+- Free plan: 5 Cron Triggers per account; this uses 3 (verified, Cloudflare Workers limits,
+  2026-12-16). Cost: $0. Owner set-up: `scheduler/README.md`.
+
 | Public (this repo) | Private (job repo) |
 |---|---|
 | All code, prompts, `config/pipeline.yaml`, example configs, tests | `.github/workflows/nightly.yml` (submit and collect crons) |

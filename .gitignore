@@ -48,3 +48,11 @@ captures/
 Thumbs.db
 .idea/
 .vscode/
+
+# Scheduler Worker: local config holds the schedule and the private repo's name
+scheduler/wrangler.toml
+scheduler/wrangler.json
+scheduler/wrangler.jsonc
+scheduler/.dev.vars
+scheduler/.wrangler/
+scheduler/node_modules/
