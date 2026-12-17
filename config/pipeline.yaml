@@ -12,6 +12,8 @@ fields:
   # primary_subfields / primary_topics / any_topic_subfields) AND, if `with` is given, the paper
   # also has one of `with`'s arXiv categories or a topic in one of its subfields.
   # scope_check: the junk filter checks this scope (metadata can't); groups without one aren't checked.
+  # journals: false skips the group's OpenAlex journal lane (default true); its subfields and topics
+  # still assign groups. preprints: true adds medRxiv and bioRxiv.
   precedence: [pharma_health, robotics, quantum, space, ai_ml]   # the more specific group wins
   active:
     ai_ml:
@@ -19,6 +21,11 @@ fields:
       share: 0.283
       arxiv: [cs.LG, cs.AI, cs.CL, cs.CV, stat.ML, cs.NE, cs.MA, cs.IR]
       primary_subfields: ["1702", "1707"]   # Artificial Intelligence; Computer Vision and Pattern Recognition
+      # No journal lane (product decision on PR #66, owner agreed): S4's CS journals qualified at 5%,
+      # the lowest of any lane, and this lane was ~5,500 of ~7,000 journal papers per 14-day
+      # look-back. AI and ML comes from arXiv plus the curated lane. The subfields above still
+      # assign groups (arXiv papers' OpenAlex topics, curated journal papers); they're just not fetched.
+      journals: false
       # No scope check: tried in the #54 eval (run 2), it dropped clearly technical AI papers
       # (learning theory, video-LLM methods) to catch about 1% non-technical essays.
     robotics:

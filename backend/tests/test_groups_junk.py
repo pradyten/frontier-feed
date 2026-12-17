@@ -1,5 +1,6 @@
 """Focus-field groups, the junk filter and the night's triage stage (#54). Synthetic data, no network."""
 
+import copy
 import json
 from collections import Counter
 from datetime import date, datetime, timedelta, timezone
@@ -61,15 +62,77 @@ def test_config_shares_and_scope_checks():
 
 def test_journal_filters():
     f = groups.journal_filters(CFG, date(2026, 11, 16), date(2026, 11, 22))
-    assert set(f) == {"ai_ml", "robotics", "pharma_health", "quantum", "preprints",
+    # no AI-and-ML journal lane (product decision on PR #66): AI and ML is arXiv plus curated only
+    assert set(f) == {"robotics", "pharma_health", "quantum", "preprints",
                       "space:primary_topic.subfield.id", "space:primary_topic.id"}
     assert "primary_topic.subfield.id:3103" in f["space:primary_topic.subfield.id"]
-    assert "primary_topic.subfield.id:1702|1707" in f["ai_ml"]
+    assert not any("primary_topic.subfield.id:1702" in v for v in f.values())
+    assert "primary_topic.id:T10682|T10020" in f["quantum"]
     assert "primary_location.source.type:journal" in f["pharma_health"]
     assert f["pharma_health"].endswith("topics.subfield.id:1702|1707")     # AND an AI topic
     assert "primary_location.source.id:S3005729997|S4306402567" in f["preprints"]
     assert "type:article" not in f["preprints"]
     assert all("from_publication_date:2026-11-16" in v for v in f.values())
+
+
+def test_journals_false_skips_only_that_groups_journal_lane():
+    assert CFG["fields"]["active"]["ai_ml"]["journals"] is False
+    assert all(g.get("journals", True) for n, g in CFG["fields"]["active"].items() if n != "ai_ml")
+    cfg = copy.deepcopy(CFG)
+    cfg["fields"]["active"]["ai_ml"]["journals"] = True        # the flag, not a missing subfield
+    f = groups.journal_filters(cfg, date(2026, 11, 16), date(2026, 11, 22))
+    assert "primary_topic.subfield.id:1702|1707" in f["ai_ml"]
+    cfg["fields"]["active"]["quantum"]["journals"] = False
+    f = groups.journal_filters(cfg, date(2026, 11, 16), date(2026, 11, 22))
+    assert "quantum" not in f and "pharma_health" in f and "preprints" in f
+
+
+def test_ingest_fetches_no_ai_journal_lane_but_keeps_ai_arxiv_and_other_lanes(monkeypatch):
+    """The night asks OpenAlex for no AI-and-ML journal articles; AI arXiv papers and the pharma
+    and health, quantum and space lanes still come in and reach the junk filter. An AI journal
+    paper that arrives through the curated lane still gets the AI-and-ML group."""
+    from frontier_feed import curated
+    from frontier_feed.ingest import arxiv as arxiv_mod
+
+    def jr(doi, topic, sub):
+        return Candidate("T", "openalex", doi=doi, topic_ids=[topic, "T9"],
+                         topic_subfields=[sub, "1702"], abstract=ABS, venue_type="journal")
+
+    class FakeOA:
+        cost_usd = 0.0
+
+        def __init__(self):
+            self.filters = []
+
+        def topics_for_arxiv(self, ids):
+            return {}
+
+        def works(self, f):
+            self.filters.append(f)
+            if "primary_topic.subfield.id:1702|1707" in f and "topics.subfield.id" not in f:
+                return [jr("10.1/ai", "T1", "1702")]                 # would be an AI journal article
+            if "source.type:journal" in f and "subfield.id:2718" in f:
+                return [jr("10.1/health", "T2", "2718")]
+            if "T10682" in f:
+                return [jr("10.1/quantum", "T10682", "3107")]
+            if "subfield.id:3103" in f:
+                return [jr("10.1/space", "T3", "3103")]
+            return []
+
+    curated_paper = jr("10.1/curated-ai", "T4", "1707")
+    curated_paper.signals = [Signal(1, "nature_news_views", "https://n/1")]
+    monkeypatch.setattr(arxiv_mod, "harvest", lambda *a, **k: iter([ax("cs.LG", aid="2612.00009")]))
+    monkeypatch.setattr(curated, "signals", lambda *a, **k: ([], Counter()))
+    monkeypatch.setattr(curated, "attach", lambda m, refs, *a: (m + [curated_paper], Counter()))
+    oa = FakeOA()
+    cands, stats = night.ingest(CFG, date(2026, 12, 8), http=object(), oa=oa)
+    assert not any("primary_topic.subfield.id:1702|1707" in f and "source.type:journal" in f
+                   and "topics.subfield.id" not in f for f in oa.filters)
+    assert "openalex:ai_ml" not in stats
+    out, st, _ = night.screen(cands, CFG, seen={})
+    got = {(c.doi or c.arxiv_id): c.group for c in out}
+    assert got == {"2612.00009": "ai_ml", "10.1/health": "pharma_health", "10.1/quantum": "quantum",
+                   "10.1/space": "space", "10.1/curated-ai": "ai_ml"}
 
 
 # ---- OpenAlex topics and evidence -----------------------------------------------------------

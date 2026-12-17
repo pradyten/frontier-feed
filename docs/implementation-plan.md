@@ -487,6 +487,7 @@ holds no secret.
 | Word-cap tolerance (+15%) | `cards.cap_tolerance` | job (exists) |
 | Per-night spend ceiling (3×) | `budget.night_ceiling` | job |
 | Journal lane per active field: subfields and topics | `fields.active.<group>.openalex` | job |
+| Journal lane on or off per field (off for AI and ML, PR #66) | `fields.active.<group>.journals` | job |
 | arXiv categories per active field | `fields.active.<group>.arxiv` | job |
 | Watch-list window, proven bar, per group | `watchlist.groups.<group>.{window_days, bar}` (default `watchlist.default_window_days`, `watchlist.bar`) | job (S5) |
 | Watch-list refresh cadence, HF cap | `watchlist.{young_days, refresh_every_days, crossref_every_days, hf_every_days, hf_max_per_night}` | job (#55) |
@@ -508,15 +509,22 @@ assigning groups by arXiv category catches more than OpenAlex's subfields (estim
 ≈ 25,000–30,000 papers a month, ≈ $4.1–5.0 at $0.000165 each **(estimated)**. Before the focus
 fields it was $5–7.
 
+**Without the AI-and-ML journal lane (product decision on PR #66; section 13):** AI and ML comes
+from arXiv and the curated lane only. The first real nights put that lane at ≈ 5,500 of the
+≈ 7,000 journal papers in a 14-day look-back (measured, #55). Steady state is then
+≈ 1,000–1,500 junk-filter requests a night, ≈ $0.10–0.14 a night at ≈ $0.0001 a request, so
+**≈ $3–4 a month (estimated)**, down from ≈ $4.5–6. The first night with an empty seen list is
+≈ 5,500 requests, ≈ $0.53 (estimated). The table below uses $3–4.
+
 | Monthly line, $25 cap | Until S5 (judge off) | After S5 |
 |---|---|---|
-| Junk-filter triage, active fields only | ≈ $4–5 | ≈ $4–5 |
+| Junk-filter triage, active fields only (no AI-and-ML journal lane) | ≈ $3–4 | ≈ $3–4 |
 | Day-0 judge | $0 | ≈ $1–2 if Haiku (below) |
 | Claims vs evidence (#38) | ≈ $1–2 reserved | ≈ $1–2 reserved |
 | Classics (weekly, ~1 in 15) | within the card count | within the card count |
-| **Left for cards** | **≈ $18–20** | **≈ $16–19** |
-| **Cards a day at $0.071 (checks at list price)** | **≈ 8.5–9.4** | **≈ 7.5–8.9** |
-| **Cards a day at $0.059 (checks batched)** | **≈ 10.2–11.3** | **≈ 9.0–10.7** |
+| **Left for cards** | **≈ $19–21** | **≈ $17–20** |
+| **Cards a day at $0.071 (checks at list price)** | **≈ 8.9–9.9** | **≈ 8.0–9.4** |
+| **Cards a day at $0.059 (checks batched)** | **≈ 10.7–11.9** | **≈ 9.6–11.3** |
 
 **Day-0 judge estimate:**
 - k = 3 judgements of 10 short-listed papers in each of the 5 active groups each night is 4,500 a
@@ -711,7 +719,7 @@ candidate to one active group, or drops it if it matches none:
 
 | Group (share) | arXiv categories | Journal lane (OpenAlex primary topic) |
 |---|---|---|
-| AI and ML (⅓ of the main share) | cs.LG, cs.AI, cs.CL, cs.CV, stat.ML, cs.NE, cs.MA, cs.IR | Subfields Artificial Intelligence (1702), Computer Vision and Pattern Recognition (1707) |
+| AI and ML (⅓ of the main share) | cs.LG, cs.AI, cs.CL, cs.CV, stat.ML, cs.NE, cs.MA, cs.IR | **None** (dropped, product decision on PR #66; `journals: false`). Subfields Artificial Intelligence (1702) and Computer Vision and Pattern Recognition (1707) still assign the group to arXiv papers by their OpenAlex topics and to curated-lane journal papers |
 | Robotics and self-driving (⅓) | cs.RO | Robotics topics (e.g. T10653 Robot Manipulation and Learning, T10586 Robotic Path Planning) and T11099 Autonomous Vehicle Technology |
 | AI in pharma and health (⅓) | q-bio (BM, QM, GN, MN, TO, CB) or physics.med-ph, **together with** an AI category above. Not eess.IV: it's general image processing, so it would pull ordinary vision papers out of AI and ML | Subfields Health Informatics (2718), Radiology (2741), Drug Discovery (3002), Pharmaceutical Science (3003), Pharmacology (3004), Biomedical Engineering (2204), **with** a topic in subfield 1702 or 1707 |
 | Space, astrophysics and cosmology (part of the ~15% slot; scope changed on PR #63) | astro-ph.CO, astro-ph.HE, astro-ph.GA, astro-ph.SR, astro-ph.EP, gr-qc (hep-th only when cross-listed into those) | Subfield Astronomy and Astrophysics (3103); topics T10025 Black Holes and Theoretical Physics, T11090 Dark Matter and Cosmic Phenomena, T10325 Astro and Planetary Science, T10406 Planetary Science and Exploration |
@@ -723,6 +731,17 @@ candidate to one active group, or drops it if it matches none:
   q-bio cross-list still reaches pharma and health. The health signal may be any of a paper's OpenAlex topics
   (#54), so an AI-primary journal article with a secondary health topic also moves to pharma and
   health; the journal lane's fetch still asks for a health primary topic.
+- **No AI-and-ML journal lane** (product decision on PR #66, owner agreed). AI and ML comes from
+  arXiv plus the curated lane. Reasons: S4's CS journals qualified at 5%, the lowest of any lane,
+  and the lane was ≈ 5,500 papers per 14-day look-back, the bulk of junk-filter volume (measured,
+  below). Journals and preprints stay for pharma and health, quantum and space; robotics keeps its
+  journal lane too (the decision didn't cover it). An AI journal paper still reaches the feed
+  when the curated lane links it. **Side effect for pharma and health:** AI-primary journal
+  articles with a secondary health topic (≈ 250 a week, measured 16–22 Nov, the "+250" in the
+  table below) used to arrive through the AI-and-ML lane and land in pharma and health; they're no
+  longer fetched. The pharma-and-health lane still fetches health-primary articles with an AI topic.
+  Getting the other ≈ 250 back would be one more filter on that lane (≈ $0.1 a month,
+  estimated); that's a product call, not made here.
 - **"AI or ML is the core contribution"** can't be read from metadata. Metadata makes the paper a
   candidate, and the junk filter checks the rule as a scope check, as it already does for the
   interfaces rule. The group still comes from metadata.
@@ -745,13 +764,13 @@ candidate to one active group, or drops it if it matches none:
 
 | Group | arXiv a week | Journal articles a week |
 |---|---|---|
-| AI and ML (primary subfield 1702 or 1707) | 2,185 | 2,232 |
+| AI and ML (primary subfield 1702 or 1707) | 2,185 | 2,232 (not fetched since PR #66) |
 | Robotics and self-driving (topics above) | 485 | 206 |
-| AI in pharma and health | 58–83 (health subfield + AI topic, or the reverse) | 279 (+250 the other way round, mostly already counted in AI and ML) |
+| AI in pharma and health | 58–83 (health subfield + AI topic, or the reverse) | 279 (+250 the other way round, mostly already counted in AI and ML; not fetched since PR #66) |
 | Quantum (topics above) | 275 | 172 |
 | Space and aerospace (old scope, replaced on PR #63) | 10 | 74 |
 | Space, astrophysics and cosmology (PR #63, measured) | 728 (S4's week, by category) | 697 (OpenAlex count) |
-| **Active total, de-duplicated** | **≈ 2,800** | **≈ 3,000** |
+| **Active total, de-duplicated** | **≈ 2,800** | **≈ 3,000** (≈ 750–1,350 without AI and ML, estimated below) |
 
 - **The rows overlap,** so they add up to more than the total. Some robotics topics sit in the AI
   and Computer Vision subfields, and "AI primary with a health topic" is already in AI and ML. The
@@ -784,6 +803,16 @@ candidate to one active group, or drops it if it matches none:
   - **Steady state, once seen works:** new arXiv papers (≈ 900–1,300 a day in the groups) plus
     new and newly indexed journal articles (≈ 500 a day), so ≈ 1,500–2,000 requests and
     ≈ $0.15–0.19 a night, ≈ $4.5–6 a month (estimated; measured once real nights run).
+- **After dropping the AI-and-ML journal lane (PR #66; estimated from the measurements above):**
+  - **Journal lane:** ≈ 7,000 − 5,500 ≈ 1,500 papers per 14-day look-back, about 750 a week.
+    Summing the non-AI rows of the 16–22 Nov table gives more (≈ 1,350 a week: robotics 206,
+    pharma and health 279, quantum 172, space 697; the rows overlap a little). The two counts
+    come from different windows and dates; the run log settles it.
+  - **First night with an empty seen list:** ≈ 11,000 − 5,500 ≈ 5,500 requests, ≈ $0.53.
+  - **Steady state:** new arXiv papers (≈ 900–1,300 a day) plus new non-AI journal articles
+    (≈ 100–200 a day, the ≈ 500 above scaled by 1,500 / 7,000, with room for the higher count),
+    so ≈ 1,000–1,500 requests and ≈ $0.10–0.14 a night, **≈ $3–4 a month**. Measured once
+    real nights run with `seen` working.
 - **Abstracts:** 98 of 279 pharma-and-health journal articles that week had no abstract in OpenAlex
   (35%, measured), so they're dropped for free. Publisher abstract sources are a later question.
 

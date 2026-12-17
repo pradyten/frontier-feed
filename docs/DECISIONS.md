@@ -5,6 +5,27 @@ anywhere else in the repo.
 
 ---
 
+## 2026-12-16: AI and ML journal lane dropped; nightly runs triggered externally
+**Decision (#55, PRs #66, #68, #69):**
+- **AI and ML no longer fetches journal articles.** AI and ML comes from arXiv and the curated
+  lane. Config: `journals: false` on the AI and ML group.
+- **AI-first journal papers with a health angle come back** through one extra filter on the
+  pharma and health journal lane (to be built; ≈ $0.10 a month, estimated). They used to arrive
+  through the AI journal lane.
+- **Robotics, quantum and space keep their journal lanes.**
+- **Nightly runs are started by an external scheduler** (a Cloudflare Workers cron trigger calling
+  `workflow_dispatch` with a token that can only run workflows in the private job repo), not by
+  GitHub's own cron. GitHub's own cron stays only as a fallback, if it's kept at all.
+**Why:**
+- The AI journal lane was about 7,000 papers per 14-day look-back (measured), mostly overlapping
+  arXiv, and it roughly doubled junk-filter spend. Without it the junk filter is ≈ $3–4.5 a month
+  (estimated).
+- The health-angle papers sit in one of the three main fields, so losing them was not intended.
+- On real nights since Dec 12, GitHub's cron started submit runs 11–16 hours late and fired about
+  1 of 9 collect runs a night (measured), even on plain UTC schedules. Cards would not be ready by
+  morning.
+**Replaces:** journal fetching for every active group; GitHub cron as the nightly scheduler.
+
 ## 2026-12-07: Space slot = astrophysics and cosmology; junk filter scope checks
 **Decision (#54, PR #63):**
 - The small-slot space group is **Space, astrophysics and cosmology**: what's out there.
