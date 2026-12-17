@@ -72,13 +72,16 @@ def _or(xs) -> str:
 
 def journal_filters(cfg: dict, day_from: date, day_to: date, by: str = "publication") -> dict[str, str]:
     """One OpenAlex /works filter per active group for the journal lane (journal articles whose
-    primary topic is the group's), plus "preprints" for medRxiv and bioRxiv when a group asks
-    (#50). `by` = "publication" (publication_date) or "created" (when OpenAlex added the work:
-    the nightly window, since journals publish with a lag)."""
+    primary topic is the group's; groups with `journals: false` have none), plus "preprints" for
+    medRxiv and bioRxiv when a group asks (#50). `by` = "publication" (publication_date) or
+    "created" (when OpenAlex added the work: the nightly window, since journals publish with a
+    lag)."""
     when = (f"from_{by}_date:{day_from},to_{by}_date:{day_to}")
     journal = f"{when},type:article,primary_location.source.type:journal"
     out = {}
     for gname, g in active(cfg).items():
+        if g.get("journals", True) is False:
+            continue        # no journal lane (AI and ML, PR #66): arXiv and the curated lane only
         parts = []
         if g.get("primary_subfields"):
             parts.append(f"primary_topic.subfield.id:{_or(g['primary_subfields'])}")
