@@ -40,7 +40,7 @@ No slide scrolls internally.
 - Primary action (Deep dive in Claude) is an ink-filled button; others are outlined.
 - Touch targets ≥ 44 px. Text contrast ≥ 4.5:1.
 
-Active fields first (AI and ML, Robotics and self-driving, AI in pharma and health, Space and aerospace, Quantum); the others are paused (DECISIONS 2026-12-06). AI in pharma and health needs its own colour by the rules below.
+Active fields first (AI and ML, Robotics and self-driving, AI in pharma and health, Space and aerospace, Quantum); the others are paused (DECISIONS 2026-12-06). AI in pharma and health uses magenta `#B5179E` (owner, 2026-12-17). The job sends the active fields' colours to the phone in `app-config.json`, from `config/pipeline.yaml`.
 
 Starting groups. The final rotation groups are derived from the taxonomy (requirements §7); groups
 added that way (e.g. security, systems and software, signal processing, optics and photonics,
@@ -59,5 +59,6 @@ keeps 4.5:1 contrast.
 | Applied maths | `#7A9A0F` |
 | Chips | `#D98E04` |
 | Robotics and self-driving | `#F0601E` |
+| AI in pharma and health | `#B5179E` (owner, #59 plan review) |
 | Space and aerospace | `#1A87D9` |
 | Interfaces | `#A35C3D` |

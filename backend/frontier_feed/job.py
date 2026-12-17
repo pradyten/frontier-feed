@@ -22,7 +22,7 @@ import sys
 import traceback
 from datetime import datetime, timedelta, timezone
 
-from . import alerts, bundle, config, runlog
+from . import alerts, app_config, bundle, config, runlog
 from .http import describe
 from .jobstate import (JobState, add_run, advance, apply_adjustments, console_check, iso, max_failures_for,
                        meters, new_night, parse_iso, record_failure, utcnow)
@@ -52,7 +52,8 @@ class DryBatch:
 
 
 class Publish:
-    """Writes the night's bundle (validated by check_bundle) and adds it to cards/index.json."""
+    """Writes the night's bundle (validated by check_bundle), adds it to cards/index.json and writes
+    the phone's settings next to them (app-config.json, #59)."""
     name, final = "publish", True
 
     def __init__(self, storage: Storage, cfg: dict):
@@ -72,6 +73,7 @@ class Publish:
         index["bundles"].append({"date": night["night"], "key": key, "cards": len(cards)})
         index["bundles"].sort(key=lambda x: x["date"])
         self.s.put_json("cards", INDEX_KEY, index)
+        app_config.publish(self.s, self.cfg, night)      # next to the bundle (app_config.prefix)
         night["published"] = {"at": iso(now), "cards": len(cards), "key": key}
         stage["counts"] = {"cards": len(cards)}
         return None

@@ -1,0 +1,50 @@
+{
+  "schema_version": "1",
+  "groups": [
+    {
+      "key": "ai_ml",
+      "name": "AI and ML",
+      "share": 0.283,
+      "color": "#0C8DA0",
+      "text_color": "#0A7686"
+    },
+    {
+      "key": "robotics",
+      "name": "Robotics and self-driving",
+      "share": 0.283,
+      "color": "#F0601E",
+      "text_color": "#B64917"
+    },
+    {
+      "key": "pharma_health",
+      "name": "AI in pharma and health",
+      "share": 0.283,
+      "color": "#B5179E",
+      "text_color": "#B5179E"
+    },
+    {
+      "key": "space",
+      "name": "Space, astrophysics and cosmology",
+      "share": 0.075,
+      "color": "#1A87D9",
+      "text_color": "#1670B4"
+    },
+    {
+      "key": "quantum",
+      "name": "Quantum",
+      "share": 0.075,
+      "color": "#6A4CFF",
+      "text_color": "#694BFC"
+    }
+  ],
+  "gestures": {
+    "quick_swipe_s": 2
+  },
+  "retention": {
+    "unseen_days": 90,
+    "seen_until": "next_bundle"
+  },
+  "figures": {
+    "max_bytes": 2000000
+  }
+}

@@ -5,6 +5,19 @@ anywhere else in the repo.
 
 ---
 
+## 2026-12-17: Phone settings file (cards/app-config.json)
+**Decision (#59 plan review, owner):**
+- The job writes `cards/app-config.json` at publish, from `config/pipeline.yaml` only: the active
+  groups' names, shares and colours (`fields.active.<group>.{share, color, text_color}`) and the
+  `app` section (quick swipe-away, unseen expiry, seen-until rule, figure size cap). Contract:
+  `schemas/app-config.schema.json`.
+- **AI in pharma and health keeps magenta `#B5179E`** (design.md had no colour for it).
+- **A seen card stays in the feed until the next night's bundle arrives** (`app.retention.seen_until:
+  next_bundle`), unless it's saved; "Not interesting" and "Junk" still remove it at once.
+- The file goes next to the night's bundle, so it is under `review/` until #38 ships, like real bundles.
+**Why:** phone tunables change without a new app build; one source of truth for shares and colours.
+**Replaces:** the plan's "session" rule for seen cards, and design.md's missing health colour.
+
 ## 2026-12-16: Curated sources for AI in pharma and health
 **Decision (#51):**
 - **Added as tier 1:** Nature Medicine News & Views and Nature Machine Intelligence News & Views
