@@ -8,8 +8,9 @@ Every run records its Actions minutes and R2 operations in the month's ledger, w
 cards/status.json, and raises alerts (plan section 9). Output is counts, stage names and error
 classes only: never card text, gestures or the reader profile (CLAUDE.md).
 
-Real nights run ingestion and the junk filter (`triage`, #54, night.py); the cards stage comes in
-#57, so until then a real night publishes an empty bundle. --dry-run nights use fake batches that
+Real nights run ingestion and the junk filter (`triage`, #54, night.py), the day-0 judge, the watch
+list and the cards stage (#57, cards/stage.py); their bundles go to `review/` in the cards bucket
+until #38 ships (config `cards.night.publish_prefix`). --dry-run nights use fake batches that
 end after a set time and make no network or LLM calls (#53).
 """
 
@@ -55,25 +56,36 @@ class Publish:
     """Writes the night's bundle (validated by check_bundle) and adds it to cards/index.json."""
     name, final = "publish", True
 
-    def __init__(self, storage: Storage, cfg: dict):
+    def __init__(self, storage: Storage, cfg: dict, cards_stage=None):
         self.s, self.cfg = storage, cfg
+        self.cards_stage = cards_stage          # the night's Cards stage (shares its client and clock)
 
     def start(self, night, stage, now):
-        cards: list[dict] = []                  # dry run: no cards; M1a-6 fills this
+        counts: dict = {}
+        if night.get("dry_run"):
+            cards: list[dict] = []              # dry run: no cards
+            prefix = ""
+        else:
+            # the cards stage's passed cards; unfinished ones are carried to the next night (#57)
+            from .cards.stage import Cards, finalize
+            cards, counts = finalize(self.cards_stage or Cards(self.s, self.cfg), night, now)
+            # real cards go to the review folder until #38 ships (M1c); the phone reads bundles/
+            prefix = self.cfg["cards"]["night"]["publish_prefix"]
         b = bundle.make_bundle(cards, datetime.fromisoformat(night["night"]).date())
         problems = bundle.check_bundle(b, self.cfg["cards"]["word_caps"], self.cfg["cards"]["cap_tolerance"])
         if problems:
             raise RuntimeError(f"bundle failed check_bundle: {len(problems)} problems")
-        key = f"bundles/{night['night']}.json"
+        key = f"{prefix}bundles/{night['night']}.json"
         self.s.put_json("cards", key, b)
-        index, etag = self.s.get_json("cards", INDEX_KEY)
+        index_key = f"{prefix}{INDEX_KEY}"
+        index, etag = self.s.get_json("cards", index_key)
         index = index or {"bundles": []}
         index["bundles"] = [x for x in index["bundles"] if x["date"] != night["night"]]
         index["bundles"].append({"date": night["night"], "key": key, "cards": len(cards)})
         index["bundles"].sort(key=lambda x: x["date"])
-        self.s.put_json("cards", INDEX_KEY, index)
+        self.s.put_json("cards", index_key, index)
         night["published"] = {"at": iso(now), "cards": len(cards), "key": key}
-        stage["counts"] = {"cards": len(cards)}
+        stage["counts"] = {**counts, "cards": len(cards)}
         return None
 
 
@@ -82,8 +94,10 @@ def stages(storage: Storage, cfg: dict, dry_run: bool) -> list:
         from . import night
         from .judge_day0 import Judge
         from .watchlist import Watchlist
+        from .cards.stage import Cards
+        cards = Cards(storage, cfg)
         return [night.Triage(storage, cfg), Judge(storage, cfg), Watchlist(storage, cfg),
-                night.NotBuilt("cards"), Publish(storage, cfg)]
+                cards, Publish(storage, cfg, cards)]
     m = cfg["job"]["dry_run_batch_minutes"]
     return [DryBatch("triage", m["triage"]), DryBatch("cards", m["cards"]), Publish(storage, cfg)]
 

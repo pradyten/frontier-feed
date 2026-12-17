@@ -133,9 +133,10 @@ class Http:
     # ---- request -----------------------------------------------------------------------------
     def request(self, method: str, url: str, *, params: dict | None = None, json_body=None,
                 headers: dict | None = None, cache: bool = True, expect_json: bool = False,
-                give_up_at: float | None = None):
-        """Returns text (or parsed JSON when expect_json). Raises HttpError on final failure."""
-        cpath = self._cache_path(method, url, params, json_body) if cache else None
+                give_up_at: float | None = None, expect_bytes: bool = False):
+        """Returns text (parsed JSON when expect_json, raw bytes when expect_bytes: never cached).
+        Raises HttpError on final failure."""
+        cpath = self._cache_path(method, url, params, json_body) if cache and not expect_bytes else None
         if cpath and cpath.exists():
             self.cache_hits[urlsplit(url).netloc] += 1
             payload = json.loads(cpath.read_text(encoding="utf-8"))
@@ -159,6 +160,8 @@ class Http:
                 self.headers_seen[host] = {k.lower(): v for k, v in r.headers.items()
                                            if k.lower() not in SECRET_HEADERS}
                 if r.status_code < 400:
+                    if expect_bytes:
+                        return r.content
                     body = r.json() if expect_json else r.text
                     if cpath:
                         cpath.parent.mkdir(parents=True, exist_ok=True)

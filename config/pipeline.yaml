@@ -327,6 +327,50 @@ cards:
   margin: 1.5
   # Days of usage averaged for "reached per day" (pacer.reached_per_day). Tuned by: how fast demand moves.
   reached_window_days: 7
+  # The nightly card stage (#57, cards/stage.py). Values are starting points with their reason and
+  # tuning signal (architecture brief, "Tunable values").
+  night:
+    # Papers started = the pacer's cards / this. Reason: V7 held-out kept 16 of 20 (measured, #45);
+    # the cost per kept card already pays for the dropped ones. Tuned by: kept / started in the run log.
+    expected_keep_rate: 0.8
+    # The pacer uses the month's measured cost per kept card once this many cards were kept this
+    # month; before that, budget.cost_per_kept_card_usd. Reason: a few cards make a noisy average.
+    running_cost_min_kept: 20
+    # Work not finished by publish (held by #38, stopped by the budget, cut by the deadline) is
+    # carried, its paid answers cached, for this many nights, then dropped (counted).
+    carry_max_nights: 3
+    # Picks not reached (the pacer's count was lower) wait this many nights before they're dropped.
+    # Reason: expert picks are rare and the watch list makes each pick once. Tuned by: waiting_expired.
+    pick_wait_nights: 7
+    # Published paper keys are remembered this long, so a paper never gets a second card.
+    carded_keep_days: 365
+    # A card expires this many days after it's created (requirements section 3: unseen items ~90 days).
+    retention_days: 90
+    # A batch request that errors or expires is sent again this many times, then the paper is dropped.
+    request_retries: 1
+    # Effort for the checker and the gate's "understood" check: medium, as in V7 (eval/v7_eval.py).
+    checker_effort: medium
+    gate_effort: medium
+    # max_tokens per structured check call, as in V7: Haiku 8000, other models 16000 (thinking counts).
+    max_tokens: {claude-haiku-5-5: 8000, default: 16000}
+    # Minutes of one run the stage may use, counted from when the run starts advancing the night (so
+    # time spent on triage and the watch list comes out of it): fetching text, and waiting on its
+    # batches in-process so several rounds finish in one run (most small batches end within
+    # minutes). Inside the collect workflow's 20-minute timeout. Tuned by: Actions minutes vs rounds.
+    run_budget_minutes: 8
+    # Text fetching stops this many minutes before the run budget ends (the rest of the run sends the round).
+    extract_reserve_minutes: 2
+    # Seconds between checks on a running batch inside a run.
+    poll_interval_s: 30
+    # Rounds (batches) a night may send. V7 needs 5 for a card that passes first time and 9 with a
+    # trim and a rewrite; a #38 retry adds one each. Past this, the night publishes what passed and
+    # carries the rest. Reason: bounds a check that keeps failing. Tuned by: rounds in the run log.
+    max_rounds: 16
+    # Seconds between requests per host (arXiv's terms: one request every 3 s).
+    min_interval_s: {arxiv.org: 3.1, api.openalex.org: 0.2, www.ebi.ac.uk: 0.2}
+    # Where real bundles go in the cards bucket. "review/" until #38 ships (M1c): the phone reads
+    # bundles/ and index.json at the top level only. Set to "" when #38 is in the gate.
+    publish_prefix: "review/"
 
 # ---- Budget pacer (requirements §10; plan section 1; pacer.py) -----------------------------------
 budget:
@@ -396,6 +440,8 @@ ledger:
 # Checked 2026-12-05; re-checked 2026-12-12 against platform.claude.com/docs/en/about-claude/pricing (#55).
 prices:
   claude-haiku-5-5: {input: 0.05, output: 0.25}
+  claude-sonnet-5-5: {input: 1.0, output: 5.0}     # the card writer's batches (#57) and #38's
+  claude-opus-5-5: {input: 2.0, output: 10.0}      # the hook check's batches (#57)
   # List prices (Batch API halves them); from eval/ (T2, #19). Card checks run sync in the eval.
   claude-sonnet-5-5-list: {input: 2.0, output: 10.0}
   claude-haiku-5-5-list: {input: 0.10, output: 0.50}

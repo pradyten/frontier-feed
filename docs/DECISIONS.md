@@ -5,6 +5,22 @@ anywhere else in the repo.
 
 ---
 
+## 2026-12-17: Cards in the nightly job: rounds of batches, carry-over, review folder
+**Decision (#57, engineering; for the owner's review on the PR):**
+- The night runs the V7 card code unchanged, by replay over Message Batches. Concept picks go
+  through a batch too, not a synchronous call (#55: the night uses batches only).
+- A card takes **5 rounds** when it passes first time and up to ~10 with a trim and a rewrite.
+  - Each run waits on its batch in-process for up to `cards.night.run_budget_minutes` (8).
+  - This adds Actions minutes: estimated ≈ 8–16 a night, ≈ 250–500 a month. It's the knob to
+    turn if minutes run high.
+- **Unfinished work is carried, not lost:** cards #38 holds, papers stopped by the budget or the
+  deadline, and picks the pacer didn't reach. Paid answers are cached, so the next night doesn't
+  pay for them again.
+- Real bundles go to `review/` in the cards bucket until #38 ships (M1c).
+**Why:** the deadline, the monthly cap and #38's `held` all leave work mid-way; dropping it would
+waste paid calls and expert picks the watch list makes only once.
+**Replaces:** the plan's "concept picks (Haiku, sync)" before the cards round.
+
 ## 2026-12-16: Curated sources for AI in pharma and health
 **Decision (#51):**
 - **Added as tier 1:** Nature Medicine News & Views and Nature Machine Intelligence News & Views
