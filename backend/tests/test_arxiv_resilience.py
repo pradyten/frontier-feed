@@ -47,7 +47,9 @@ OAI_ERR = '<OAI-PMH xmlns="http://www.openarchives.org/OAI/2.0/"><error code="{}
 
 class FakeOAI:
     """OAI-PMH for synthetic sets: every (set, day) has two pages; tokens are `<set>|<day>|2`.
-    `fail[(set, day, page)]` = how many more 503s that page answers (-1: for ever)."""
+    `fail[(set, day, page)]` = how many more errors that page answers (-1: for ever), with HTTP
+    status `status` (default 503); `garbled[(set, day, page)]` likewise answers a 200 whose body
+    isn't XML (an HTML error page, or a cut-off body when `cut` is set)."""
 
     def __init__(self, sets=("cs", "physics", "eess", "q-bio", "stat")):
         self.sets = sets
@@ -55,6 +57,9 @@ class FakeOAI:
         self.bad_tokens: set[str] = set()
         self.requests: list[dict] = []
         self.retry_after: str | None = None
+        self.status = 503
+        self.garbled: dict[tuple, int] = {}
+        self.cut = False
 
     def ids(self, s, day, page):
         return [f"2612.{abs(hash((s, day))) % 9000 + 1000}{page}{k}" for k in range(2)]
@@ -74,8 +79,13 @@ class FakeOAI:
         if n:
             self.fail[(s, day, page)] = n - 1 if n > 0 else n
             h = {"Retry-After": self.retry_after} if self.retry_after else {}
-            return httpx.Response(503, text="first byte timeout", headers=h)
-        return httpx.Response(200, text=page_xml(self.ids(s, day, page), f"{s}|{day}|2" if page == 1 else None))
+            return httpx.Response(self.status, text="first byte timeout", headers=h)
+        body = page_xml(self.ids(s, day, page), f"{s}|{day}|2" if page == 1 else None)
+        n = self.garbled.get((s, day, page), 0)
+        if n:
+            self.garbled[(s, day, page)] = n - 1 if n > 0 else n
+            body = body[: len(body) // 2] if self.cut else "<html><body>Service unavailable</body>"
+        return httpx.Response(200, text=body)
 
 
 def make_http(oai: FakeOAI, sleeps: list | None = None) -> Http:
@@ -349,3 +359,201 @@ def test_a_raising_stage_records_status_and_host_on_the_night(monkeypatch):
         with pytest.raises(job.StageFailed):
             job._advance_one(js, CFG, NIGHT, T0 + timedelta(hours=i))
         assert _night(s)["closed"] == (i == CFG["job"]["stage_max_failures"]["triage"])
+
+
+# ---- #78 review hardening --------------------------------------------------------------------
+@pytest.mark.parametrize("cut", [False, True])
+def test_a_200_that_isnt_xml_counts_a_failed_run_instead_of_raising(cut):
+    """A 200 whose body is an HTML page or cut off: ParseError used to escape the harvest."""
+    oai, store = FakeOAI(), DictStore()
+    oai.cut = cut
+    oai.garbled[("cs", Y.isoformat(), 2)] = 1
+    p = harvest(make_http(oai), store, sets=("cs", "physics"))
+    u = p["units"][f"cs/{Y}"]
+    assert u["status"] == "pending" and u["failed_runs"] == 1 and u["last_error"] == "ParseError"
+    assert p["units"][f"physics/{Y}"]["status"] == "done"         # the next unit still ran
+    p = harvest(make_http(oai), store, sets=("cs", "physics"))
+    assert p["units"][f"cs/{Y}"]["status"] == "done" and len(store.records[f"cs/{Y}"]) == 4
+
+
+def test_a_token_that_keeps_failing_is_dropped_and_the_day_restarts():
+    """A token page answering 5xx run after run: after arxiv_oai.token_max_failed_runs runs the
+    token is dropped, so the next run restarts the day instead of resending it until give-up."""
+    n = CFG["arxiv_oai"]["token_max_failed_runs"]
+    oai, store = FakeOAI(), DictStore()
+    oai.fail[("cs", Y.isoformat(), 2)] = -1
+
+    def run():
+        return arxiv.harvest_units(make_http(oai), ["cs"], [Y], Y - timedelta(days=10), Y, store,
+                                   today=date(2026, 12, 8), token_max_failed_runs=n)
+    for i in range(1, n):
+        u = run()["units"][f"cs/{Y}"]
+        assert u["token"] == f"cs|{Y}|2"                 # a one-off failure still resumes from the token
+    u = run()["units"][f"cs/{Y}"]
+    assert u["token"] is None and u["restarts"] == 1 and u["status"] == "pending"
+    assert len(store.records[f"cs/{Y}"]) == 2           # page 1 kept until a restart replaces it
+    oai.fail.clear()
+    oai.requests.clear()
+    u = run()["units"][f"cs/{Y}"]
+    assert "resumptionToken" not in oai.requests[0] and oai.requests[0]["from"] == Y.isoformat()
+    assert u["status"] == "done" and len(store.records[f"cs/{Y}"]) == 4    # no duplicates
+
+
+def test_a_4xx_on_a_token_drops_it_at_once():
+    oai, store = FakeOAI(), DictStore()
+    oai.status = 400
+    oai.fail[("cs", Y.isoformat(), 2)] = 1
+    u = harvest(make_http(oai), store)["units"][f"cs/{Y}"]
+    assert u["token"] is None and u["restarts"] == 1 and u["last_error"] == "HttpError:400@oaipmh.arxiv.org"
+    oai.requests.clear()
+    harvest(make_http(oai), store)
+    assert "resumptionToken" not in oai.requests[0]
+
+
+def test_a_failed_unit_keeps_its_partial_pages():
+    s = MemoryStorage()
+    nt = new_night(NIGHT, [], T0, CFG["job"]["deadline_hours"], False)
+    oai = FakeOAI()
+    oai.fail[("cs", Y.isoformat(), 2)] = -1
+    late = T0 + timedelta(hours=CFG["job"]["deadline_hours"] - CFG["arxiv_oai"]["give_up_hours_before_deadline"])
+    src = night.ResumableArxiv(night.HarvestStore(s, nt), CFG, nt, late, owner="run-a")
+    got = src(make_http(oai))
+    assert src.failed == {"cs": "HttpError:503@oaipmh.arxiv.org"}
+    page1 = {f"2612.{abs(hash(('cs', Y.isoformat()))) % 9000 + 1000}1{k}" for k in range(2)}
+    page2 = {f"2612.{abs(hash(('cs', Y.isoformat()))) % 9000 + 1000}2{k}" for k in range(2)}
+    ids = {c.arxiv_id for c in got}
+    assert page1 <= ids and not (page2 & ids)
+
+
+def test_http_errors_and_retry_logs_carry_no_url_params(caplog):
+    """The resumptionToken (and any query) stays out of HttpError messages and retry log lines."""
+    import logging
+    oai = FakeOAI()
+    oai.fail[("cs", Y.isoformat(), 2)] = -1
+    caplog.set_level(logging.INFO)
+    with pytest.raises(HttpError) as ex:
+        make_http(oai).get(arxiv.OAI, params={"verb": "ListRecords", "resumptionToken": f"cs|{Y}|2"})
+    assert str(ex.value) == "HTTP 503: oaipmh.arxiv.org/oai"
+    lines = [r.getMessage() for r in caplog.records]
+    assert any(line.startswith("retry oaipmh.arxiv.org after 503") for line in lines)
+    for line in lines + [str(ex.value)]:
+        assert "resumptionToken" not in line and "?" not in line and "verb" not in line and "cs|" not in line
+
+
+def test_tests_have_a_global_timeout(pytestconfig):
+    """pytest-timeout is installed with a global timeout, so a loop regression fails, not hangs."""
+    assert pytestconfig.pluginmanager.hasplugin("timeout")
+    assert 0 < float(pytestconfig.getini("timeout")) <= 300
+
+
+# ---- one harvest per night: the lease -------------------------------------------------------
+def test_a_live_lease_makes_a_second_run_wait_without_touching_arxiv():
+    s, oai = MemoryStorage(), FakeOAI()
+    nt = new_night(NIGHT, [], T0, CFG["job"]["deadline_hours"], False)
+    ttl = timedelta(minutes=CFG["arxiv_oai"]["lease_minutes"])
+    a = night.HarvestStore(s, nt)
+    assert a.acquire("run-a", T0, ttl)                               # run A is harvesting
+    b = night.ResumableArxiv(night.HarvestStore(s, nt), CFG, nt, T0, wall=lambda: T0 + timedelta(minutes=5),
+                             owner="run-b")
+    with pytest.raises(night.HarvestPending) as ex:
+        b(make_http(oai))
+    assert ex.value.busy and ex.value.note() == "arxiv harvest: another run is harvesting this night"
+    assert oai.requests == [] and s.get_json("job", f"nights/{NIGHT}/arxiv/progress.json")[0] is None
+    # A's lease expires (it crashed): B takes it over, harvests, and releases it
+    b.wall = lambda: T0 + ttl + timedelta(seconds=1)
+    assert len(b(make_http(oai))) == 15 * 4
+    lease = s.get_json("job", f"nights/{NIGHT}/arxiv/lease.json")[0]
+    assert lease["owner"] is None
+    assert night.HarvestStore(s, nt).acquire("run-c", T0 + ttl + timedelta(minutes=1), ttl)   # free again
+
+
+def test_a_released_lease_lets_the_next_run_in_at_once():
+    s = MemoryStorage()
+    nt = new_night(NIGHT, [], T0, CFG["job"]["deadline_hours"], False)
+    ttl = timedelta(minutes=20)
+    a = night.HarvestStore(s, nt)
+    assert a.acquire("run-a", T0, ttl)
+    a.release(T0 + timedelta(minutes=1))
+    assert night.HarvestStore(s, nt).acquire("run-b", T0 + timedelta(minutes=2), ttl)
+
+
+def test_two_runs_racing_for_the_lease_cannot_both_win():
+    """Both read the lease before either writes: the conditional put lets only one in, whether the
+    lease is new (If-None-Match) or an expired one being taken over (If-Match on the etag read)."""
+    ttl = timedelta(minutes=20)
+    nt = new_night(NIGHT, [], T0, CFG["job"]["deadline_hours"], False)
+
+    class Racy(MemoryStorage):
+        """Lets run C write the lease between run B's read and B's put."""
+        rival = None
+
+        def get_json(self, role, key):
+            out = super().get_json(role, key)
+            if key.endswith("lease.json") and self.rival:
+                rival, self.rival = self.rival, None
+                assert rival()
+            return out
+
+    for expired_lease in (False, True):
+        s = Racy()
+        if expired_lease:
+            assert night.HarvestStore(s, nt).acquire("run-a", T0 - 2 * ttl, ttl)
+        s.rival = lambda s=s: night.HarvestStore(s, nt).acquire("run-c", T0, ttl)
+        assert not night.HarvestStore(s, nt).acquire("run-b", T0, ttl)
+        assert s.get_json("job", f"nights/{NIGHT}/arxiv/lease.json")[0]["owner"] == "run-c"
+
+
+def test_overlapping_submit_and_collect_runs_harvest_once(world, monkeypatch):
+    """A run that finds another run's live lease waits (no failure, no arXiv requests)."""
+    real = night.ResumableArxiv.__call__
+    held = {}
+
+    def other_run_holds_it(self, http):
+        if not held:                                 # the other run took the lease just before us
+            held["ok"] = self.store.acquire("other-run", self.wall(), timedelta(minutes=20))
+        return real(self, http)
+    monkeypatch.setattr(night.ResumableArxiv, "__call__", other_run_holds_it)
+    assert job.main(["submit"]) == 0
+    tri = _night(world.s)["stages"][0]
+    assert held["ok"] and tri["status"] == "pending" and not tri.get("failures")
+    assert tri["note"] == "arxiv harvest: another run is harvesting this night"
+    assert world.oai.requests == [] and world.batches.created == {}
+
+
+def test_lease_outlasts_one_harvest():
+    ao = CFG["arxiv_oai"]
+    assert ao["lease_minutes"] >= ao["run_budget_minutes"] + 5
+
+
+# ---- the deadline passes with arXiv units still open ------------------------------------------
+def test_deadline_with_open_arxiv_units_records_and_alerts_source_failed(world):
+    """A late submit: cs keeps failing, and the next run comes after the deadline. The triage stage
+    is skipped there; the night must still say why (Source failed: arXiv), not only 'no cards'."""
+    world.oai.fail.update({("cs", (Y - timedelta(days=i)).isoformat(), 1): -1 for i in range(3)})
+    assert job.main(["submit"]) == 0
+    assert world.opened == []
+    world.clock["now"] = T0 + timedelta(hours=CFG["job"]["deadline_hours"], minutes=5)
+    assert job.main(["collect"]) == 0
+    n = _night(world.s)
+    tri = n["stages"][0]
+    assert n["closed"] and n["close_reason"] == "deadline" and tri["status"] == "skipped"
+    assert tri["counts"]["source_failed:arxiv:cs"] == 1
+    assert tri["note"] == "source arxiv:cs failed (HttpError:503@oaipmh.arxiv.org)"
+    (title, body), = [o for o in world.opened if o[0].startswith("Source failed")]
+    assert title == f"Source failed: arXiv ({NIGHT})" and "deadline" in body and "?" not in body
+    log = world.s.get_json("job", "runlog/2026-12.json")[0]
+    events = [e for r in log["runs"] for e in r["events"]]
+    assert any("triage: skipped at the deadline (source arxiv:cs failed (HttpError:503@oaipmh.arxiv.org))" in e
+               for e in events)
+
+
+def test_deadline_before_the_harvest_reached_some_units_names_them_not_reached():
+    s = MemoryStorage()
+    nt = new_night(NIGHT, [], T0, CFG["job"]["deadline_hours"], False)
+    store = night.HarvestStore(s, nt)
+    p = {"units": {f"{x}/{(Y - timedelta(days=i)).isoformat()}": {**arxiv.new_unit(), "status": "done"}
+                   for x in CFG["scope"]["arxiv_sets"] if x != "stat" for i in range(3)}}
+    store.save(p)
+    src = night.ResumableArxiv(store, CFG, nt, T0 + timedelta(hours=20), owner="x")
+    assert src.give_up_at_deadline() == {"stat": "not_reached"}
+    assert sum(u["status"] == "failed" for u in store.load()["units"].values()) == 3

@@ -15,7 +15,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8"]
+dev = ["pytest>=8", "pytest-timeout>=2.3"]   # pytest-timeout: MIT
 
 [build-system]
 requires = ["setuptools>=68"]
@@ -27,3 +27,5 @@ include = ["frontier_feed*"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
+# A loop regression (e.g. a harvest that never stops) fails the test instead of hanging CI.
+timeout = 60
