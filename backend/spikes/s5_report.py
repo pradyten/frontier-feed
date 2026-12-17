@@ -88,7 +88,7 @@ def render(t: dict, s5: dict, cfg: dict, spend) -> str:
         L += ["## 2. Watch-list backtest (C1: chosen on week 1, reported on week 2)", "",
               "Picks/day are scaled to the field's full nightly volume (est.); lift, precision and recall are "
               "on the sample (meas.). Random baseline: lift 1 by definition, CI at the same pick count. "
-              "Triage baseline: top picks by the day-0 triage composite at the same volume (titles hidden).", "",
+              "Triage baseline: top picks by the day-0 triage composite at the same pick rate (titles and venues hidden in C1).", "",
               "| Field | Outcome | Commentary signal | Min picks/day | Window | Bar | Wk2 picks/day (est.) | Wk2 lift [CI] | "
               "Wk2 lift, post-window citations only | Wk2 recall | Median days to pick | Random CI | Triage lift |",
               "|---|---|---|---|---|---|---|---|---|---|---|---|---|"]

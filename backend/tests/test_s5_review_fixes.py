@@ -330,3 +330,93 @@ def test_sonnet_j2_fits_its_cap_even_in_the_worst_case():
     r, _ = jd.score_requests(its, "J2", S5, sys_p, "claude-sonnet-5-5")
     assert r[0]["params"]["max_tokens"] == 128
     assert cm.estimate_requests(r, "score", S5, CFG) <= cm.worst_case(r, S5, CFG) < S5["judge"]["sonnet_max_usd"]
+
+
+# ---- second review ----------------------------------------------------------------------------------
+def test_create_goes_through_the_no_retry_resource(tmp_out):
+    retrying, no_retry = Batches(), Batches()
+    c = SimpleNamespace(messages=SimpleNamespace(batches=retrying), no_retry_batches=no_retry)
+    no_retry.store = retrying.store                          # same server, two views
+    no_retry.created = retrying.created
+    cm.run_batches("t", reqs(2), "score", S5, CFG, client=c, poll_s=0)
+    assert retrying.created == no_retry.created and len(no_retry.created) == 1
+    assert cm.Spend(S5).pending == 0
+
+
+def test_anthropic_client_disables_sdk_retries_for_create(monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test-not-a-real-key")
+    c = cm.anthropic_client()
+    assert c.no_retry_batches._client.max_retries == 0
+    assert not hasattr(c.messages, "create")                 # still batch-only
+
+
+def test_reconcile_tolerates_a_fast_laptop_clock():
+    now = datetime.now(timezone.utc)
+    rc = SimpleNamespace(processing=4, succeeded=0, errored=0, canceled=0, expired=0)
+    lst = [SimpleNamespace(id="real", created_at=now, request_counts=rc)]
+    c = client(SimpleNamespace(list=lambda limit: lst))
+    marker = {"at": (now + timedelta(minutes=5)).isoformat(), "n": 4, "first_id": "x"}   # clock 5 min fast
+    assert cm.reconcile(c, marker, 900, 600) == "real"
+    assert cm.reconcile(c, marker, 900, 60) is None                                      # old 60 s bound missed it
+
+
+def test_reconcile_skips_known_batches_and_resolves_several_by_first_id():
+    now = datetime.now(timezone.utc)
+    rc = SimpleNamespace(processing=0, succeeded=2, errored=0, canceled=0, expired=0)
+    mine = SimpleNamespace(id="mine", created_at=now, request_counts=rc, processing_status="ended")
+    other = SimpleNamespace(id="other", created_at=now - timedelta(seconds=30), request_counts=rc, processing_status="ended")
+    prev = SimpleNamespace(id="prev", created_at=now - timedelta(seconds=60), request_counts=rc, processing_status="ended")
+    res = {"mine": ["a1", "a2"], "other": ["b1", "b2"], "prev": ["c1", "c2"]}
+    api = SimpleNamespace(list=lambda limit: [mine, other, prev],
+                          results=lambda bid: [SimpleNamespace(custom_id=i) for i in res[bid]])
+    marker = {"at": now.isoformat(), "n": 2, "first_id": "a1"}
+    assert cm.reconcile(client(api), marker, 900, 600, known={"prev"}) == "mine"
+    other.processing_status = mine.processing_status = "in_progress"
+    with pytest.raises(cm.BatchUnresolved):
+        cm.reconcile(client(api), marker, 900, 600, known={"prev"})
+    assert cm.reconcile(client(api), dict(marker, n=3), 900, 600) is None
+
+
+def test_orphan_submitting_estimates_are_cleared(tmp_out):
+    sp = cm.Spend(S5)
+    sp.submitted("submitting:gone", 3.0)                     # its state entry was removed by hand
+    sp.submitted("submitting:live", 1.0)
+    sp.submitted("msgbatch_running", 0.5)
+    store.dump(tmp_out / "s5" / "batches" / "x.state.json",
+               {"running": [], "attempts": {}, "submitting": [{"marker": "submitting:live"}]})
+    sp.clear_orphans(cm.active_markers())
+    assert set(cm.Spend(S5).data["pending"]) == {"submitting:live", "msgbatch_running"}
+
+
+def test_sonnet_needs_an_explicit_setup(tmp_out, monkeypatch):
+    out = tmp_out / "s5"
+    store.append_jsonl(out / "judge_set.jsonl", [item("a", positive=True), item("b")])
+    store.append_jsonl(out / "cohorts" / "pool.sample.jsonl", [{}])
+    store.dump(out / "tables.json", _tables(0.4, 0.6))
+    calls = []
+    monkeypatch.setattr(cm, "run_batches", lambda *x, **k: calls.append(x[0]))
+    a = SimpleNamespace(dry_run=False, model="claude-sonnet-5-5", setup=None, force_sonnet=False)
+    assert main.phase_judge(a, S5, CFG) is False and calls == []
+    assert main.phase_judge(SimpleNamespace(**{**vars(a), "setup": "J2"}), S5, CFG) and calls == ["judge_J2_claude_sonnet_5_5"]
+
+
+def test_dry_run_never_replaces_real_tables_or_report(tmp_out):
+    out = tmp_out / "s5"
+    store.dump(out / "tables.json", {"real": True})
+    (out / "report.md").write_text("REAL")
+    a = SimpleNamespace(dry_run=True)
+    assert main.phase_backtest(a, S5, CFG) and main.phase_report(a, S5, CFG)
+    assert store.load(out / "tables.json") == {"real": True} and (out / "report.md").read_text() == "REAL"
+    assert (out / "tables.dryrun.json").exists() and (out / "report.dryrun.md").exists()
+
+
+def test_openalex_usage_keyed_by_utc_date(tmp_out, monkeypatch):
+    from frontier_feed.ingest.openalex import OpenAlex
+
+    def fake_get(self, p, **kw):
+        self.cost_usd += 0.1
+        return {}
+    monkeypatch.setattr(OpenAlex, "_get", fake_get)
+    oa = cm.metered_openalex(None, S5, usage_path=tmp_out / "u.json")
+    oa._get("/works")
+    assert list(store.load(tmp_out / "u.json")) == [datetime.now(timezone.utc).date().isoformat()]

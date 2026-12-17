@@ -142,5 +142,5 @@ at $3.5 on top of what's already spent.
 
 ### Afterwards
 
-Share `data/s5/report.md` with the engineer (aggregates only: no titles, abstracts or ids). Never
+Share `../data/s5/report.md` (the `data` folder sits next to `backend`) with the engineer (aggregates only: no titles, abstracts or ids). Never
 commit anything under `data/`.

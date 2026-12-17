@@ -550,6 +550,9 @@ def phase_judge(a, s5, cfg):
     j = s5["judge"]
     model = a.model or j["model"]
     if model != j["model"]:
+        if not a.setup:
+            print(f"[judge] {model} needs an explicit --setup (the plan's Sonnet re-run is --setup J2)", flush=True)
+            return False
         if not sonnet_allowed(store.load(cm.OUT / "tables.json")) and not getattr(a, "force_sonnet", False):
             print(f"[judge] {model} refused: the plan allows it only when every Haiku setup's AUC CI includes "
                   "0.5 (run --phase backtest first). Override with --force-sonnet only on the product "
@@ -654,8 +657,9 @@ def phase_backtest(a, s5, cfg):
             tables["chosen"][g] = res
     tables["judge"] = judge_tables(s5, cfg)
     tables["probe"] = probe_table(s5)
-    store.dump(cm.out("tables.json"), tables)
-    print("[backtest] wrote data/s5/tables.json", flush=True)
+    name = "tables.dryrun.json" if a.dry_run else "tables.json"      # a dry run never replaces real tables
+    store.dump(cm.out(name), tables)
+    print(f"[backtest] wrote data/s5/{name}", flush=True)
     return True
 
 
@@ -745,12 +749,12 @@ def probe_table(s5) -> dict:
 
 def phase_report(a, s5, cfg):
     from . import s5_report
-    tables = store.load(cm.OUT / "tables.json")
+    tables = store.load(cm.OUT / ("tables.dryrun.json" if a.dry_run else "tables.json"))
     if not tables:
         print("[report] run --phase backtest first")
-        return False
+        return a.dry_run
     md = s5_report.render(tables, s5, cfg, cm.Spend(s5))
-    p = cm.out("report.md")
+    p = cm.out("report.dryrun.md" if a.dry_run else "report.md")
     p.write_text(md, encoding="utf-8")
     print(f"[report] wrote {p} ({len(md.splitlines())} lines)")
     return True

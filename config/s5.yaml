@@ -22,6 +22,10 @@ budget:
   # With less than this left under the hard stop after a batch's estimate, its worst case (every
   # request at max_tokens) must fit too, or the run stops.
   near_cap_usd: 1.5
+  # Reconciling a batch interrupted while being sent: batches.list entries created from
+  # reconcile_skew_s before the marker (the laptop clock may run fast) to window + skew after it.
+  reconcile_window_s: 900
+  reconcile_skew_s: 600
 
 # ---- OpenAlex metering (plan: stop for the day at $0.8; the free key allows $1/day) -----------
 openalex:

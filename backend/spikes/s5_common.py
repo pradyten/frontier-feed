@@ -158,6 +158,15 @@ class Spend:
             self.data["pending"][new] = est
         self._save()
 
+    def clear_orphans(self, active: set[str]) -> None:
+        """Drop pending estimates of submission markers no state file holds any more (resolved, or
+        removed by hand after checking the Console)."""
+        stale = [k for k in self.data["pending"] if k.startswith("submitting:") and k not in active]
+        for k in stale:
+            self.data["pending"].pop(k)
+        if stale:
+            self._save()
+
     def calibrate(self, kind: str, usd: float, n: int) -> None:
         c = self.data["per_request"].setdefault(kind, {"usd": 0.0, "n": 0})
         c["usd"], c["n"] = round(c["usd"] + usd, 6), c["n"] + n
@@ -191,12 +200,31 @@ def month_dev_spend(today: date | None = None) -> float:
 
 # ---- batch runner -------------------------------------------------------------------------------
 def anthropic_client():
-    from frontier_feed.night import anthropic_client as ac
-    return ac()
+    """The night's batch-only client, plus `no_retry_batches` for create: the SDK retries a failed
+    request twice by default (connection errors, timeouts, 429, 5xx), so a create whose response was
+    lost could be sent again and make a second, untracked batch. With max_retries=0 a failed create
+    raises instead, and the submitting marker / reconcile path settles it (SDK docs: per-request
+    `with_options(max_retries=0)`)."""
+    import anthropic
+    from frontier_feed.night import BatchOnlyClient
+    base = anthropic.Anthropic()
+    c = BatchOnlyClient(base)
+    c.no_retry_batches = base.with_options(max_retries=0).messages.batches
+    return c
 
 
 class BatchUnresolved(RuntimeError):
     pass
+
+
+def active_markers() -> set[str]:
+    """Submission markers in every batch state file (all phases share the spend ledger)."""
+    act = set()
+    d = OUT / "batches"
+    if d.exists():
+        for f in d.glob("*.state.json"):
+            act |= {m["marker"] for m in (store.load(f, {}) or {}).get("submitting", [])}
+    return act
 
 
 def fingerprint(chunk: list[dict]) -> str:
@@ -217,21 +245,26 @@ def _total(b) -> int:
     return sum(int(getattr(rc, k, 0) or 0) for k in ("processing", "succeeded", "errored", "canceled", "expired"))
 
 
-def reconcile(client, marker: dict, window_s: int = 900) -> str | None:
-    """Find the batch an interrupted submission may have created: created within `window_s` after
-    the marker was written, with the same number of requests. If several match, the one whose
+def reconcile(client, marker: dict, window_s: int = 900, skew_s: int = 600, known: set | None = None) -> str | None:
+    """Find the batch an interrupted submission may have created: created between `skew_s` before
+    the marker's time (the laptop clock may run fast) and `window_s` + `skew_s` after it, with the same
+    number of requests, and not a batch this run already knows. If several match, the one whose
     results (when ended) carry this submission's first custom_id. Returns its id, None when no batch
-    matches (create never reached the API), or raises BatchUnresolved when it can't tell."""
+    matches (create never reached the API), or raises BatchUnresolved when it can't tell.
+    `batches.list` returns the most recently created first (SDK docstring), so the scan stops at
+    the first batch older than the window."""
     at = datetime.fromisoformat(marker["at"])
+    known = known or set()
     cands = []
     try:
         for b in client.messages.batches.list(limit=100):
             c = _created(b)
             if c is None:
                 continue
-            if c < at - timedelta(seconds=60):
-                break                                   # listed newest first
-            if c <= at + timedelta(seconds=window_s) and _total(b) == marker["n"]:
+            if c < at - timedelta(seconds=skew_s):
+                break
+            if (c <= at + timedelta(seconds=window_s + skew_s) and _total(b) == marker["n"]
+                    and b.id not in known):
                 cands.append(b)
     except BatchUnresolved:
         raise
@@ -297,16 +330,20 @@ def run_batches(name: str, reqs: list[dict], kind: str, s5: dict, pipeline: dict
             spend.calibrate(kind, usd, len(rows))
         spend.collected(batch_id, usd, what)
 
+    spend.clear_orphans(active_markers())
+    b = s5["budget"]
     for m in list(state["submitting"]):                # an interrupt during create
+        known = set(spend.data["batches"]) | set(state["running"])
         try:
-            bid = reconcile(client, m)
+            bid = reconcile(client, m, b["reconcile_window_s"], b["reconcile_skew_s"], known)
         except BatchUnresolved as e:
             save()
             raise BatchUnresolved(
                 f"[{name}] {e}. Open the Claude Console > Batches (workspace of this key), look for a batch "
-                f"created around {m['at']} with {m['n']} requests. If one exists, add its id to 'running' in "
-                f"{state_path} and remove the 'submitting' entry; if none exists, just remove the entry. Its "
-                f"estimate (${m['estimate']:.2f}) counts against the hard stop until then.") from e
+                f"created around {m['at']} (UTC) with {m['n']} requests. If one exists, add its id to "
+                f"'running' in {state_path}; either way delete that 'submitting' entry from the same file. "
+                f"The next run then drops its estimate (key '{m['marker']}' under 'pending' in "
+                f"{spend.path}) by itself; until then it (${m['estimate']:.2f}) counts against the hard stop.") from e
         state["submitting"].remove(m)
         spend.move_pending(m["marker"], bid)
         if bid:
@@ -338,7 +375,8 @@ def run_batches(name: str, reqs: list[dict], kind: str, s5: dict, pipeline: dict
                 state["attempts"][r["custom_id"]] = state["attempts"].get(r["custom_id"], 0) + 1
             spend.submitted(marker["marker"], e)
             save()
-            bid = triage.submit(client, chunk)
+            creator = getattr(client, "no_retry_batches", None) or client.messages.batches
+            bid = creator.create(requests=chunk).id          # no SDK retries: see anthropic_client
             state["submitting"].remove(marker)
             state["running"].append(bid)
             spend.move_pending(marker["marker"], bid)
@@ -366,6 +404,12 @@ def env_present(name: str) -> bool:
 
 
 # ---- OpenAlex with a daily stop -----------------------------------------------------------------
+def utc_today() -> str:
+    """OpenAlex's daily allowance resets at midnight UTC (rate-limit `resets_at`), so usage is keyed
+    by the UTC date, not the laptop's."""
+    return datetime.now(timezone.utc).date().isoformat()
+
+
 def openalex_server_usage(h) -> float | None:
     """Today's usage of this key as OpenAlex counts it (GET /rate-limit: free, help.openalex.org),
     so spend from other machines or jobs sharing the key counts too. None when unavailable."""
@@ -391,14 +435,14 @@ def metered_openalex(h, s5: dict, usage_path: Path | None = None):
     server = openalex_server_usage(h)
     if server is not None:                               # the key's usage today, from any machine
         usage = store.load(path, {})
-        today = date.today().isoformat()
+        today = utc_today()
         usage[today] = max(usage.get(today, 0.0), server)
         store.dump(path, usage)
 
     class Metered(OpenAlex):
         def _get(self, p, **kw):
             usage = store.load(path, {})
-            today = date.today().isoformat()
+            today = utc_today()
             if usage.get(today, 0.0) >= s5["openalex"]["daily_stop_usd"]:
                 raise OpenAlexDailyStop(f"OpenAlex usage today ${usage[today]:.2f} reached the daily stop "
                                         f"${s5['openalex']['daily_stop_usd']}; re-run tomorrow (cached calls are free)")
