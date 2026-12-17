@@ -28,6 +28,7 @@ from .http import describe
 from .jobstate import (JobState, add_run, advance, apply_adjustments, console_check, iso, max_failures_for,
                        meters, new_night, parse_iso, record_failure, utcnow)
 from .storage import PreconditionFailed, Storage, from_env
+from . import status_json
 
 STATUS_KEY = "status.json"
 INDEX_KEY = "index.json"
@@ -319,7 +320,7 @@ def write_status(s: Storage, js: JobState, now: datetime, kind: str, ledger: dic
                  cfg: dict | None = None, failed: str | None = None) -> None:
     """cards/status.json for the phone's status screen (plan section 9)."""
     cfg = cfg or config.load()
-    status, _ = s.get_json("cards", STATUS_KEY)
+    status, etag = s.get_json("cards", STATUS_KEY)
     status = status or {}
     last, last_night = None, None
     for name in js.night_names()[-3:]:
@@ -330,7 +331,7 @@ def write_status(s: Storage, js: JobState, now: datetime, kind: str, ledger: dic
         if n and n.get("published"):
             last = {"night": name, **n["published"]}
         if n and n.get("closed"):
-            last_night = night_outcome(n)
+            last_night = {**night_outcome(n), "sources_failed": status_json.sources_failed(n)}
     m = meters(ledger, now.date())
     last = last or status.get("last_publish")
     last_night = last_night or status.get("last_night")
@@ -338,13 +339,25 @@ def write_status(s: Storage, js: JobState, now: datetime, kind: str, ledger: dic
     status.update({
         "updated": iso(now), "last_run": kind, "last_publish": last, "last_night": last_night,
         "open_nights": js.open_nights(), "alerts": active,
+        "budget": status_json.budget(ledger, cfg),
         "cap_notice": bool(last_night and last_night["cap_limited"]),
         "notices": notices, "line": notices[0] if notices else None,
         "meters": {"r2_share_of_free_tier": {k: round(v, 4) for k, v in m.r2_share.items()},
                    "actions_minutes": m.minutes, "actions_minutes_projected": m.minutes_projected,
                    "spend_usd": ledger.get("spend_usd", 0.0), "console_check": ledger.get("console_check")},
     })
-    s.put_json("cards", STATUS_KEY, status)
+    # open_alerts carries across runs (#60): this run's alert calls applied to the stored list. The
+    # put is conditional, so an overlapping run's alerts aren't lost; on a clash, re-read and reapply.
+    prev = status.get("open_alerts")
+    for _ in range(3):
+        status["open_alerts"] = status_json.open_alerts(prev, alerts.journal(), now)
+        try:
+            s.put_json("cards", STATUS_KEY, status, **({"if_match": etag} if etag else {"if_none_match": True}))
+            return
+        except PreconditionFailed:
+            fresh, etag = s.get_json("cards", STATUS_KEY)
+            prev = (fresh or {}).get("open_alerts")
+    s.put_json("cards", STATUS_KEY, status)     # still clashing: write this run's view
 
 
 def check_meters(cfg: dict, ledger: dict, now: datetime) -> list[str]:
@@ -421,6 +434,7 @@ def _report_failure(kind: str, now: datetime, e: BaseException, where: str = "")
 def _run(a, now: datetime) -> int:
     cfg, s = config.load(), from_env()
     js = JobState(s)
+    alerts.reset_journal()                      # this run's alert calls, for status.json (#60)
     failed, events = None, []
     try:
         _inject_failure()

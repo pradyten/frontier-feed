@@ -11,6 +11,11 @@ the repo owner** and **mentions them** in its body. GitHub's docs: being assigne
 notifications go to the web inbox, email and GitHub Mobile per the owner's notification settings.
 The owner's login comes from `GITHUB_REPOSITORY_OWNER` (set by Actions) at run time, never from
 code or config. An alert whose open issue already exists is assigned to the owner if it isn't yet.
+
+**Journal (#60).** Every `open_issue` and `close_issues` call is also noted, in order, in a
+per-run journal (titles and prefixes only), whether or not the issue call reached GitHub. The run
+applies it to `status.json`'s `open_alerts` (status_json.py), so the phone's list follows the same
+calls that open and close the issues, across runs.
 """
 
 from __future__ import annotations
@@ -21,6 +26,17 @@ import re
 import subprocess
 
 _LOGIN = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$")
+_journal: list[tuple[str, str]] = []           # ("open", title) | ("close", prefix), in call order
+
+
+def journal() -> list[tuple[str, str]]:
+    """This run's alert calls so far, in order."""
+    return list(_journal)
+
+
+def reset_journal() -> None:
+    """Start a new run's journal (job._run; tests)."""
+    _journal.clear()
 
 
 def _gh(*args: str) -> subprocess.CompletedProcess:
@@ -48,6 +64,7 @@ def _with_mention(body: str, who: str | None) -> str:
 def open_issue(title: str, body: str, labels: tuple[str, ...] = ()) -> str:
     """Open an issue unless an open one has the same title. Returns what happened:
     printed | exists | opened | failed."""
+    _journal.append(("open", title))
     if not in_actions():
         print(f"[alert] {title}")
         return "printed"
@@ -82,6 +99,7 @@ def open_issue(title: str, body: str, labels: tuple[str, ...] = ()) -> str:
 
 def close_issues(prefix: str, comment: str) -> int:
     """Close open issues whose title starts with prefix (the next good run clears its alerts)."""
+    _journal.append(("close", prefix))
     if not in_actions():
         return 0
     found = _gh("issue", "list", "--state", "open", "--search", f'"{prefix}" in:title', "--json", "number,title")

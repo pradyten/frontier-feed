@@ -7,6 +7,7 @@ the retry policy from config, the unit harvest, the job bucket, the stage machin
 are the real ones. Synthetic data throughout.
 """
 
+import json
 from collections import Counter
 from datetime import date, datetime, timedelta, timezone
 from types import SimpleNamespace as NS
@@ -303,6 +304,10 @@ def test_one_set_failing_for_good_is_given_up_and_the_night_still_publishes_with
     log = world.s.get_json("job", "runlog/2026-12.json")[0]
     events = [e for r in log["runs"] for e in r["events"]]
     assert any("source arxiv:cs failed (HttpError:503@oaipmh.arxiv.org)" in e for e in events)
+    # status.json names the source and a reason category, never the error text or host (#60)
+    status = world.s.get_json("cards", "status.json")[0]
+    assert status["last_night"]["sources_failed"] == [{"name": "arxiv:cs", "reason": "server_error"}]
+    assert "oaipmh" not in json.dumps(status) and "HttpError" not in json.dumps(status)
 
 
 def test_units_still_open_near_the_deadline_are_given_up():
@@ -545,6 +550,8 @@ def test_deadline_with_open_arxiv_units_records_and_alerts_source_failed(world):
     events = [e for r in log["runs"] for e in r["events"]]
     assert any("triage: skipped at the deadline (source arxiv:cs failed (HttpError:503@oaipmh.arxiv.org))" in e
                for e in events)
+    status = world.s.get_json("cards", "status.json")[0]
+    assert status["last_night"]["sources_failed"] == [{"name": "arxiv:cs", "reason": "server_error"}]
 
 
 def test_deadline_before_the_harvest_reached_some_units_names_them_not_reached():

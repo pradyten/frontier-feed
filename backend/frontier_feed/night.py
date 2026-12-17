@@ -391,6 +391,8 @@ class Triage:
             stats[f"source_failed:arxiv:{name}"] += 1
             lines.append(f"source arxiv:{name} failed ({err})")
         stage["note"] = "; ".join(lines)
+        # for status.json (#60): the source and its describe() error, sorted into a category there
+        stage["sources_failed"] = {**(stage.get("sources_failed") or {}), **{f"arxiv:{k}": v for k, v in failed.items()}}
         how = ("The harvest was still open at the night's deadline, so the triage stage was skipped and "
                "nothing from tonight's ingestion reached the junk filter." if at_deadline else
                "The harvest retried it across the night's runs and gave up (config `arxiv_oai`); the night "

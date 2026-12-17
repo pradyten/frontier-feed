@@ -1,0 +1,101 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/pradyten/frontier-feed/schemas/status.schema.json",
+  "title": "frontier-feed cards/status.json",
+  "description": "Written by every nightly-job run for the phone's status screen (implementation plan section 9; #56, #60). Counts, stage and source names, error categories and fixed wording only: never card text, gestures or the reader profile. The phone ignores unknown fields and handles missing ones, so most objects allow extra properties; the #60 blocks (sources_failed, open_alerts, budget) are closed so nothing else (a workspace id, a key, a schedule) can slip into them.",
+  "type": "object",
+  "required": ["updated", "last_run", "last_publish", "last_night", "open_nights", "alerts", "open_alerts",
+               "budget", "cap_notice", "notices", "line", "meters"],
+  "properties": {
+    "updated": {"$ref": "#/$defs/time"},
+    "last_run": {"enum": ["submit", "collect", "watchdog"]},
+    "last_publish": {
+      "type": ["object", "null"],
+      "required": ["night", "at", "cards"],
+      "properties": {
+        "night": {"$ref": "#/$defs/date"},
+        "at": {"$ref": "#/$defs/time"},
+        "cards": {"type": "integer", "minimum": 0},
+        "key": {"type": "string"}
+      }
+    },
+    "last_night": {
+      "type": ["object", "null"],
+      "required": ["night", "close_reason", "cards", "cards_ran", "failures_by_stage", "cap_limited"],
+      "properties": {
+        "night": {"$ref": "#/$defs/date"},
+        "close_reason": {"type": ["string", "null"]},
+        "cards": {"type": "integer", "minimum": 0},
+        "cards_ran": {"type": "boolean"},
+        "failures_by_stage": {"type": "object", "additionalProperties": {"type": ["string", "null"]},
+                              "description": "Stage name to its error class (http.describe()) or status."},
+        "cap_limited": {"type": "boolean"},
+        "pacer": {"type": ["object", "null"]},
+        "sources_failed": {
+          "type": "array",
+          "description": "Sources the night gave up on (#60). Missing in status files written before #60.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "reason"],
+            "properties": {
+              "name": {"type": "string", "pattern": "^[A-Za-z0-9_.:\\-]{1,64}$",
+                       "description": "e.g. arxiv:cs, curated."},
+              "reason": {"enum": ["not_reached", "timeout", "rate_limited", "server_error", "refused",
+                                  "client_error", "too_large", "network", "source_error", "parse_error",
+                                  "error", "unknown"],
+                         "description": "A category only, never error text (backend/frontier_feed/status_json.py REASONS)."}
+            }
+          }
+        }
+      }
+    },
+    "open_nights": {"type": "array", "items": {"$ref": "#/$defs/date"}},
+    "alerts": {"type": "array", "items": {"type": "string"},
+               "description": "This run's alerts only. open_alerts is the list across runs."},
+    "open_alerts": {
+      "type": "array",
+      "description": "Alerts still open, across runs (#60): added when the job opens the issue, removed by the same close that closes it. Oldest first, at most 50.",
+      "maxItems": 50,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["title", "opened"],
+        "properties": {
+          "title": {"type": "string", "minLength": 1, "maxLength": 200},
+          "opened": {"$ref": "#/$defs/time"}
+        }
+      }
+    },
+    "budget": {
+      "type": "object",
+      "description": "The month's model spend against the monthly cap (#60). The cap is config budget.monthly_cap_usd.",
+      "additionalProperties": false,
+      "required": ["month", "spent_usd", "cap_usd", "cap_hit"],
+      "properties": {
+        "month": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}$"},
+        "spent_usd": {"type": "number", "minimum": 0},
+        "cap_usd": {"type": "number", "minimum": 0},
+        "cap_hit": {"type": "boolean"}
+      }
+    },
+    "cap_notice": {"type": "boolean"},
+    "notices": {"type": "array", "items": {"type": "string"}},
+    "line": {"type": ["string", "null"]},
+    "meters": {
+      "type": "object",
+      "required": ["r2_share_of_free_tier", "actions_minutes", "actions_minutes_projected", "spend_usd"],
+      "properties": {
+        "r2_share_of_free_tier": {"type": "object", "additionalProperties": {"type": "number"}},
+        "actions_minutes": {"type": "number"},
+        "actions_minutes_projected": {"type": "number"},
+        "spend_usd": {"type": "number"},
+        "console_check": {"type": ["object", "null"]}
+      }
+    }
+  },
+  "$defs": {
+    "date": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"},
+    "time": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}"}
+  }
+}
