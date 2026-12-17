@@ -23,13 +23,14 @@ import androidx.compose.ui.unit.dp
 import androidx.work.WorkManager
 import dev.frontierfeed.core.data.CredentialStore
 import dev.frontierfeed.core.sync.SyncScheduler
+import dev.frontierfeed.feed.FeedOrElse
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /**
  * A placeholder screen for the first build: it shows whether the app is set up and how many
- * bundles and cards are stored. The set-up screen (QR scan or paste, with the three token checks)
- * comes in the next PR for #58; the feed in #59.
+ * bundles and cards are stored, until the phone has cards; then the feed (#59). The set-up screen
+ * (QR scan or paste, with the three token checks) comes in the next PR for #58.
  */
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -40,7 +41,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             MaterialTheme {
                 Surface(Modifier.fillMaxSize()) {
-                    StatusScreen(container) { SyncScheduler.syncNow(wm) }
+                    FeedOrElse(container) { StatusScreen(container) { SyncScheduler.syncNow(wm) } }
                 }
             }
         }
