@@ -1,0 +1,35 @@
+{
+  "updated": "2026-12-08T09:05:12+00:00",
+  "last_run": "collect",
+  "last_publish": {"night": "2026-12-08", "at": "2026-12-08T09:05:12+00:00", "cards": 6,
+                   "key": "bundles/2026-12-08.json"},
+  "last_night": {
+    "night": "2026-12-08",
+    "close_reason": "complete",
+    "cards": 6,
+    "cards_ran": true,
+    "failures_by_stage": {},
+    "cap_limited": false,
+    "pacer": {"cards": 6, "affordable": 9, "demand": 6, "limited_by": "demand"},
+    "sources_failed": [
+      {"name": "arxiv:cs", "reason": "server_error"},
+      {"name": "curated", "reason": "timeout"}
+    ]
+  },
+  "open_nights": [],
+  "alerts": [],
+  "open_alerts": [
+    {"title": "Source failed: arXiv (2026-12-08)", "opened": "2026-12-08T06:05:40+00:00"}
+  ],
+  "budget": {"month": "2026-12", "spent_usd": 6.4213, "cap_usd": 25.0, "cap_hit": false},
+  "cap_notice": false,
+  "notices": [],
+  "line": null,
+  "meters": {
+    "r2_share_of_free_tier": {"storage": 0.0012, "class_a": 0.0031, "class_b": 0.0004},
+    "actions_minutes": 212,
+    "actions_minutes_projected": 821,
+    "spend_usd": 6.4213,
+    "console_check": null
+  }
+}

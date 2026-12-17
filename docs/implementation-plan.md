@@ -700,6 +700,13 @@ A stale feed should never be the first sign of a problem.
   (`last_night`: cards, close reason, failures by stage with the error class, pacer numbers),
   `cap_notice`, the active alert titles, and `notices` with `line` (the first notice: the feed's
   quiet line). Notices are fixed wording, never content (#56).
+  #60 adds, for the status screen (`schemas/status.schema.json`, example in `schemas/examples/`):
+  `last_night.sources_failed` (each source given up for the night, with a reason category from a
+  fixed list, never the error text); `open_alerts` (title and first-opened time of every alert
+  still open, across runs: each run applies its own `open_issue`/`close_issues` calls, in order, to
+  the last run's list, so it follows the issues); and `budget` (month, spend, the cap from config
+  `budget.monthly_cap_usd`, whether it is hit). `alerts` stays this run's alerts only. Code:
+  `backend/frontier_feed/status_json.py`.
 - **The phone's status screen** shows it, and the feed shows a quiet line (no notification, §5)
   when:
   - the last publish is older than 36 hours;

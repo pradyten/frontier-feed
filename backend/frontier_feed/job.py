@@ -27,6 +27,7 @@ from .http import describe
 from .jobstate import (JobState, add_run, advance, apply_adjustments, console_check, iso, max_failures_for,
                        meters, new_night, parse_iso, record_failure, utcnow)
 from .storage import PreconditionFailed, Storage, from_env
+from . import status_json
 
 STATUS_KEY = "status.json"
 INDEX_KEY = "index.json"
@@ -304,7 +305,7 @@ def write_status(s: Storage, js: JobState, now: datetime, kind: str, ledger: dic
         if n and n.get("published"):
             last = {"night": name, **n["published"]}
         if n and n.get("closed"):
-            last_night = night_outcome(n)
+            last_night = {**night_outcome(n), "sources_failed": status_json.sources_failed(n)}
     m = meters(ledger, now.date())
     last = last or status.get("last_publish")
     last_night = last_night or status.get("last_night")
@@ -312,6 +313,9 @@ def write_status(s: Storage, js: JobState, now: datetime, kind: str, ledger: dic
     status.update({
         "updated": iso(now), "last_run": kind, "last_publish": last, "last_night": last_night,
         "open_nights": js.open_nights(), "alerts": active,
+        # across runs: the issues this job's alert calls opened and haven't closed (#60)
+        "open_alerts": status_json.open_alerts(status.get("open_alerts"), alerts.journal(), now),
+        "budget": status_json.budget(ledger, cfg),
         "cap_notice": bool(last_night and last_night["cap_limited"]),
         "notices": notices, "line": notices[0] if notices else None,
         "meters": {"r2_share_of_free_tier": {k: round(v, 4) for k, v in m.r2_share.items()},
@@ -395,6 +399,7 @@ def _report_failure(kind: str, now: datetime, e: BaseException, where: str = "")
 def _run(a, now: datetime) -> int:
     cfg, s = config.load(), from_env()
     js = JobState(s)
+    alerts.reset_journal()                      # this run's alert calls, for status.json (#60)
     failed, events = None, []
     try:
         _inject_failure()
