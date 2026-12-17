@@ -231,9 +231,7 @@ def world(monkeypatch):
     monkeypatch.setattr(job, "from_env", lambda: s)
     monkeypatch.setattr(job, "utcnow", lambda: clock["now"])
     monkeypatch.setattr(alerts, "in_actions", lambda: False)
-    # a night with no picks alerts "Night published no cards" (#56); not what these tests are about
-    monkeypatch.setattr(alerts, "open_issue", lambda t, b, labels=(): None if t.startswith("Night published no cards")
-                        else opened.append((t, b)) or t)
+    monkeypatch.setattr(alerts, "open_issue", lambda t, b, labels=(): opened.append((t, b)) or t)
     monkeypatch.setattr(alerts, "close_issues", lambda prefix, comment: 0)
     monkeypatch.setattr(curated, "signals", lambda *a, **k: ([], Counter()))
     monkeypatch.setattr(curated, "attach", lambda m, refs, *a: (m, Counter()))

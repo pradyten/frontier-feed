@@ -81,17 +81,14 @@ def world(monkeypatch):
     monkeypatch.setattr(job, "from_env", lambda: s)
     monkeypatch.setattr(job, "utcnow", lambda: clock["now"])
     monkeypatch.setattr(alerts, "in_actions", lambda: False)
-    no_cards = []          # "Night published no cards": these nights have no picks (no expert signal,
-    # the judge off, no proven bar), so every real night alerts it (#56); kept apart from `opened`
-    monkeypatch.setattr(alerts, "open_issue", lambda t, b, labels=(): (
-        no_cards if t.startswith(job.NO_CARDS) else opened).append(t) or t)
+    monkeypatch.setattr(alerts, "open_issue", lambda t, b, labels=(): opened.append(t) or t)
     monkeypatch.setattr(alerts, "close_issues", lambda prefix, comment: 0)
     monkeypatch.setattr(night, "ingest", lambda cfg, nd, http=None, oa=None, arxiv_source=None: (papers(), Counter(arxiv_new=3)))
     monkeypatch.setattr(night, "anthropic_client", lambda: NS(messages=NS(batches=batches)))
     monkeypatch.setattr(watchlist, "default_refresher", FakeRefresher)
     monkeypatch.delenv("FF_SCHEDULE", raising=False)
     monkeypatch.delenv("FF_RUN_STARTED", raising=False)
-    return NS(s=s, batches=batches, opened=opened, clock=clock, no_cards=no_cards)
+    return NS(s=s, batches=batches, opened=opened, clock=clock)
 
 
 def status(s):
@@ -119,12 +116,12 @@ def test_real_night_submit_collect_watchlist_publish(world):
     seen = s.get_json("job", "seen.json")[0]
     assert set(seen) == {"arxiv:2612.00001", "arxiv:2612.00002", "arxiv:2612.00003"}
     st = status(s)
-    assert st["open_nights"] == [] and st["last_publish"]["night"] == NIGHT
-    assert st["alerts"] == [f"Night published no cards ({NIGHT})"]
+    assert st["open_nights"] == [] and st["last_publish"]["night"] == NIGHT and st["alerts"] == []
+    # no picks tonight (no expert signal, judge off, no proven bar): a status note, not an alert
+    assert st["last_night"]["no_picks"] and "No new picks last night" in st["notices"]
     # real bundles go to the review folder until #38 ships; the phone's bundles/ stays untouched
     assert s.get_json("cards", f"review/bundles/{NIGHT}.json")[0] is not None
     assert s.get_json("cards", f"bundles/{NIGHT}.json")[0] is None
-    assert world.no_cards == [f"Night published no cards ({NIGHT})"]     # no picks tonight: alerted
     # the next night doesn't re-send papers that have a verdict
     world.clock["now"] = T0 + timedelta(days=1)
     assert job.main(["submit"]) == 0
@@ -295,7 +292,9 @@ def test_a_real_night_with_the_judge_on_makes_no_regular_api_calls(world, monkey
     n, _ = s_night(world.s)
     assert n["closed"] and n["close_reason"] == "complete"
     assert len(world.batches.created) == 2                      # the junk filter and the day-0 judge
-    assert regular == [] and world.opened == []
+    # the judge's picks reach the cards stage; with no full text in tests (conftest) every paper
+    # is skipped, so the night publishes no cards and says so
+    assert regular == [] and world.opened == [f"Night published no cards ({NIGHT})"]
 
 
 def s_night(s):

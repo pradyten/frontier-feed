@@ -41,8 +41,12 @@ def _from_sections(sections: list, path: str) -> Text | None:
     return Text(text, path, how, extract.abstract_of(sections)) if ok else None
 
 
-def fetch(http, paper: dict, stats: Counter, give_up_at: float | None = None) -> Text | None:
-    """paper: arxiv_id, pmcid, oa_pdf_url, abstract. None when there is no text and no abstract."""
+def fetch(http, paper: dict, stats: Counter, give_up_at: float | None = None,
+          limits: dict | None = None) -> Text | None:
+    """paper: arxiv_id, pmcid, oa_pdf_url, abstract. None when there is no text and no abstract.
+    limits: config cards.night (pdf_max_bytes, pdf_max_pages, xml_max_bytes); downloads stop past
+    them, and pypdf stops between pages past `give_up_at`."""
+    lim = limits or {}
     ax = paper.get("arxiv_id")
     kw = {"give_up_at": give_up_at}
 
@@ -61,19 +65,20 @@ def fetch(http, paper: dict, stats: Counter, give_up_at: float | None = None) ->
         return _from_sections(extract.x_html(page)["sections"], "html") if "ltx_document" in page else None
 
     def latex():
-        blob = http.get(f"{ARXIV}/e-print/{ax}", expect_bytes=True, **kw)
+        blob = http.get(f"{ARXIV}/e-print/{ax}", expect_bytes=True, max_bytes=lim.get("source_max_bytes"), **kw)
         return _from_sections(extract.x_latex(blob)["sections"], "latex") if blob else None
 
     def jats():
-        xml = http.get(f"{EUROPE_PMC}/{paper['pmcid']}/fullTextXML", expect_bytes=True, **kw)
+        xml = http.get(f"{EUROPE_PMC}/{paper['pmcid']}/fullTextXML", expect_bytes=True,
+                       max_bytes=lim.get("xml_max_bytes"), **kw)
         return _from_sections(extract.x_jats(xml)["sections"], "jats")
 
     def pdf_path(url):
         def run():
-            blob = http.get(url, expect_bytes=True, **kw)
+            blob = http.get(url, expect_bytes=True, max_bytes=lim.get("pdf_max_bytes"), **kw)
             if b"%PDF" not in blob[:1024]:
                 return None
-            text, how = pdf.key_sections(pdf.pdf_bytes_text(blob))
+            text, how = pdf.key_sections(pdf.pdf_bytes_text(blob, lim.get("pdf_max_pages"), give_up_at))
             return Text(text, "pypdf", how) if text.strip() else None
         return run
 

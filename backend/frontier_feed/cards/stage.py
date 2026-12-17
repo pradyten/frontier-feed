@@ -50,6 +50,7 @@ from .pipeline import EXTRACT, PASSED, TERMINAL, WORKING
 # The run's clock and sleep (tests swap these module attributes).
 MONO, SLEEP = time.monotonic, time.sleep
 CARRY_KEY = "cards/carry.json"
+EXAMPLE_PROFILE_ALERT = "Cards built with the example profile"
 CARDED_KEY = "cards/carded.json"
 
 
@@ -168,7 +169,7 @@ class Cards:
 
     def ctx(self, night: str) -> pipeline.Ctx:
         local, example = ROOT / "config" / "reader_profile.local.yaml", ROOT / "config" / "reader_profile.example.yaml"
-        profile, _src = documents.reader_profile_text(local, example)
+        profile, self.profile_source = documents.reader_profile_text(local, example)
         if not hasattr(self, "_wiki"):
             self._wiki = Path(tempfile.mkdtemp(prefix="ff-wiki-"))
         return pipeline.Ctx(self.cfg, profile, concept_state.load(), self.claims, self._wiki,
@@ -207,20 +208,27 @@ class Cards:
         carry = self.s.get_json("job", CARRY_KEY)[0] or {"papers": {}, "waiting": {}, "orphans": []}
         carded = self.s.get_json("job", CARDED_KEY)[0] or {}
         self._orphans(carry, counts)
-        # carried papers (oldest first), expired after carry_max_nights
+        # carried papers (oldest first): expired after carry_max_nights; dropped if already carded
+        # (a run that died between saving a night and rewriting the carry); kept back while a
+        # cancelled batch with their requests hasn't ended (its answers would be lost otherwise)
+        waiting_on_batch = {m[0] for o in carry.get("orphans") or [] for m in o["requests"].values()}
         papers: dict[str, dict] = {}
+        left_carry: dict[str, dict] = {}
         for pid, c in sorted(carry["papers"].items(), key=lambda kv: kv[1]["since"]):
             if (nd - date.fromisoformat(c["since"])).days >= int(cn["carry_max_nights"]):
                 counts["carried_expired"] += 1
-                continue
-            if len(papers) >= want:
-                break
-            p = c["paper"]
-            p.update(status=EXTRACT if p["text"] is None else WORKING, reason=None, card=None)
-            papers[pid] = p
-            counts["carried_resumed"] += 1
-        left_carry = {pid: c for pid, c in carry["papers"].items() if pid not in papers
-                      and (nd - date.fromisoformat(c["since"])).days < int(cn["carry_max_nights"])}
+            elif c["paper"]["key"] in carded:
+                counts["carried_already_carded"] += 1
+            elif pid in waiting_on_batch:
+                counts["carried_waiting_on_batch"] += 1
+                left_carry[pid] = c
+            elif len(papers) >= want:
+                left_carry[pid] = c
+            else:
+                p = c["paper"]
+                p.update(status=EXTRACT if p["text"] is None else WORKING, reason=None, card=None)
+                papers[pid] = p
+                counts["carried_resumed"] += 1
         # picks: waiting from earlier nights, then tonight's
         picks_tonight = self.s.get_json("job", f"nights/{n}/picks.json")[0] or {}
         taken = {p["key"] for p in papers.values()} | {c["paper"]["key"] for c in left_carry.values()} | set(carded)
@@ -270,7 +278,11 @@ class Cards:
                 b = self.client().messages.batches.retrieve(o["batch"])
             except Exception as e:                   # noqa: BLE001 - try again next night
                 counts[f"orphan_error:{describe(e)}"] += 1
-                keep.append(o)
+                o["failures"] = o.get("failures", 0) + 1
+                if o["failures"] >= int(self.cn["orphan_max_failures"]):
+                    counts["orphan_dropped"] += 1    # its spend stays unbooked: the Console check shows it
+                else:
+                    keep.append(o)
                 continue
             if b.processing_status != "ended":
                 keep.append(o)
@@ -286,6 +298,7 @@ class Cards:
         """Advance as far as this run's time budget allows. (batch id to wait for, done)."""
         n = night["night"]
         ctx = self.ctx(n)
+        self._profile_check(n, st)
         try:
             while True:
                 r = st["round"]
@@ -299,7 +312,7 @@ class Cards:
                                 return None, False   # another run may still be sending it
                             st["round"] = None       # never sent: send again
                             continue
-                    if not self._ended(r["batch"]):
+                    if not self._ended(r, st):
                         return r["batch"], False
                     self._ingest(n, r["batch"], r["requests"], st["papers"], st)
                     r["processed"] = True
@@ -320,14 +333,41 @@ class Cards:
         finally:
             stage["counts"] = {**(stage.get("counts") or {}), **self._counts(st)}
 
-    def _ended(self, bid: str) -> bool:
+    def _profile_check(self, n: str, st: dict) -> None:
+        """The writer and the gate read the reader profile. Without the private local file a real
+        night writes cards for the generic example reader: counted, and alerted once a night when
+        `cards.night.alert_on_example_profile` is on. The night still runs."""
+        src = self.profile_source
+        st["counts"][f"profile:{src}"] = 1
+        if src == "example" and self.cn["alert_on_example_profile"] and st["papers"] \
+                and not st["counts"].get("profile_alerted"):
+            from .. import alerts
+            alerts.open_issue(f"{EXAMPLE_PROFILE_ALERT} ({n})",
+                              f"Night {n}: config/reader_profile.local.yaml isn't in the job's checkout, so its "
+                              "cards were written and gated for the generic example reader. Add the profile to the "
+                              "private job repo's secrets or files; the night still publishes.", labels=("bug",))
+            st["counts"]["profile_alerted"] = 1
+
+    def _ended(self, r: dict, st: dict) -> bool:
+        """Whether the round's batch has ended, polling in-process while it's worth it: within the
+        run's budget, and only if the batch can be expected to end inside it. The expectation is
+        the median round time measured tonight (rounds seen ending in-run), else config
+        `round_minutes_estimate`. A run doesn't burn minutes on a batch that won't end in time."""
         poll = float(self.cn["poll_interval_s"])
+        measured = sorted(st.get("round_seconds") or [])
+        expect = measured[len(measured) // 2] if measured else 60 * float(self.cn["round_minutes_estimate"])
+        since = parse_iso(r["claimed_at"])
+        polled = False
         while True:
-            if self.client().messages.batches.retrieve(bid).processing_status == "ended":
+            if self.client().messages.batches.retrieve(r["batch"]).processing_status == "ended":
+                if polled:                           # seen ending while we waited: a fair measurement
+                    st.setdefault("round_seconds", []).append(round((self.clock() - since).total_seconds()))
                 return True
-            if self.budget_left() < poll:
+            left = self.budget_left()
+            if left < poll or (self.clock() - since).total_seconds() + left < expect:
                 return False
             self.sleep(poll)
+            polled = True
 
     def _submit(self, n: str, st: dict, reqs: list[dict], req_map: dict) -> None:
         st["rounds"] += 1
@@ -338,7 +378,9 @@ class Cards:
         self.save(n, st)
 
     def _pass(self, st: dict, ctx: pipeline.Ctx) -> tuple[list[dict], dict]:
-        may_write = st["spend_usd"] < float(st["plan"]["allowance_usd"])
+        # tonight's card budget: the cards the pacer planned at its cost per kept card (the
+        # allowance is the ceiling, ~3x larger at cold start; spending it all would overshoot)
+        may_write = st["spend_usd"] < float(st["plan"]["cards"]) * float(st["plan"]["cost_per_card_usd"])
         reqs, req_map = [], {}
         for pid, p in st["papers"].items():
             calls = pipeline.advance(p, ctx, may_write=may_write)
@@ -358,19 +400,21 @@ class Cards:
         retries = int(self.cn["request_retries"])
         for r in self.client().messages.batches.results(bid):
             m = req_map.get(r.custom_id)
-            if not m or m[0] not in papers:
-                continue
+            if not m:
+                continue                             # not ours (custom_ids are all in the map)
             pid, k, model = m
             seen.add(r.custom_id)
-            calls = papers[pid]["calls"]
             res = r.result
             if res.type == "succeeded":
+                # spend is booked for every answer, whether or not its paper is still here
                 msg = _message(res.message)
                 usd += cost(msg["usage"], model, self.cfg)
                 tin += msg["usage"]["input_tokens"]
                 tout += msg["usage"]["output_tokens"]
-                calls["results"][k] = msg
-            else:
+                if pid in papers:
+                    papers[pid]["calls"]["results"][k] = msg
+            elif pid in papers:
+                calls = papers[pid]["calls"]
                 errs = calls.setdefault("errors", {})
                 errs[k] = errs.get(k, 0) + 1
                 if errs[k] > retries:
@@ -414,14 +458,16 @@ class Cards:
                     meta["journal_ref"] = d["journal"]
                 if not meta["url"] and meta["openalex_id"]:
                     meta["url"] = f"https://openalex.org/{meta['openalex_id']}"
-            text = self.fetch_fn(http, meta, counts, give_up_at=time.monotonic() + max(60.0, self.budget_left()))
+            text = self.fetch_fn(http, meta, counts, give_up_at=time.monotonic() + max(60.0, self.budget_left()),
+                                 limits=self.cn["fetch_limits"])
             if text is None or not meta["title"] or not meta["url"]:
                 p.update(status=pipeline.SKIPPED, reason="extract_failed")
                 counts["skipped:extract_failed"] += 1
                 continue
             meta["abstract"] = meta["abstract"] or text.abstract
             if not meta["abstract"] and text.abstract_only:
-                p.update(status=pipeline.SKIPPED, reason="extract_failed")
+                p.update(status=pipeline.SKIPPED, reason="no_text_no_abstract")
+                counts["skipped:no_text_no_abstract"] += 1
                 continue
             p["text"] = {"key_text": text.key_text, "path": text.path, "how": text.how}
             p["status"] = WORKING
@@ -466,7 +512,7 @@ def _details(http, meta: dict) -> dict | None:
 def finalize(stage_obj: Cards, night: dict, now: datetime) -> tuple[list[dict], dict]:
     """The night's passed cards for the bundle, and counts. Carries what isn't finished.
     Safe to call twice (the result is kept in the state file)."""
-    s, cfg, cn = stage_obj.s, stage_obj.cfg, stage_obj.cn
+    s, cfg = stage_obj.s, stage_obj.cfg
     n = night["night"]
     st = stage_obj.load(n)
     if st is None:
@@ -486,14 +532,20 @@ def finalize(stage_obj: Cards, night: dict, now: datetime) -> tuple[list[dict], 
     counts: Counter = Counter()
     carry = s.get_json("job", CARRY_KEY)[0] or {"papers": {}, "waiting": {}, "orphans": []}
     r = st["round"]
-    if r and not r["processed"] and r["batch"]:
-        b = stage_obj.client().messages.batches.retrieve(r["batch"])
-        if b.processing_status == "ended":
-            stage_obj._ingest(n, r["batch"], r["requests"], st["papers"], st)
-        else:
-            stage_obj.client().messages.batches.cancel(r["batch"])
-            carry.setdefault("orphans", []).append({"night": n, "batch": r["batch"], "requests": r["requests"]})
-            counts["round_cancelled"] += 1
+    if r and not r["processed"]:
+        if r["batch"] is None:                   # claimed; a run may have sent it and died before saving
+            from ..night import find_batch
+            r["batch"] = find_batch(stage_obj.client(), parse_iso(r["claimed_at"]), r["size"])
+            if r["batch"] is None:
+                counts["round_never_sent"] += 1
+        if r["batch"]:
+            b = stage_obj.client().messages.batches.retrieve(r["batch"])
+            if b.processing_status == "ended":
+                stage_obj._ingest(n, r["batch"], r["requests"], st["papers"], st)
+            else:
+                stage_obj.client().messages.batches.cancel(r["batch"])
+                carry.setdefault("orphans", []).append({"night": n, "batch": r["batch"], "requests": r["requests"]})
+                counts["round_cancelled"] += 1
         r["processed"] = True
     ctx = stage_obj.ctx(n)
     unfinished = {pid for pid, p in st["papers"].items() if p["status"] not in TERMINAL}
@@ -527,16 +579,25 @@ def finalize(stage_obj: Cards, night: dict, now: datetime) -> tuple[list[dict], 
         carry["papers"][pid] = {"paper": p, "since": p["carried_since"], "reason": reason}
         counts[f"carried:{reason}"] += 1
     s.put_json("job", CARRY_KEY, carry)
-    nd = date.fromisoformat(n)
-    keep_days = int(cn["carded_keep_days"])
-
-    def mark(carded):
-        for k in [k for k, v in carded.items() if (nd - date.fromisoformat(v)).days > keep_days]:
-            del carded[k]
-        carded.update({p["key"]: n for p in st["papers"].values() if p.get("published")})
-    JobState(s).update_json(CARDED_KEY, mark, dict)
-    JobState(s).update_ledger(nd, lambda led: led.setdefault("cards_kept", {}).__setitem__(n, len(cards)))
     counts["cards"] = len(cards)
     st["final"] = dict(counts)
     stage_obj.save(n, st)
     return cards, dict(counts)
+
+
+def mark_published(stage_obj: Cards, night: dict, cards: list[dict]) -> None:
+    """After the bundle is written (job.Publish): the published papers never get a second card
+    (`cards/carded.json`), and the ledger records tonight's kept cards for the running cost.
+    Not done in `finalize`, so a bundle that failed to publish doesn't mark its papers carded."""
+    s, n = stage_obj.s, night["night"]
+    nd = date.fromisoformat(n)
+    keep_days = int(stage_obj.cn["carded_keep_days"])
+    st = stage_obj.load(n) or {"papers": {}}
+    keys = {p["key"] for p in st["papers"].values() if p.get("published")}
+
+    def mark(carded):
+        for k in [k for k, v in carded.items() if (nd - date.fromisoformat(v)).days > keep_days]:
+            del carded[k]
+        carded.update({k: n for k in keys})
+    JobState(s).update_json(CARDED_KEY, mark, dict)
+    JobState(s).update_ledger(nd, lambda led: led.setdefault("cards_kept", {}).__setitem__(n, len(cards)))

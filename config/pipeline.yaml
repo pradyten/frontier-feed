@@ -362,10 +362,24 @@ cards:
     extract_reserve_minutes: 2
     # Seconds between checks on a running batch inside a run.
     poll_interval_s: 30
+    # Expected minutes from sending a round to its end, until tonight has measured some (the median
+    # of rounds seen ending in-run). A run polls only if the batch can be expected to end inside its
+    # budget. Opinion: small Haiku batches usually end within minutes. Tuned by: round_seconds.
+    round_minutes_estimate: 5
+    # A cancelled batch whose status can't be read this many nights in a row is dropped (counted).
+    orphan_max_failures: 5
+    # A real night without config/reader_profile.local.yaml writes cards for the example reader:
+    # counted (profile:example) and, with this on, alerted once a night. The night still runs.
+    alert_on_example_profile: true
     # Rounds (batches) a night may send. V7 needs 5 for a card that passes first time and 9 with a
     # trim and a rewrite; a #38 retry adds one each. Past this, the night publishes what passed and
     # carries the rest. Reason: bounds a check that keeps failing. Tuned by: rounds in the run log.
     max_rounds: 16
+    # Download and parsing limits for full text (#57 review). Reason: one huge or malformed file
+    # must not eat the run. Sized well above real papers (S1: the longest maths paper was ~610k
+    # characters of text, a few MB as PDF). Tuned by: extract_error:*:too_large counts.
+    fetch_limits: {pdf_max_bytes: 25000000, pdf_max_pages: 80, xml_max_bytes: 10000000,
+                   source_max_bytes: 50000000}
     # Seconds between requests per host (arXiv's terms: one request every 3 s).
     min_interval_s: {arxiv.org: 3.1, api.openalex.org: 0.2, www.ebi.ac.uk: 0.2}
     # Where real bundles go in the cards bucket. "review/" until #38 ships (M1c): the phone reads

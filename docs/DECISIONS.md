@@ -10,9 +10,19 @@ anywhere else in the repo.
 - The night runs the V7 card code unchanged, by replay over Message Batches. Concept picks go
   through a batch too, not a synchronous call (#55: the night uses batches only).
 - A card takes **5 rounds** when it passes first time and up to ~10 with a trim and a rewrite.
-  - Each run waits on its batch in-process for up to `cards.night.run_budget_minutes` (8).
-  - This adds Actions minutes: estimated ≈ 8–16 a night, ≈ 250–500 a month. It's the knob to
-    turn if minutes run high.
+  - Each run may wait on its batch in-process for up to `cards.night.run_budget_minutes` (8), but
+    only when the batch can be expected to end within that time. The expectation is tonight's
+    measured median round time, else `round_minutes_estimate` (5).
+  - Extra Actions minutes, estimated: **worst case ≈ 24–56 a night** (3–7 collect runs each
+    using the full 8 minutes), ≈ 700–1,700 a month. The worst case alone could pass the 1,500
+    target. Typical, if most small batches end within minutes: ≈ 8–16 a night. The run log's
+    minutes decide; `run_budget_minutes` is the knob.
+- A real night without the private reader profile writes for the example reader. It is counted
+  (`profile:example`) and alerted once a night ("Cards built with the example profile"), never
+  failed (config `alert_on_example_profile`).
+- A night with nothing to write (no pick, nothing carried) gets a status note ("No new picks last
+  night"), not the "Night published no cards" alert. Until S5 this will be most nights.
+- No expert-commentary document yet: a deviation from locked V7, open as #84 (needs-decision).
 - **Unfinished work is carried, not lost:** cards #38 holds, papers stopped by the budget or the
   deadline, and picks the pacer didn't reach. Paid answers are cached, so the next night doesn't
   pay for them again.

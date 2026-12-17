@@ -185,7 +185,8 @@ def _context(paper: dict, ctx: Ctx, calls: Calls) -> bool:
         return False
     names = [b["concept"] for b in bg]
     dm = _doc_meta(meta)
-    docs, kinds = documents.build(dm, text["key_text"], None, bg)    # commentary text: not fetched yet (#57)
+    # No commentary document yet: a deviation from locked V7, open as #84 (needs-decision)
+    docs, kinds = documents.build(dm, text["key_text"], None, bg)
     group = paper["pick"]["group"]
     field = _field_name(group, ctx.cfg)
     system = documents.system_prompt((PROMPTS / cc["prompt"]).read_text(encoding="utf-8"),

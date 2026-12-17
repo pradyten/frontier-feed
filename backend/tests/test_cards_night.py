@@ -14,7 +14,7 @@ from types import SimpleNamespace as NS
 import pytest
 
 from frontier_feed import alerts, bundle, config, job, night, runlog, watchlist
-from frontier_feed.cards import checks, context, documents, fulltext, parse, pipeline, stage
+from frontier_feed.cards import checks, concept_state, context, documents, fulltext, parse, pipeline, stage
 from frontier_feed.cards.rounds import Calls, request_key, stub
 from frontier_feed.models import Candidate, Signal
 from frontier_feed.storage import MemoryStorage
@@ -114,16 +114,21 @@ class FakeBatches:
     def __init__(self, model: Model):
         self.model, self.created, self.hold, self.polls = model, {}, 0, Counter()
         self.cancelled, self.errored_ids = [], set()
+        self.cancel_ends = True          # False: a cancelled batch stays in progress (still cancelling)
+        self.created_at, self.on_create, self.listed = {}, None, True
 
     def create(self, requests):
+        if self.on_create:
+            self.on_create(requests)
         bid = f"msgbatch_{len(self.created) + 1}"
         self.created[bid] = copy.deepcopy(requests)
+        self.created_at[bid] = datetime.now(timezone.utc)
         return NS(id=bid)
 
     def retrieve(self, bid):
         self.polls[bid] += 1
         cards = self.created[bid][0]["custom_id"].startswith("k")
-        done = not cards or self.polls[bid] > self.hold or bid in self.cancelled
+        done = not cards or self.polls[bid] > self.hold or (bid in self.cancelled and self.cancel_ends)
         n = len(self.created[bid])
         return NS(id=bid, processing_status="ended" if done else "in_progress",
                   request_counts=NS(processing=0 if done else n, succeeded=n if done else 0, errored=0,
@@ -133,7 +138,10 @@ class FakeBatches:
         self.cancelled.append(bid)
 
     def list(self, limit=20):
-        return NS(data=[])
+        """Newest first, as the API lists them (night.find_batch adopts from this)."""
+        return NS(data=[NS(id=b, created_at=self.created_at[b], request_counts=NS(
+            processing=len(self.created[b]), succeeded=0, errored=0, canceled=0, expired=0))
+            for b in reversed(list(self.created))] if self.listed else [])
 
     def results(self, bid):
         for r in self.created[bid]:
@@ -205,7 +213,7 @@ def world(monkeypatch):
     monkeypatch.setattr(night, "anthropic_client", lambda: night.BatchOnlyClient(NS(messages=NoCreate(batches))))
     from test_real_night import FakeRefresher
     monkeypatch.setattr(watchlist, "default_refresher", FakeRefresher)
-    fetch = {"fn": lambda http, meta, stats, give_up_at=None: text_for(meta)}
+    fetch = {"fn": lambda http, meta, stats, give_up_at=None, limits=None: text_for(meta)}
     monkeypatch.setattr(fulltext, "fetch", lambda *a, **k: fetch["fn"](*a, **k))
     monkeypatch.setattr(stage, "_details", lambda http, meta: {"authors": ["A. Author", "B. Author"], "abstract": "",
                                                                 "title": "", "journal": "", "pmcid": None,
@@ -321,7 +329,7 @@ def test_batches_resume_across_runs(world):
 
 
 def test_a_failed_extraction_is_skipped_not_fatal(world):
-    def fetch(http, meta, stats, give_up_at=None):
+    def fetch(http, meta, stats, give_up_at=None, limits=None):
         if meta["arxiv_id"].endswith("2"):
             stats["extract_error:html:HttpError:404@arxiv.org"] += 1
             return None
@@ -370,10 +378,14 @@ def test_the_deadline_publishes_whats_done_and_carries_the_rest(world):
 
 
 def test_budget_spent_stops_new_cards_and_carries_them(world):
-    world.cfg["prices"]["claude-haiku-5-5"] = {"input": 400.0, "output": 400.0}   # round 1 eats the allowance
+    # the two context rounds (9 Haiku calls, ~$0.92) go over tonight's card budget (8 cards x
+    # $0.071 = $0.57) but stay under the pacer's allowance (~$1.82, the ceiling): the check must
+    # use the card budget
+    world.cfg["prices"]["claude-haiku-5-5"] = {"input": 60.0, "output": 60.0}
     assert run(world, "submit", 0) == 0
     assert run(world, "collect", 1) == 0
     cs = cards_stage(world)["counts"]
+    assert cs["pacer"]["cards"] * cs["pacer"]["cost_per_card_usd"] < cs["usd"] < cs["pacer"]["allowance_usd"]
     assert cs["papers:budget_stop"] == 3 and world.batches.card_requests() == 0
     carry = world.s.get_json("job", "cards/carry.json")[0]
     assert {c["reason"] for c in carry["papers"].values()} == {"budget_stop"}
@@ -448,16 +460,19 @@ def test_the_night_writes_the_same_card_as_v7s_synchronous_order(world, tmp_path
     profile = "Strong in: maths."
     state = {"concepts": {}, "field_summary": {}}
 
-    # V7, synchronously (eval/v7_eval.py prepare + check_attempt + run_gates)
-    asked = []
+    # V7, synchronously (eval/v7_eval.py prepare + check_attempt + run_gates). Every request is
+    # recorded with the full parameters V7's make_ask sends (its output_config went as extra_body,
+    # the same request body): model, max_tokens (V7: 8000 for Haiku, else 16000), system, the user
+    # body, effort and the schema.
+    v7_requests = []
 
     def sync_ask(model, effort):
-        mt = cc["night"]["max_tokens"].get(model, cc["night"]["max_tokens"]["default"])
-
         def ask(system, body, schema):
-            asked.append((model, system, body))
-            msg = world.model.answer({"model": model, "max_tokens": mt, "system": system,
-                                      "messages": [{"role": "user", "content": body}]})
+            params = {"model": model, "max_tokens": 8000 if model == "claude-haiku-5-5" else 16000,
+                      "system": system, "messages": [{"role": "user", "content": body}],
+                      "output_config": {"effort": effort, "format": {"type": "json_schema", "schema": schema}}}
+            v7_requests.append(params)
+            msg = world.model.answer(params)
             return json.loads(msg["content"][0]["text"])
         return ask
     ask = sync_ask(cc["checker_model"], "medium")
@@ -466,7 +481,13 @@ def test_the_night_writes_the_same_card_as_v7s_synchronous_order(world, tmp_path
     bg = context.background_for(ask, meta["title"], concepts, tmp_path)
     dm = pipeline._doc_meta(meta)
     docs, kinds = documents.build(dm, PAPER_TEXT, None, bg)
-    msg = world.model.answer(documents.card_params(cc["model"], cc["max_tokens"], cc["effort"], "sys", docs))
+    names = [b["concept"] for b in bg]
+    system = documents.system_prompt((config.PROMPTS / cc["prompt"]).read_text(encoding="utf-8"), profile,
+                                     concept_state.field_summary("AI and ML", state),
+                                     concept_state.status_block(names, state))
+    card_req = documents.card_params(cc["model"], cc["max_tokens"], cc["effort"], system, docs)
+    v7_requests.append(card_req)
+    msg = world.model.answer(card_req)
     parsed = parse.parse(msg["content"])
     st = Counter()
     checks.span_check(ask, parsed, kinds, st)
@@ -484,7 +505,7 @@ def test_the_night_writes_the_same_card_as_v7s_synchronous_order(world, tmp_path
     paper = pipeline.new_paper("p1", {"key": "arxiv:2612.00001", "group": "ai_ml", "lane": "fresh",
                                       "why_picked": {"kind": "expert", "reason": "x"}}, meta)
     paper.update(status=pipeline.WORKING, text={"key_text": PAPER_TEXT, "path": "html", "how": ""})
-    rounds = 0
+    rounds, night_requests = 0, []
     while True:
         calls = pipeline.advance(paper, ctx)
         if paper["status"] != pipeline.WORKING:
@@ -492,6 +513,7 @@ def test_the_night_writes_the_same_card_as_v7s_synchronous_order(world, tmp_path
         assert calls.new, "a working paper must have calls to send"
         rounds += 1
         for k, params in calls.new.items():
+            night_requests.append(params)
             paper["calls"]["results"][k] = world.model.answer(params)
     assert paper["status"] == pipeline.PASSED
     night_card = paper["card"]
@@ -502,9 +524,12 @@ def test_the_night_writes_the_same_card_as_v7s_synchronous_order(world, tmp_path
     assert [shown(night_card["slides"][i]["sentences"]) for i in (1, 2, 3)] == [want["idea"], want["how"], want["result"]]
     assert night_card["slides"][4]["connects"] == want["doors"]["connects_to"]
     assert night_card["checks"]["trimmed_slides"] == 1
-    # no request V7 wouldn't make: the night paid for V7's calls, plus the card itself, plus the one
-    # documented speculation (the parent article's match, asked with the concept's own; rounds.py)
-    assert len(paper["calls"]["results"]) == len(set(asked)) + 2
+    # the very same requests, parameter for parameter, plus one documented speculation: the parent
+    # article's match, asked in the same round as the concept's own (rounds.py)
+    canon = lambda ps: {json.dumps(x, sort_keys=True, ensure_ascii=False) for x in ps}   # noqa: E731
+    extra = canon(night_requests) - canon(v7_requests)
+    assert canon(v7_requests) <= canon(night_requests)
+    assert len(extra) == 1 and json.loads(next(iter(extra)))["messages"][0]["content"].startswith("Concept: Energy")
     assert rounds == 7      # concepts, background, card, checks, trim, re-check of the trimmed sentence, gate
 
 
@@ -625,3 +650,239 @@ def test_a_paper_that_breaks_the_card_code_fails_alone(world, monkeypatch):
     cs = cards_stage(world)["counts"]
     assert cs["papers:failed"] == 1 and cs["failed:error_KeyError"] == 1 and cs["papers:passed"] == 2
     assert night_file(world)["close_reason"] == "complete"
+
+
+# ---- review follow-ups (#81) ---------------------------------------------------------------
+def state(world, n=NIGHT):
+    return world.s.get_json("job", f"nights/{n}/cards.json")[0]
+
+
+def test_the_profile_source_is_counted_and_the_example_profile_alerts(world):
+    assert run(world, "submit", 0) == 0
+    assert run(world, "collect", 1) == 0
+    assert cards_stage(world)["counts"]["profile:local"] == 1 and world.opened == []
+
+
+def test_a_night_without_the_local_profile_alerts_once_and_still_publishes(world):
+    (stage.ROOT / "config" / "reader_profile.local.yaml").unlink()
+    world.batches.hold = 10**6
+    assert run(world, "submit", 0) == 0
+    assert run(world, "collect", 1) == 0
+    world.batches.hold = 0
+    assert run(world, "collect", 2) == 0
+    assert world.opened == [f"{stage.EXAMPLE_PROFILE_ALERT} ({NIGHT})"]        # once, not every run
+    assert cards_stage(world)["counts"]["profile:example"] == 1 and len(review_bundle(world)["cards"]) == 3
+
+
+def test_the_example_profile_alert_can_be_turned_off(world):
+    (stage.ROOT / "config" / "reader_profile.local.yaml").unlink()
+    world.cfg["cards"]["night"]["alert_on_example_profile"] = False
+    assert run(world, "submit", 0) == 0
+    assert run(world, "collect", 1) == 0
+    assert world.opened == [] and cards_stage(world)["counts"]["profile:example"] == 1
+
+
+def _to_deadline(world):
+    """Night 1 runs into its deadline with a cards round running: 3 papers carried."""
+    assert run(world, "submit", 0) == 0
+    world.batches.hold = 10**6
+    assert run(world, "collect", 1) == 0
+    bid = cards_stage(world)["batch"]
+    assert run(world, "collect", 11) == 0
+    return bid
+
+
+def test_carried_papers_wait_while_their_cancelled_batch_is_still_running(world):
+    world.batches.cancel_ends = False
+    bid = _to_deadline(world)
+    world.ingest["papers"] = []
+    assert run(world, "submit", 24) == 0
+    assert run(world, "collect", 25) == 0
+    cs = cards_stage(world, "2026-12-09")["counts"]
+    assert cs["carried_waiting_on_batch"] == 3 and cs["papers"] == 0
+    assert review_bundle(world, "2026-12-09")["cards"] == []
+    world.batches.cancel_ends, world.batches.hold = True, 0     # now it has ended
+    assert run(world, "submit", 48) == 0
+    assert run(world, "collect", 49) == 0
+    led = world.s.get_json("job", "ledger/2026-12.json")[0]
+    assert f"{NIGHT}:cards:{bid}" in led["spend_items"] and len(review_bundle(world, "2026-12-10")["cards"]) == 3
+
+
+def test_spend_is_booked_for_answers_whose_paper_is_gone(world):
+    cards = stage.Cards(world.s, world.cfg)
+    bid = world.batches.create([{"custom_id": "kgone", "params": {"model": "claude-haiku-5-5", "system": "Decide whether an encyclopedia",
+                                                               "messages": [{"role": "user", "content": "x"}]}}])
+    st = {"spend_usd": 0.0, "tokens": {"input": 0, "output": 0}}
+    cards._ingest(NIGHT, bid.id, {"kgone": ["pidgone", "key", "claude-haiku-5-5"]}, {}, st)
+    led = world.s.get_json("job", "ledger/2026-12.json")[0]
+    assert st["spend_usd"] > 0 and led["spend_items"][f"{NIGHT}:cards:{bid.id}"]["usd"] > 0
+
+
+def test_the_round_is_claimed_before_it_is_sent(world):
+    seen = []
+
+    def on_create(requests):
+        if requests[0]["custom_id"].startswith("k"):
+            r = state(world)["round"]
+            seen.append((r["batch"], r["size"] == len(requests)))
+    world.batches.on_create = on_create
+    assert run(world, "submit", 0) == 0
+    assert run(world, "collect", 1) == 0
+    assert seen and all(x == (None, True) for x in seen)
+
+
+def _lose_the_batch_id(world):
+    """A run sent the round and died before saving its id."""
+    st = state(world)
+    bid = st["round"]["batch"]
+    st["round"]["batch"] = None
+    world.s.put_json("job", f"nights/{NIGHT}/cards.json", st)
+    return bid
+
+
+def test_a_sent_round_whose_id_was_lost_is_adopted_not_sent_again(world):
+    assert run(world, "submit", 0) == 0
+    world.batches.hold = 10**6
+    assert run(world, "collect", 1) == 0
+    _lose_the_batch_id(world)
+    sent = len(world.batches.created)
+    world.batches.hold = 0
+    assert run(world, "collect", 2) == 0
+    assert night_file(world)["closed"] and len(review_bundle(world)["cards"]) == 3
+    # the lost round was adopted: its requests were never sent a second time
+    cids = [r["custom_id"] for reqs in list(world.batches.created.values())[1:] for r in reqs]
+    assert len(cids) == len(set(cids)) and len(world.batches.created) > sent
+
+
+def test_publish_adopts_and_cancels_a_claimed_round_whose_id_was_lost(world):
+    assert run(world, "submit", 0) == 0
+    world.batches.hold = 10**6
+    assert run(world, "collect", 1) == 0
+    bid = _lose_the_batch_id(world)
+    assert run(world, "collect", 11) == 0                      # deadline
+    assert world.batches.cancelled == [bid]
+    assert world.s.get_json("job", "cards/carry.json")[0]["orphans"][0]["batch"] == bid
+
+
+def test_carried_papers_and_waiting_picks_expire(world):
+    _to_deadline(world)
+    world.batches.hold = 0
+    carry = world.s.get_json("job", "cards/carry.json")[0]
+    for c in carry["papers"].values():
+        c["since"] = "2026-12-05"                              # 4 nights before 9 Dec: past carry_max_nights (3)
+    carry["orphans"] = []
+    carry["waiting"] = {"arxiv:9999.00001": {"pick": {"key": "arxiv:9999.00001", "group": "ai_ml", "lane": "fresh"},
+                                             "since": "2026-12-01"}}    # 8 nights: past pick_wait_nights (7)
+    world.s.put_json("job", "cards/carry.json", carry)
+    world.ingest["papers"] = []
+    assert run(world, "submit", 24) == 0
+    assert run(world, "collect", 25) == 0
+    cs = cards_stage(world, "2026-12-09")["counts"]
+    assert cs["carried_expired"] == 3 and cs["waiting_expired"] == 1 and cs["papers"] == 0
+    after = world.s.get_json("job", "cards/carry.json")[0]
+    assert after["papers"] == {} and after["waiting"] == {}
+
+
+def test_a_paper_carried_twice_keeps_its_first_carry_date(world):
+    _to_deadline(world)
+    world.ingest["papers"] = []
+    world.batches.cancel_ends, world.batches.hold = True, 10**6
+    assert run(world, "submit", 24) == 0
+    assert run(world, "collect", 25) == 0                      # resumed, still running
+    assert run(world, "collect", 35) == 0                      # deadline again
+    carry = world.s.get_json("job", "cards/carry.json")[0]
+    assert len(carry["papers"]) == 3 and {c["since"] for c in carry["papers"].values()} == {NIGHT}
+
+
+def test_a_carried_paper_already_carded_is_never_carded_again(world):
+    _to_deadline(world)
+    carry = world.s.get_json("job", "cards/carry.json")[0]
+    one = next(iter(carry["papers"].values()))["paper"]["key"]
+    world.s.put_json("job", "cards/carded.json", {one: NIGHT})    # published before a crash
+    world.batches.hold = 0
+    world.ingest["papers"] = []
+    assert run(world, "submit", 24) == 0
+    assert run(world, "collect", 25) == 0
+    cs = cards_stage(world, "2026-12-09")["counts"]
+    assert cs["carried_already_carded"] == 1 and len(review_bundle(world, "2026-12-09")["cards"]) == 2
+
+
+def test_papers_are_marked_carded_only_after_the_bundle_is_written(world, monkeypatch):
+    real_put = world.s.put_json
+    fail = {"on": True}
+
+    def put(role, key, obj, **kw):
+        if fail["on"] and role == "cards" and key.startswith("review/bundles/"):
+            raise RuntimeError("storage down")
+        return real_put(role, key, obj, **kw)
+    monkeypatch.setattr(world.s, "put_json", put)
+    assert run(world, "submit", 0) == 0
+    assert run(world, "collect", 1) == 1                       # publish failed this run
+    assert world.s.get_json("job", "cards/carded.json")[0] is None
+    fail["on"] = False
+    assert run(world, "collect", 2) == 0
+    assert len(world.s.get_json("job", "cards/carded.json")[0]) == 3 and len(review_bundle(world)["cards"]) == 3
+
+
+def test_a_run_does_not_poll_a_batch_it_cannot_expect_to_end(world):
+    world.cfg["cards"]["night"]["round_minutes_estimate"] = 600     # rounds take hours: don't wait
+    assert run(world, "submit", 0) == 0
+    world.batches.hold = 10**6
+    assert run(world, "collect", 1) == 0
+    bid = cards_stage(world)["batch"]
+    assert world.batches.polls[bid] == 1                            # looked once, didn't sit and poll
+    world.cfg["cards"]["night"]["round_minutes_estimate"] = 1
+    assert run(world, "collect", 2) == 0
+    assert world.batches.polls[bid] > 3                             # worth waiting: polled in-run
+
+
+def test_orphans_whose_status_cant_be_read_are_dropped_after_their_limit(world):
+    cards = stage.Cards(world.s, world.cfg, client_factory=lambda: NS(messages=NS(batches=NS(
+        retrieve=lambda bid: (_ for _ in ()).throw(RuntimeError("gone"))))))
+    carry = {"papers": {}, "waiting": {}, "orphans": [{"night": NIGHT, "batch": "b1", "requests": {}}]}
+    c = Counter()
+    for _ in range(int(world.cfg["cards"]["night"]["orphan_max_failures"]) - 1):
+        cards._orphans(carry, c)
+        assert carry["orphans"]
+    cards._orphans(carry, c)
+    assert carry["orphans"] == [] and c["orphan_dropped"] == 1
+
+
+# ---- PDF safety --------------------------------------------------------------------------
+def test_byte_downloads_stop_past_their_cap():
+    import httpx
+    from frontier_feed.http import Http, HttpError
+    big = httpx.MockTransport(lambda req: httpx.Response(200, content=b"%PDF" + b"0" * 5_000_000))
+    with pytest.raises(HttpError) as e:
+        Http(transport=big).get("https://example.org/p.pdf", expect_bytes=True, max_bytes=1_000_000)
+    assert e.value.kind == "too_large"
+    declared = httpx.MockTransport(lambda req: httpx.Response(200, headers={"content-length": "999999999"},
+                                                              content=b"%PDF"))
+    with pytest.raises(HttpError) as e:
+        Http(transport=declared).get("https://example.org/p.pdf", expect_bytes=True, max_bytes=1_000_000)
+    assert e.value.kind == "too_large"
+    ok = httpx.MockTransport(lambda req: httpx.Response(200, content=b"%PDF small"))
+    assert Http(transport=ok).get("https://example.org/p.pdf", expect_bytes=True, max_bytes=1_000_000) == b"%PDF small"
+
+
+def test_pypdf_work_is_bounded_by_pages_and_time(monkeypatch):
+    import io as _io
+    import pypdf
+    from frontier_feed.cards import pdf
+    w = pypdf.PdfWriter()
+    for _ in range(500):                                       # a long PDF
+        w.add_blank_page(width=72, height=72)
+    buf = _io.BytesIO()
+    w.write(buf)
+    calls = Counter()
+    monkeypatch.setattr(pypdf.PageObject, "extract_text", lambda self, *a, **k: calls.update(["p"]) or "page text")
+    pdf.pdf_bytes_text(buf.getvalue(), max_pages=80)
+    assert calls["p"] == 80
+    t = {"now": 0.0}
+
+    def clock():                                               # every page "takes" 1 s
+        t["now"] += 1.0
+        return t["now"]
+    calls.clear()
+    pdf.pdf_bytes_text(buf.getvalue(), give_up_at=10.0, clock=clock)
+    assert calls["p"] < 15

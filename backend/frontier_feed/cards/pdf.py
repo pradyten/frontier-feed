@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import io
 import re
+import time
 
 # Input selection (~8k input tokens in total, as in the card eval). Reason: the card's content
 # slides need intro, results and conclusion; more costs tokens the card can't use. Tuned by:
@@ -20,10 +21,19 @@ FALLBACK_HEAD = 9_000  # used when no introduction heading is found
 FALLBACK_TAIL = 4_500   # used when no conclusion heading is found (references cut first)
 
 
-def pdf_bytes_text(pdf_bytes: bytes) -> str:
+def pdf_bytes_text(pdf_bytes: bytes, max_pages: int | None = None, give_up_at: float | None = None,
+                   clock=time.monotonic) -> str:
+    """Text of a PDF, page by page. The nightly job bounds the work (#57): at most `max_pages`
+    pages, and no new page past `give_up_at` (a clock() value); the pages read so far are kept.
+    The eval calls it without limits, as before. A single pathological page can still take long
+    inside pypdf; the download cap (cards.night.pdf_max_bytes) and pypdf's own limits bound that."""
     from pypdf import PdfReader
     reader = PdfReader(io.BytesIO(pdf_bytes))
-    pages = [(p.extract_text() or "") for p in reader.pages]
+    pages = []
+    for i, page in enumerate(reader.pages):
+        if (max_pages is not None and i >= max_pages) or (give_up_at is not None and clock() > give_up_at):
+            break
+        pages.append(page.extract_text() or "")
     text = "\n".join(pages)
     text = re.sub(r"[ \t]+", " ", text)
     text = re.sub(r"\n{3,}", "\n\n", text)

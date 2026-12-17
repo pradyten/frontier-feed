@@ -173,7 +173,10 @@ logging helper refuses free text from card, profile or gesture objects (tested).
 
   **Concept picks are batched too.** The plan above had them sync, but #55 put the night on
   batches only. A run polls its batch in-process within `cards.night.run_budget_minutes`, so several
-  rounds usually finish in one run. `cards.night.max_rounds` (16) bounds a check that keeps failing.
+  rounds usually finish in one run. A run polls only when the batch can be expected to end within
+  its budget (tonight's measured median round time, else `round_minutes_estimate`).
+  `cards.night.max_rounds` (16) bounds a check that keeps failing. Actions minutes, estimated:
+  worst case ≈ 24–56 extra a night (3–7 runs × 8 minutes); typical ≈ 8–16.
 - **How many:** the pacer's cards ÷ `expected_keep_rate` (0.8, V7 held-out) papers are started.
   The cost per kept card comes from the config until `running_cost_min_kept` cards are kept that
   month, then from the ledger (`cards_kept` per night, card spend). Once a round's measured spend
@@ -193,8 +196,19 @@ logging helper refuses free text from card, profile or gesture objects (tested).
   5. the abstract.
 
   A paper with neither text nor abstract is skipped and counted.
-- **Commentary text is not fetched yet.** The expert outlet and its link go on the card
-  (`expert_coverage`), but V7's commentary *document* needs the article's text. Follow-up.
+- **Commentary text is not fetched yet** (#84, needs-decision). The expert outlet and its link go
+  on the card (`expert_coverage`), but V7's commentary *document* needs the article's text, and
+  nature.com serves a bot-check page to the runners (#83).
+- **Safety and accounting:**
+  - **Limits:** downloads are capped (`fetch_limits`); pypdf reads at most `pdf_max_pages` pages
+    and stops between pages past the time budget.
+  - **Reader profile:** counted as `profile:local|example`; the example profile raises an alert
+    once a night.
+  - **Spend:** an answer's spend is booked even when its paper is gone.
+  - **Carried papers:** they wait while their cancelled batch is still running, and a carried
+    paper already carded is dropped.
+  - **Carded:** papers are marked carded only after the bundle is written (`mark_published`).
+  - **No picks:** a night with nothing to write gets a status note, not an alert.
 - **Publish** (`finalize`, from the final stage, also at the deadline):
   1. reads an ended round; a running round is cancelled, and its spend and answers are collected
      the next night;
