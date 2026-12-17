@@ -57,7 +57,7 @@ def open_issue(title: str, body: str, labels: tuple[str, ...] = ()) -> str:
     if found.returncode == 0:
         for i in json.loads(found.stdout or "[]"):
             if i["title"] == title:
-                if who and who not in {a.get("login") for a in i.get("assignees") or []}:
+                if who and i.get("number") and who not in {a.get("login") for a in i.get("assignees") or []}:
                     _gh("issue", "edit", str(i["number"]), "--add-assignee", who)
                 return "exists"
     base = ["issue", "create", "--title", title, "--body", _with_mention(body, who)]
