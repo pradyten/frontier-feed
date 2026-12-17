@@ -56,12 +56,16 @@ object SyncScheduler {
         wm.enqueueUniquePeriodicWork(PERIODIC, ExistingPeriodicWorkPolicy.KEEP, req)
     }
 
-    fun syncNow(wm: WorkManager) {
+    /**
+     * A one-time sync now. [replace]: cancel a pending or running one first. Set-up uses it, so a
+     * sync that started before the code was saved (and found nothing to do) can't hold the slot.
+     */
+    fun syncNow(wm: WorkManager, replace: Boolean = false) {
         val req = OneTimeWorkRequestBuilder<BundleSyncWorker>()
             .setConstraints(network)
             .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
             .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 1, TimeUnit.MINUTES)
             .build()
-        wm.enqueueUniqueWork(NOW, ExistingWorkPolicy.KEEP, req)
+        wm.enqueueUniqueWork(NOW, if (replace) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP, req)
     }
 }
