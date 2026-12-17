@@ -246,6 +246,16 @@ arxiv_oai:
   # This close to the night's deadline, units still open are given up and the night goes on with the
   # other sets and sources (time left for the junk filter's batch and the later stages).
   give_up_hours_before_deadline: 3
+  # A resumption token that fails this many runs in a row (or gets any 4xx but 429) is dropped and
+  # the unit's day restarts on the next run, instead of resending it until the unit is given up.
+  # 2, not 1: a one-off 503 on a token page should still resume from the token (#78 review).
+  token_max_failed_runs: 2
+  # Only one run harvests a night: submit and collect have separate concurrency groups, so they can
+  # overlap. The harvest holds a lease (nights/<night>/arxiv/lease.json) this long from when it
+  # starts; it is released when the harvest ends. Must outlast one harvest: run_budget_minutes
+  # plus one request's tail (60 s timeout, retries never sleep past the budget). A crashed run's
+  # lease frees itself after this.
+  lease_minutes: 20
 
 # ---- Curated lane, watch list, day-0 judge (requirements §8 steps 3, 6, 7; #55) ----------------
 curated:

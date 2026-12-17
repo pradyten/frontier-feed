@@ -22,7 +22,8 @@ permissions:
 
 # One group per workflow: a group keeps one running and one pending run, and a newer pending
 # run cancels the older one, so a shared group could drop a submit. Overlapping submit and collect
-# runs are safe: night files are saved with conditional puts.
+# runs are safe: night files are saved with conditional puts,
+# the batch submission is claimed once, and the arXiv harvest holds a per-night lease.
 concurrency:
   group: nightly-submit
   cancel-in-progress: false

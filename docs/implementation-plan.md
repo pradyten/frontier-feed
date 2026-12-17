@@ -87,7 +87,9 @@ rounds (one batch each, in order):
 - Every request has a `custom_id` (already hashed to fit the 64-character limit, S4). Results are
   keyed by it, never by position. A missing or `expired` result is resubmitted once.
 - Each run loads the state, advances what it can and saves it. A crashed run is simply picked up by
-  the next one. Actions `concurrency:` keeps runs from overlapping.
+  the next one. Actions `concurrency:` only keeps runs of the same workflow apart: submit and
+  collect have separate groups and can overlap. So the night file is saved with a conditional put,
+  batch submission is idempotent (the triage claim) and the arXiv harvest holds a per-night lease.
 - **Morning deadline** (private config): whatever has passed the gate by then is published, and the
   rest waits for the next night.
 - **Checks as batch or sync:** checks run behind one interface with `cards.checks_mode: batch | sync`.
@@ -214,6 +216,23 @@ logging helper refuses free text from card, profile or gesture objects (tested).
     alert body and the night's `last_error`.
   - `job.stage_max_failures: {triage: 5}` (other stages 3): an OpenAlex outage still raises, but
     the night's deadline bounds it anyway.
+  - Hardening after #78's review:
+    - A 200 whose body isn't XML (an HTML error page, a cut-off body) counts a failed run, logged as
+      `ParseError`, like a 503.
+    - A resumption token that fails `token_max_failed_runs` (2) runs in a row, or gets a 4xx other
+      than 429, is dropped. The next run restarts that unit's day. 2, not 1, so a one-off 503 on a
+      token page still resumes from the token.
+    - One harvest per night: `nights/<night>/arxiv/lease.json` holds the owner run id
+      (`GITHUB_RUN_ID`) and an expiry, `lease_minutes` (20) after the harvest starts. It is created
+      with If-None-Match, taken over (when expired) and released with If-Match on the etag read. A
+      run that finds another run's live lease WAITs; a crashed run's lease frees itself.
+    - If the deadline skips triage while units are still open, the open units (and any the harvest
+      never reached, `not_reached`) are given up. The night records `source_failed:arxiv:<set>` and
+      opens `Source failed: arXiv (<night>)`, so it isn't only "no cards". Hook: a stage's optional
+      `skip()`, called by `jobstate` when the deadline skips it.
+    - HttpError messages name host and path only (no params, so no resumptionToken). httpx's own
+      logger is pinned to WARNING, because at INFO it prints every full URL, params included.
+    - Tests run with pytest-timeout (60 s each), so a loop regression fails instead of hanging.
 
 **Built in #55 (curated lane, watch list, day-0 judge):**
 - `curated.py`: the curated lane, moved from S4. Feeds (`sources`), HF Daily Papers and HN for

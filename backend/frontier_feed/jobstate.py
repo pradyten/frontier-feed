@@ -45,6 +45,9 @@ class Stage(Protocol):
     def check(self, night: dict, stage: dict, now: datetime) -> bool:
         """True when the submitted batch has ended and its results are processed (counts set)."""
 
+    # Optional: skip(night, stage, now) is called when the deadline skips a non-final stage, so it
+    # can record what was lost (Triage: an arXiv harvest still open becomes "Source failed").
+
 
 # A stage's start() may return WAIT: it can't start yet (e.g. another run is mid-submission), so the
 # stage stays pending and the night waits for the next run.
@@ -86,8 +89,11 @@ def _step(st: dict, handler: Stage, night: dict, now: datetime, past_deadline: b
     if st["status"] in ("done", "failed", "skipped"):
         return True
     if past_deadline and not handler.final:
+        on_skip = getattr(handler, "skip", None)    # optional: record what the skip cost (e.g. a source)
+        if on_skip:
+            on_skip(night, st, now)
         st["status"] = "skipped"
-        events.append(f"{st['name']}: skipped at the deadline")
+        events.append(f"{st['name']}: skipped at the deadline" + (f" ({st['note']})" if st.get("note") else ""))
         return True
     if st["status"] == "pending":
         batch = handler.start(night, st, now)

@@ -110,10 +110,11 @@ def _advance_one(js: JobState, cfg: dict, name: str, now: datetime) -> list[str]
     """Advance one night and save it conditionally.
 
     Design note for the real stages (M1a-3..6): a stage's start() has side effects (it submits a
-    batch) before the conditional save. Overlapping runs are prevented by the workflows'
-    concurrency groups; real stages must also make submission idempotent (deterministic batch
-    custom_ids, and checking for an existing batch before submitting) so a run that loses the save
-    can't double-spend."""
+    batch) before the conditional save. Runs CAN overlap: submit and collect are separate
+    workflows with separate concurrency groups (each group only keeps its own workflow's runs from
+    overlapping). So the night file is saved conditionally, submission is idempotent (the triage
+    claim; deterministic custom_ids) so a run that loses the save can't double-spend, and the arXiv
+    harvest holds a per-night lease (night.HarvestStore) so two runs never harvest at once."""
     n, etag = js.load_night(name)
     if not n or n["closed"]:
         return []

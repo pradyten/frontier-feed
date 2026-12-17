@@ -7,7 +7,8 @@
 - A caller may pass `give_up_at` (a time.monotonic() value): no retry sleeps past it, so a run's
   time budget holds even through a storm of 503s.
 - An optional disk cache (data/cache, gitignored) so a second run doesn't re-fetch.
-- Secrets (API keys) are never part of a cache key, a log line or an error message.
+- Secrets (API keys) are never part of a cache key, a log line or an error message; error
+  messages and retry log lines name the host (and path) only, never params.
 - Per-host counters, so the run log can report calls and (for OpenAlex) usage per day.
 """
 
@@ -27,6 +28,9 @@ from urllib.parse import urlencode, urlsplit
 import httpx
 
 log = logging.getLogger(__name__)
+# httpx logs every request's full URL at INFO, params included (a resumptionToken, OpenAlex's
+# api_key). Nothing here turns INFO on today, but if anything does, those lines must not appear.
+logging.getLogger("httpx").setLevel(logging.WARNING)
 
 USER_AGENT = "frontier-feed/0.1 (personal research tool; +https://github.com/pradyten/frontier-feed)"
 SECRET_PARAMS = {"api_key", "apikey", "key", "mailto"}
@@ -87,6 +91,13 @@ def retry_after_seconds(value: str | None, now: datetime | None = None) -> float
     return max(0.0, (when - (now or datetime.now(timezone.utc))).total_seconds())
 
 
+def where(url: str) -> str:
+    """Host and path only: what an error message may name. Never params: a resumptionToken or a
+    query could end up in an alert or a log (#78 review)."""
+    u = urlsplit(url)
+    return f"{u.netloc}{u.path}"
+
+
 def redact(url: str, params: dict | None = None) -> str:
     """The URL as it may appear in logs and cache keys: secret params dropped."""
     safe = {k: v for k, v in (params or {}).items() if k.lower() not in SECRET_PARAMS}
@@ -130,7 +141,7 @@ class Http:
             payload = json.loads(cpath.read_text(encoding="utf-8"))
             return payload["body"]
         if self.offline:
-            raise HttpError(f"offline cache miss: {redact(url, params)}", host=urlsplit(url).netloc, kind="offline")
+            raise HttpError(f"offline cache miss: {where(url)}", host=urlsplit(url).netloc, kind="offline")
         host = urlsplit(url).netloc
         pol = self.policies.get(host, self.default_policy)
         delay = pol.backoff_s
@@ -169,7 +180,7 @@ class Http:
             self._sleep(wait)
             delay = min(max(delay * 2, wait), pol.backoff_max_s)
         err = f"HTTP {status}" if status else kind
-        raise HttpError(f"{err}: {redact(url, params)}", status=status, host=host, kind=kind)
+        raise HttpError(f"{err}: {where(url)}", status=status, host=host, kind=kind)
 
     def get(self, url: str, **kw):
         return self.request("GET", url, **kw)

@@ -12,6 +12,10 @@ resumptionToken "no longer counts total items in list, or cursor, and expires da
 Neither page says anything about 503s or Retry-After; oaipmh.arxiv.org intermittently answers
 ListRecords with 503 "first byte timeout" for some date ranges, so the nightly harvest is
 resumable (`harvest_units`): one unit per (set, datestamp day), progress saved after every page.
+
+Hardening after #78's review: a 200 whose body isn't XML (an HTML error page, a cut-off body)
+counts as a failed run (`ParseError`), like a 503; a resumption token that keeps failing (or gets a
+4xx) is dropped so the next run restarts that day instead of resending it until the unit is given up.
 """
 
 from __future__ import annotations
@@ -32,6 +36,7 @@ API = "https://export.arxiv.org/api/query"
 NS = {"oai": "http://www.openarchives.org/OAI/2.0/", "raw": "http://arxiv.org/OAI/arXivRaw/",
       "atom": "http://www.w3.org/2005/Atom", "arxiv": "http://arxiv.org/schemas/atom"}
 MIN_INTERVAL = 3.1   # seconds between arXiv requests (default; config arxiv_oai.min_interval_s)
+TOKEN_MAX_FAILED_RUNS = 2   # default; config arxiv_oai.token_max_failed_runs
 OAI_HOST = "oaipmh.arxiv.org"
 
 
@@ -81,12 +86,12 @@ class UnitStore:
 
 def new_unit() -> dict:
     return {"status": "pending", "token": None, "token_date": None, "pages": 0, "failed_runs": 0,
-            "restarts": 0, "last_error": None}
+            "token_failed_runs": 0, "restarts": 0, "last_error": None}
 
 
 def harvest_units(http: Http, sets: list[str], stamp_days: list[date], day_from: date, day_to: date,
                   store: UnitStore, today: date, stop_at: float | None = None,
-                  clock=time.monotonic) -> dict:
+                  clock=time.monotonic, token_max_failed_runs: int = TOKEN_MAX_FAILED_RUNS) -> dict:
     """Resumable harvest: one unit per (set, datestamp day), from=until=that day (OAI-PMH datestamps
     have day granularity, so a day is the smallest range). Papers whose v1 date is in
     [day_from, day_to] are kept, page by page, with the resumptionToken and the day it was issued.
@@ -95,8 +100,12 @@ def harvest_units(http: Http, sets: list[str], stamp_days: list[date], day_from:
     - A token issued on an earlier day is treated as expired (arXiv: tokens expire daily), and an
       OAI `badResumptionToken` restarts the unit too: the unit's partial records are dropped and
       its day is fetched from the start.
-    - A unit whose request still fails after the per-host retries counts a failed run and stays
-      pending; the harvest moves on to the next unit (one bad page no longer stops the others).
+    - A unit whose request still fails after the per-host retries (or whose 200 isn't parseable
+      XML) counts a failed run and stays pending; the harvest moves on to the next unit (one bad
+      page no longer stops the others).
+    - A failed run that used a resumption token counts against the token too: after a 4xx, or
+      after `token_max_failed_runs` failing runs in a row on tokens, the token is dropped and the
+      next run restarts the unit's day (its partial records stay until a page replaces them).
     - Nothing new starts after `stop_at` (time.monotonic()), and retries don't sleep past it.
 
     Returns the progress dict; the caller decides when a still-pending unit is given up."""
@@ -110,11 +119,13 @@ def harvest_units(http: Http, sets: list[str], stamp_days: list[date], day_from:
                 continue
             if stop_at is not None and clock() >= stop_at:
                 return progress
-            _run_unit(http, s, d, uid, u, day_from, day_to, store, progress, today, stop_at, clock)
+            _run_unit(http, s, d, uid, u, day_from, day_to, store, progress, today, stop_at, clock,
+                      token_max_failed_runs)
     return progress
 
 
-def _run_unit(http, s, d, uid, u, day_from, day_to, store, progress, today, stop_at, clock) -> None:
+def _run_unit(http, s, d, uid, u, day_from, day_to, store, progress, today, stop_at, clock,
+              token_max_failed_runs: int = TOKEN_MAX_FAILED_RUNS) -> None:
     fresh = {"verb": "ListRecords", "metadataPrefix": "arXivRaw", "set": s,
              "from": d.isoformat(), "until": d.isoformat()}
     if u["token"] and u["token_date"] == today.isoformat():
@@ -137,6 +148,7 @@ def _run_unit(http, s, d, uid, u, day_from, day_to, store, progress, today, stop
                 raise
             records.extend(c for c in page if c.published and day_from <= c.published <= day_to)
             u["pages"] += 1
+            u["token_failed_runs"] = 0
             if token:
                 u["token"], u["token_date"] = token, today.isoformat()
                 params = {"verb": "ListRecords", "resumptionToken": token}
@@ -148,11 +160,28 @@ def _run_unit(http, s, d, uid, u, day_from, day_to, store, progress, today, stop
                 return
             if stop_at is not None and clock() >= stop_at:
                 return                             # budget spent mid-unit: resume from the token
-    except (HttpError, OaiError) as e:
+    except (HttpError, OaiError, ET.ParseError) as e:
         u["failed_runs"] += 1
-        u["last_error"] = describe(e) if isinstance(e, HttpError) else f"OaiError:{e.code}"
+        u["last_error"] = error_name(e)
+        if "resumptionToken" in params:
+            u["token_failed_runs"] = u.get("token_failed_runs", 0) + 1
+            client_error = isinstance(e, HttpError) and e.status is not None and 400 <= e.status < 500 \
+                and e.status != 429
+            if client_error or u["token_failed_runs"] >= token_max_failed_runs:
+                # a token the server keeps refusing: restart the day next run, don't resend it
+                u.update(token=None, token_date=None, token_failed_runs=0)
+                u["restarts"] += 1
         store.save(progress)
         log.info("arxiv unit %s: %s (failed runs %d)", uid, u["last_error"], u["failed_runs"])
+
+
+def error_name(e: BaseException) -> str:
+    """A unit's error as it may be logged: never a message (a ParseError's could quote the body)."""
+    if isinstance(e, HttpError):
+        return describe(e)
+    if isinstance(e, OaiError):
+        return f"OaiError:{e.code}"
+    return type(e).__name__
 
 
 def parse_list_records(xml: str) -> tuple[list[Candidate], str | None]:
