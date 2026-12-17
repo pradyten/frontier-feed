@@ -28,6 +28,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import time
 from collections import Counter
 from datetime import date
 
@@ -160,13 +161,22 @@ class Refresher:
     answered (None: asked, not found), so the stage can date the check either way. A failed
     request is counted in `failed` and its rows are left out (retried next night). After BREAK
     failures in a row a source is skipped for the rest of the night, so one source being down
-    costs minutes, not the night. Never raises."""
+    costs minutes, not the night. A request only counts as failed after the Http client's retries
+    (exponential backoff, Retry-After honoured; S2's policy is config `watchlist.s2.retry`).
+    S2 has a time budget (`s2_budget_s`): no retry sleeps past it and no block starts after it.
+    Never raises."""
     BREAK = 3
 
-    def __init__(self, http, oa, s2):
+    def __init__(self, http, oa, s2, s2_budget_s: float | None = None):
         self.http, self.oa, self.s2 = http, oa, s2
+        self.s2_budget_s = s2_budget_s
         self.failed: Counter = Counter()
         self._streak: Counter = Counter()
+
+    def usage(self) -> dict:
+        """OpenAlex calls, cost and daily budget headers for the stage counts (numbers only)."""
+        from .ingest.openalex import usage_counts
+        return usage_counts(self.oa, self.http) if self.oa is not None else {}
 
     def _down(self, src: str) -> bool:
         return self._streak[src] >= self.BREAK
@@ -215,18 +225,24 @@ class Refresher:
             if sid:
                 ids[sid] = r["key"]
         out, failed_so_far = {}, 0
-        for chunk, recs in self.s2.batch_blocks(sorted(ids), fields="citationCount,influentialCitationCount"):
+        kw = {}
+        if self.s2_budget_s is not None:
+            kw["give_up_at"] = give_up_at = time.monotonic() + self.s2_budget_s
+        for chunk, recs in self.s2.batch_blocks(sorted(ids), fields="citationCount,influentialCitationCount", **kw):
             fb = getattr(self.s2, "failed_blocks", 0)      # the generator counts a failed block before yielding it
             if fb > failed_so_far:
                 failed_so_far = fb
                 self._fail("s2", "HttpError")
                 if self._down("s2"):
                     break
-                continue
-            self._streak["s2"] = 0
-            for sid in chunk:
-                rec = recs.get(sid)
-                out[ids[sid]] = {"influential": rec.get("influentialCitationCount") or 0} if rec else None
+            else:
+                self._streak["s2"] = 0
+                for sid in chunk:
+                    rec = recs.get(sid)
+                    out[ids[sid]] = {"influential": rec.get("influentialCitationCount") or 0} if rec else None
+            if kw and time.monotonic() >= give_up_at:     # rows left are asked again next night
+                self.failed["s2:time_budget_spent"] += 1
+                break
         return out
 
     def crossref(self, rows: list[dict]) -> dict:
@@ -277,15 +293,27 @@ class Refresher:
         return out
 
 
-def default_refresher():
-    from .http import Http
+S2_HOST = "api.semanticscholar.org"
+S2_DEFAULTS = {"min_interval_s": 1.1, "time_budget_s": 240}
+
+
+def default_refresher(cfg: dict | None = None):
+    from .http import Http, RetryPolicy
     from .ingest.openalex import OpenAlex
     from .ingest.semantic_scholar import SemanticScholar
-    # default retries (rate limits like S2's 429 need them); the breaker bounds a down source to
-    # Refresher.BREAK failing calls, about 3 minutes, instead of every chunk of the night
-    http = Http(min_interval={"api.openalex.org": 0.2, "api.semanticscholar.org": 1.1,
-                              "api.crossref.org": 1.0, "huggingface.co": 0.5})
-    return Refresher(http, OpenAlex(http), SemanticScholar(http))
+    s2 = {**S2_DEFAULTS, **(((cfg or {}).get("watchlist") or {}).get("s2") or {})}
+    # S2 (1 request/s with a key, on all endpoints): paced and retried per config `watchlist.s2`;
+    # other hosts get the default retries. The breaker bounds a down source to Refresher.BREAK
+    # failed requests, and S2's time budget bounds its retries, so one source can't eat the run.
+    http = Http(min_interval={"api.openalex.org": 0.2, S2_HOST: float(s2["min_interval_s"]),
+                              "api.crossref.org": 1.0, "huggingface.co": 0.5},
+                policies={S2_HOST: RetryPolicy.from_cfg(s2.get("retry"))} if s2.get("retry") else None)
+    budget = s2.get("time_budget_s")
+    return Refresher(http, OpenAlex(http), SemanticScholar(http),
+                     s2_budget_s=float(budget) if budget is not None else None)
+
+
+_DEFAULT_REFRESHER = default_refresher
 
 
 # ---- the stage ------------------------------------------------------------------------------
@@ -295,7 +323,8 @@ class Watchlist:
 
     def __init__(self, storage, cfg: dict, refresher_factory=None):
         self.s, self.cfg = storage, cfg
-        self.refresher_factory = refresher_factory or default_refresher   # looked up at creation (tests)
+        f = refresher_factory or default_refresher            # looked up at creation (tests patch it)
+        self.refresher_factory = (lambda: f(cfg)) if f is _DEFAULT_REFRESHER else f
 
     def start(self, night, stage, now):
         n = night["night"]
@@ -396,6 +425,9 @@ class Watchlist:
             r["reuse"] = d
             counts["refreshed:hf"] += 1
         counts.update({f"refresh_failed:{k}": v for k, v in ref.failed.items() if v})
+        usage = getattr(ref, "usage", None)
+        if callable(usage):
+            counts.update(usage())                        # OpenAlex calls, cost, daily budget
 
         # 5. retracted rows leave the list (requirements §3: excluded, including items shown)
         if retracted:

@@ -277,6 +277,18 @@ watchlist:
   hf_every_days: 7
   hf_max_per_night: 300     # one HF call per paper; capped to keep the run short
   hf_groups: [ai_ml, robotics, pharma_health]
+  # Semantic Scholar (influential citations). Its docs (re-checked 2026-12-17): 1 request/s with a
+  # key, on all endpoints; no Retry-After documented. Collect logs 12-15 Dec showed 1-3 batch
+  # blocks failing with 429 a night under the old default retries (2 s doubling, 5 retries).
+  # Requests start at least min_interval_s apart; a 429/5xx waits backoff_s doubling to
+  # backoff_max_s (a Retry-After header can raise it), and only counts as a failure after
+  # max_retries. Worst case per block: 5+10+20+40+60+60 s = ~3 min; time_budget_s caps S2's whole
+  # night (no retry sleeps past it, no block starts after it), so a slow S2 can't eat the
+  # 20-minute collect run. Rows not refreshed are asked again the next night.
+  s2:
+    min_interval_s: 1.1
+    retry: {max_retries: 6, backoff_s: 5, backoff_max_s: 60, retry_after_max_s: 120}
+    time_budget_s: 240
 
 judge_day0:
   # Built in #55, off until S5 sets it up: it runs only when enabled AND a bar is set.

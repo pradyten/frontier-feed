@@ -9,7 +9,8 @@
 - An optional disk cache (data/cache, gitignored) so a second run doesn't re-fetch.
 - Secrets (API keys) are never part of a cache key, a log line or an error message; error
   messages and retry log lines name the host (and path) only, never params.
-- Per-host counters, so the run log can report calls and (for OpenAlex) usage per day.
+- Per-host counters, so the run log can report calls and (for OpenAlex) usage per day
+  (`ingest.openalex.usage_counts` reads `calls` and `headers_seen`).
 """
 
 from __future__ import annotations

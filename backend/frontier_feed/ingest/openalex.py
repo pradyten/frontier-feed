@@ -4,6 +4,10 @@ Verified against help.openalex.org (2026-12-05):
 - key as `api_key` query param; a free key gives $1/day of usage.
 - single entity by ID/DOI: free; list+filter: $0.10 per 1,000 calls (one call per page of <= 100).
 - usage is reported in `meta.cost_usd` and X-RateLimit-* headers; we sum `meta.cost_usd` per call.
+  Re-checked 2026-12-17 (help.openalex.org/api/authentication): every response carries
+  X-RateLimit-Limit ("your total daily budget"), X-RateLimit-Remaining ("remaining for today"),
+  X-RateLimit-Credits-Used ("cost of this request") and X-RateLimit-Reset (seconds to midnight UTC).
+  `usage_counts` puts the night's calls, cost and the last Limit/Remaining seen into the run log.
 - `is_retracted` is on every work. Measured 2026-12-07: a list call filtered by DOI returns a
   retracted work with is_retracted true (an earlier note here said lists drop them; not so).
 - abstracts only as `abstract_inverted_index`.
@@ -15,6 +19,7 @@ import logging
 import os
 import re
 from datetime import date, timedelta
+from urllib.parse import urlsplit
 
 from ..http import Http, HttpError
 from ..models import Candidate, norm_arxiv
@@ -27,6 +32,27 @@ TOPICS_SELECT = "id,doi,primary_topic,topics"
 MAX_OR = 100        # values in one OR filter (measured 2026-12-07: 100 arXiv DOIs in one call)
 # Default journal scope; config/pipeline.yaml (scope.openalex_fields) overrides it.
 DEFAULT_FIELDS = ["17", "31", "26", "22", "21", "25"]
+
+HOST = urlsplit(BASE).netloc
+# usage headers read into the run log (the last response's values: today's budget as of the run's end)
+USAGE_HEADERS = {"x-ratelimit-limit": "openalex_day_limit", "x-ratelimit-remaining": "openalex_day_remaining"}
+
+
+def usage_counts(oa, http) -> dict:
+    """OpenAlex usage for the run log's counts: network calls (retries included), list calls,
+    cost from meta.cost_usd (x1e4, an int like the collect stage's other money counts) and the
+    daily budget headers as OpenAlex reports them. Numbers only: never a URL, a key or a header
+    other than the two named above. Tolerates test fakes without counters."""
+    out = {"openalex_calls": int((getattr(http, "calls", None) or {}).get(HOST, 0)),
+           "openalex_list_calls": int(getattr(oa, "list_calls", 0) or 0),
+           "openalex_usd_x1e4": round(float(getattr(oa, "cost_usd", 0.0) or 0.0) * 1e4)}
+    seen = (getattr(http, "headers_seen", None) or {}).get(HOST) or {}
+    for header, key in USAGE_HEADERS.items():
+        try:
+            out[key] = round(float(seen[header]), 4)
+        except (KeyError, TypeError, ValueError):
+            continue
+    return out
 
 
 class OpenAlex:
