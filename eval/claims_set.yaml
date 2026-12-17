@@ -17,7 +17,12 @@
 # - Labels are binary (challenged / normal), from public critiques, not from expert re-review.
 #
 # source: "arxiv:<id>" or "pdf:<url>" (as in cards_eval.py). A site that blocks scripts: save the
-# PDF in a browser as eval/papers/<id>.pdf (gitignored) and it overrides the source.
+# PDF in a browser as eval/papers/<id>.pdf (gitignored) and it overrides the source; otherwise
+# claims_eval.py skips the paper and lists it as unavailable (<status>@<host>). Blocks are never
+# routed around through mirrors or caches.
+# Papers served only by a journal or repository host (cc10, cc13, cc14, cn10) have no official
+# arXiv version of the same work (searched 2026-12-17; arXiv 1910.11333 is only cc10's
+# supplementary information, not the paper), so their sources stay as they are.
 
 challenged:
   - id: cc01

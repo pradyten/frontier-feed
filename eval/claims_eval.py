@@ -23,7 +23,10 @@ Metrics per model (counts only, no text):
     limitations    papers with stated limitations; of those, cards carrying at least one before
                    (the writer's card) and after (with the added sentences); limitation-level shares
 
-Run (needs ANTHROPIC_API_KEY; same setup as cards_eval.py; from the eval/ folder)
+Run from the eval/ folder: locally with ANTHROPIC_API_KEY set (same setup as cards_eval.py), or
+keylessly through the private job repo's Dev runs workflow (workload identity, dev workspace).
+A paper whose text can't be fetched is skipped and listed with its reason (`<status>@<host>`);
+the report warns when fewer than --min-coverage (80%) of either set has usable text.
     python claims_eval.py                       # whole set, Haiku and Sonnet; stops past --max-usd
     python claims_eval.py --only cc01,cn01      # some papers
     python claims_eval.py --models claude-sonnet-5-5
@@ -40,7 +43,9 @@ import json
 import sys
 from collections import Counter
 from pathlib import Path
+from urllib.parse import urlparse
 
+import requests
 import yaml
 
 HERE = Path(__file__).resolve().parent
@@ -58,6 +63,10 @@ OUT_REPORT = ce.OUT / "claims_report.md"
 MODELS = ["claude-haiku-5-5", "claude-sonnet-5-5"]
 ISSUE = 38
 FLAGGED = ("overstated", "clearly_overstated")
+MIN_TEXT_CHARS = 2000          # less extracted text than this is not a paper (an error page, a stub)
+# Default for --min-coverage: below this share of usable papers in either set, the report warns
+# that the result is weak (skipped papers aren't random: blocked hosts are mostly journals).
+MIN_COVERAGE = 0.80
 # A proposed bar (opinion, for the owner to accept or change): the check is useful if it flags most
 # challenged papers and rarely flags normal ones.
 BAR = {"agreement": 0.70, "false_alarm": 0.15}
@@ -106,13 +115,54 @@ def message_text(msg: dict) -> str | None:
 # ---------------------------------------------------------------------------
 # Stages
 # ---------------------------------------------------------------------------
+def source_host(p: dict) -> str:
+    kind, _, ref = p["source"].partition(":")
+    return "arxiv.org" if kind == "arxiv" else (urlparse(ref).hostname or kind)
+
+
+def fetch_failure(e: BaseException, p: dict) -> str:
+    """'<status>@<host>' for a paper whose text couldn't be fetched (no URLs or text in it)."""
+    resp = getattr(e, "response", None)
+    if resp is not None and getattr(resp, "status_code", None):
+        return f"{resp.status_code}@{urlparse(getattr(resp, 'url', '') or '').hostname or source_host(p)}"
+    req = getattr(e, "request", None)
+    host = urlparse(getattr(req, "url", "") or "").hostname if req is not None else None
+    status = "not-a-pdf" if "did not return a PDF" in str(e) else type(e).__name__
+    return f"{status}@{host or source_host(p)}"
+
+
+FETCH_ERRORS = (requests.RequestException, RuntimeError, OSError, ValueError)
+
+
+def usable(r: dict) -> bool:
+    return "input" in r and not r.get("unavailable")
+
+
 def stage_inputs(client, papers, R, state, save):
+    """A paper whose text can't be fetched (HTTP or network error, not a PDF, too little text) is
+    recorded as unavailable and skipped by every later stage; a re-run tries it again. The text is
+    checked before any model call, so a skipped paper costs nothing."""
     print("Inputs (text, concepts, background, limitations) ...")
     for p in papers:
         r = R.setdefault(p["id"], {"usage": {}, "set": p["set"], "models": {}})
         if "input" in r:
             continue
-        inp = v7.prepare(client, p, state, r["usage"])
+        r.pop("unavailable", None)
+        try:
+            text = ce.load_paper(p)["text"]
+            if len(text.strip()) < MIN_TEXT_CHARS:
+                r["unavailable"] = f"empty@{source_host(p)}"
+        except FETCH_ERRORS as e:
+            r["unavailable"] = fetch_failure(e, p)
+        if not r.get("unavailable"):
+            try:            # HTML / LaTeX source fetches (their failures fall back to the PDF text)
+                inp = v7.prepare(client, p, state, r["usage"])
+            except FETCH_ERRORS as e:
+                r["unavailable"] = fetch_failure(e, p)
+        if r.get("unavailable"):
+            save()
+            print(f"  {p['id']}: unavailable ({r['unavailable']}), skipped", flush=True)
+            continue
         paper_text = inp["docs"][0]["source"]["data"]
         inp["limits_text"] = limitations_for(p, inp["extraction"], paper_text)
         inp["has_results"] = has_results(paper_text)
@@ -123,7 +173,7 @@ def stage_inputs(client, papers, R, state, save):
 
 
 def stage_cards(client, papers, R, save):
-    todo = [p for p in papers if "card" not in R[p["id"]]]
+    todo = [p for p in papers if usable(R[p["id"]]) and "card" not in R[p["id"]]]
     if not todo:
         return
     print(f"Cards (v7, first attempt): {len(todo)} ...")
@@ -157,7 +207,7 @@ def stage_claims(client, papers, R, models, save, budget_left):
     the batch's estimated cost) and before each paper's span check."""
     for model in models:
         cfg = cfg_for(model)
-        todo = [p for p in papers if "card" in R[p["id"]] and model not in R[p["id"]]["models"]]
+        todo = [p for p in papers if usable(R[p["id"]]) and "card" in R[p["id"]] and model not in R[p["id"]]["models"]]
         if not todo:
             continue
         calls = [p for p in todo if R[p["id"]]["input"]["has_results"]]
@@ -268,12 +318,31 @@ def model_summary(rows: list[dict], model: str) -> tuple[list[str], dict]:
     return lines, m
 
 
-def report(papers, R, models) -> str:
-    rows = [R[p["id"]] | {"id": p["id"]} for p in papers if p["id"] in R and "card" in R[p["id"]]]
+def coverage_lines(papers, R, min_coverage: float) -> list[str]:
+    """Usable papers per set, the skipped ones with their reasons, and a warning below the bar."""
+    out = ["## Papers with usable text", "", "| Set | Usable | Skipped (reason) |", "|---|---|---|"]
+    warn = []
+    for name in ("challenged", "normal"):
+        ps = [p for p in papers if p["set"] == name]
+        if not ps:
+            continue
+        ok = [p for p in ps if usable(R.get(p["id"], {}))]
+        skipped = [f"{p['id']} unavailable ({R[p['id']]['unavailable']})" for p in ps
+                   if R.get(p["id"], {}).get("unavailable")]
+        out.append(f"| {name} | {pct(len(ok), len(ps))} | {'; '.join(skipped) or '-'} |")
+        if len(ok) / len(ps) < min_coverage:
+            warn.append(f"**Warning: only {len(ok)} of {len(ps)} {name} papers have usable text "
+                        f"(below {min_coverage:.0%}); the {name} numbers below are weak.**")
+    return out + [""] + warn + ([""] if warn else [])
+
+
+def report(papers, R, models, min_coverage: float = MIN_COVERAGE) -> str:
+    rows = [R[p["id"]] | {"id": p["id"]} for p in papers if p["id"] in R and usable(R[p["id"]]) and "card" in R[p["id"]]]
+    cover = coverage_lines(papers, R, min_coverage)
     if not rows:
-        return "# #38 claims-vs-evidence eval\n\nNo results yet.\n"
+        return "# #38 claims-vs-evidence eval\n\n" + "\n".join(cover) + "\nNo results yet.\n"
     n_ch = sum(r["set"] == "challenged" for r in rows)
-    out = ["# #38 claims-vs-evidence eval", "",
+    out = ["# #38 claims-vs-evidence eval", "", *cover,
            f"Set: `eval/claims_set.yaml`, {n_ch} challenged + {len(rows) - n_ch} normal papers with a checked card. "
            f"Thresholds: overstated at gap ≥ {CFG['claims']['overstated_at']}, dropped at ≥ {CFG['claims']['drop_at']}. "
            "All numbers measured. Biases: famous papers (reception may leak into the model), AI-heavy, binary labels.",
@@ -310,6 +379,8 @@ def main():
     ap.add_argument("--models", default=",".join(MODELS))
     ap.add_argument("--report", action="store_true", help="rebuild the report; no API calls")
     ap.add_argument("--max-usd", type=float, default=5.0, help="stop before the next stage past this spend")
+    ap.add_argument("--min-coverage", type=float, default=MIN_COVERAGE,
+                    help="warn when fewer than this share of a set's papers have usable text")
     args = ap.parse_args()
     sys.stdout.reconfigure(encoding="utf-8")
     models = [m.strip() for m in args.models.split(",") if m.strip()]
@@ -339,7 +410,7 @@ def main():
             total = store.append_spend(v7.SPEND_LOG, ISSUE, this_run, "claims eval")
             print(f"Spent ${this_run:.2f} this run; dev spend log total ${total:.2f}")
 
-    OUT_REPORT.write_text(report(papers, R, models), encoding="utf-8")
+    OUT_REPORT.write_text(report(papers, R, models, args.min_coverage), encoding="utf-8")
     print(f"Wrote {OUT_REPORT}")
 
 

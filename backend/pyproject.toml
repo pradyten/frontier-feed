@@ -15,7 +15,13 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8", "pytest-timeout>=2.3"]   # pytest-timeout: MIT
+dev = [
+    "pytest>=8",
+    "pytest-timeout>=2.3",     # MIT
+    # the eval scripts' tests (backend/tests/test_claims_eval.py) import eval/cards_eval.py
+    "requests>=2.32",          # Apache-2.0 (wheel metadata checked at 2.34.2)
+    "pypdf>=5",                # BSD-3-Clause (wheel metadata checked at 7.4.0)
+]
 
 [build-system]
 requires = ["setuptools>=68"]
