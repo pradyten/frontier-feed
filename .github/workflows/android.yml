@@ -60,7 +60,10 @@ jobs:
         run: |
           git add -N android/core/data/schemas
           git diff --exit-code --stat -- android/core/data/schemas || {
-            echo "::error::Room schema changed: commit android/core/data/schemas (artifact room-schema)"; exit 1; }
+            echo "::error::Room schema changed: commit android/core/data/schemas (artifact room-schema)"
+            # table layout only, no data: printed so it can be copied from the log too
+            for f in $(find android/core/data/schemas -name '*.json'); do echo "== $f"; cat "$f"; echo; echo "== end"; done
+            exit 1; }
 
       - name: Upload Room schema
         if: always()
