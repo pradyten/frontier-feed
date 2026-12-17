@@ -72,7 +72,8 @@ def _or(xs) -> str:
 
 def journal_filters(cfg: dict, day_from: date, day_to: date, by: str = "publication") -> dict[str, str]:
     """One OpenAlex /works filter per active group for the journal lane (journal articles whose
-    primary topic is the group's; groups with `journals: false` have none), plus "preprints" for
+    primary topic is the group's; groups with `journals: false` have none), each group's
+    `journal_also` filters (key "<group>:<name>"), plus "preprints" for
     medRxiv and bioRxiv when a group asks (#50). `by` = "publication" (publication_date) or
     "created" (when OpenAlex added the work: the nightly window, since journals publish with a
     lag)."""
@@ -95,6 +96,11 @@ def journal_filters(cfg: dict, day_from: date, day_to: date, by: str = "publicat
             if (g.get("with") or {}).get("topic_subfields"):
                 f += f",topics.subfield.id:{_or(g['with']['topic_subfields'])}"
             out[gname if len(parts) == 1 else f"{gname}:{p.split(':')[0]}"] = f
+        for xname, x in (g.get("journal_also") or {}).items():
+            # an extra filter, e.g. pharma and health's AI-primary articles with a health topic
+            # (DECISIONS 2026-12-16); assign() puts them in the group like any other match
+            out[f"{gname}:{xname}"] = (f"{journal},primary_topic.subfield.id:{_or(x['primary_subfields'])}"
+                                       f",topics.subfield.id:{_or(x['topic_subfields'])}")
     pre = [(n, g) for n, g in active(cfg).items() if g.get("preprints")]
     if pre and cfg["fields"].get("preprint_sources"):
         srcs = _or(cfg["fields"]["preprint_sources"])

@@ -63,10 +63,11 @@ def test_config_shares_and_scope_checks():
 def test_journal_filters():
     f = groups.journal_filters(CFG, date(2026, 11, 16), date(2026, 11, 22))
     # no AI-and-ML journal lane (product decision on PR #66): AI and ML is arXiv plus curated only
-    assert set(f) == {"robotics", "pharma_health", "quantum", "preprints",
+    assert set(f) == {"robotics", "pharma_health", "pharma_health:ai_primary", "quantum", "preprints",
                       "space:primary_topic.subfield.id", "space:primary_topic.id"}
     assert "primary_topic.subfield.id:3103" in f["space:primary_topic.subfield.id"]
-    assert not any("primary_topic.subfield.id:1702" in v for v in f.values())
+    # the only AI-primary journal query is pharma and health's, and it requires a health topic
+    assert [k for k, v in f.items() if "primary_topic.subfield.id:1702" in v] == ["pharma_health:ai_primary"]
     assert "primary_topic.id:T10682|T10020" in f["quantum"]
     assert "primary_location.source.type:journal" in f["pharma_health"]
     assert f["pharma_health"].endswith("topics.subfield.id:1702|1707")     # AND an AI topic
@@ -390,3 +391,74 @@ def test_arxiv_harvest_stamp_window():
     list(arxiv.harvest(Http(), ["cs"], date(2026, 11, 26), date(2026, 12, 6), until=date(2026, 12, 6),
                        stamp_from=date(2026, 12, 4)))
     assert calls[0]["from"] == "2026-12-04" and calls[0]["until"] == "2026-12-06"
+
+
+# ---- pharma and health: AI-primary journal articles with a health topic (DECISIONS 2026-12-16) ---
+HEALTH = "2718|2741|3002|3003|3004|2204"
+
+
+def test_health_angle_filter_is_ai_primary_with_a_health_topic_and_disjoint_from_the_main_one():
+    f = groups.journal_filters(CFG, date(2026, 11, 16), date(2026, 11, 22))
+    x = f["pharma_health:ai_primary"]
+    assert x == ("from_publication_date:2026-11-16,to_publication_date:2026-11-22,type:article,"
+                 "primary_location.source.type:journal,primary_topic.subfield.id:1702|1707,"
+                 f"topics.subfield.id:{HEALTH}")
+    # the main lane asks for a health primary topic with an AI topic: the reverse, so no overlap
+    assert f"primary_topic.subfield.id:{HEALTH}" in f["pharma_health"]
+    ph = CFG["fields"]["active"]["pharma_health"]
+    also = ph["journal_also"]["ai_primary"]
+    assert not set(also["primary_subfields"]) & set(ph["any_topic_subfields"])
+    # values come from config: the AI group's subfields and the health subfields
+    assert also["primary_subfields"] == CFG["fields"]["active"]["ai_ml"]["primary_subfields"]
+    assert also["topic_subfields"] == ph["any_topic_subfields"]
+
+
+def test_journal_also_follows_the_groups_journals_flag_and_leaves_other_lanes_alone():
+    cfg = copy.deepcopy(CFG)
+    del cfg["fields"]["active"]["pharma_health"]["journal_also"]
+    without = groups.journal_filters(cfg, date(2026, 11, 16), date(2026, 11, 22))
+    with_ = groups.journal_filters(CFG, date(2026, 11, 16), date(2026, 11, 22))
+    assert {k: v for k, v in with_.items() if k != "pharma_health:ai_primary"} == without
+    cfg = copy.deepcopy(CFG)
+    cfg["fields"]["active"]["pharma_health"]["journals"] = False
+    f = groups.journal_filters(cfg, date(2026, 11, 16), date(2026, 11, 22))
+    assert not any(k.startswith("pharma_health") for k in f) and "preprints" in f
+
+
+def test_ingest_brings_back_ai_primary_journal_papers_with_a_health_topic(monkeypatch):
+    """The night sends the health-angle query; an AI-primary journal article with a secondary
+    health topic comes back and lands in pharma and health; AI-primary journal articles without a
+    health topic are still not fetched; the other lanes' queries are unchanged."""
+    from frontier_feed import curated
+    from frontier_feed.ingest import arxiv as arxiv_mod
+
+    class FakeOA:
+        cost_usd = 0.0
+
+        def __init__(self):
+            self.filters = []
+
+        def topics_for_arxiv(self, ids):
+            return {}
+
+        def works(self, f):
+            self.filters.append(f)
+            if "primary_topic.subfield.id:1702|1707" in f and f"topics.subfield.id:{HEALTH}" in f:
+                return [Candidate("T", "openalex", doi="10.1/ai-health", topic_ids=["T1", "T2"],
+                                  topic_subfields=["1702", "2718"], abstract=ABS, venue_type="journal")]
+            return []
+
+    monkeypatch.setattr(arxiv_mod, "harvest", lambda *a, **k: iter([]))
+    monkeypatch.setattr(curated, "signals", lambda *a, **k: ([], Counter()))
+    monkeypatch.setattr(curated, "attach", lambda m, refs, *a: (m, Counter()))
+    oa = FakeOA()
+    cands, stats = night.ingest(CFG, date(2026, 12, 8), http=object(), oa=oa)
+    assert stats["openalex:pharma_health:ai_primary"] == 1 and "openalex:ai_ml" not in stats
+    # no AI journal query without a health topic (the AI-and-ML lane stays off)
+    assert not any("primary_topic.subfield.id:1702|1707" in f and HEALTH not in f for f in oa.filters)
+    y = date(2026, 12, 7)
+    back = CFG["junk_filter"]["journal_lookback_days"]
+    expected = groups.journal_filters(CFG, y - timedelta(days=back - 1), y)
+    assert oa.filters == list(expected.values())
+    out, _, _ = night.screen(cands, CFG, seen={})
+    assert [(c.doi, c.group) for c in out] == [("10.1/ai-health", "pharma_health")]

@@ -13,14 +13,15 @@ fields:
   # also has one of `with`'s arXiv categories or a topic in one of its subfields.
   # scope_check: the junk filter checks this scope (metadata can't); groups without one aren't checked.
   # journals: false skips the group's OpenAlex journal lane (default true); its subfields and topics
-  # still assign groups. preprints: true adds medRxiv and bioRxiv.
+  # still assign groups. journal_also: extra journal filters for the group, each a primary_subfields
+  # AND topic_subfields pair. preprints: true adds medRxiv and bioRxiv.
   precedence: [pharma_health, robotics, quantum, space, ai_ml]   # the more specific group wins
   active:
     ai_ml:
       name: AI and ML
       share: 0.283
       arxiv: [cs.LG, cs.AI, cs.CL, cs.CV, stat.ML, cs.NE, cs.MA, cs.IR]
-      primary_subfields: ["1702", "1707"]   # Artificial Intelligence; Computer Vision and Pattern Recognition
+      primary_subfields: &ai_subfields ["1702", "1707"]   # Artificial Intelligence; Computer Vision and Pattern Recognition
       # No journal lane (product decision on PR #66, owner agreed): S4's CS journals qualified at 5%,
       # the lowest of any lane, and this lane was ~5,500 of ~7,000 journal papers per 14-day
       # look-back. AI and ML comes from arXiv plus the curated lane. The subfields above still
@@ -48,7 +49,7 @@ fields:
       share: 0.283
       # Not eess.IV: general image processing would pull ordinary vision papers out of AI and ML.
       arxiv: [q-bio.BM, q-bio.QM, q-bio.GN, q-bio.MN, q-bio.TO, q-bio.CB, physics.med-ph]
-      any_topic_subfields:
+      any_topic_subfields: &health_subfields
         - "2718"   # Health Informatics
         - "2741"   # Radiology, Nuclear Medicine and Imaging
         - "3002"   # Drug Discovery
@@ -58,6 +59,13 @@ fields:
       with:
         arxiv: [cs.LG, cs.AI, cs.CL, cs.CV, stat.ML, cs.NE, cs.MA, cs.IR]
         topic_subfields: ["1702", "1707"]
+      # One more journal filter (DECISIONS 2026-12-16, owner agreed): AI-primary journal articles
+      # (primary subfield 1702 or 1707) that also carry a topic in a health subfield above. They used
+      # to arrive through the AI-and-ML journal lane (dropped on PR #69) and land here by precedence;
+      # ~250 a week (measured 16-22 Nov), ~$0.10 a month of junk filtering (estimated). Disjoint from
+      # the main filter, which asks for a health *primary* subfield. Preprints already cover both ways.
+      journal_also:
+        ai_primary: {primary_subfields: *ai_subfields, topic_subfields: *health_subfields}
       preprints: true     # medRxiv and bioRxiv through OpenAlex (#50, option 1)
       scope_check: >-
         AI or machine learning is the paper's own core contribution (a method, model, system,
