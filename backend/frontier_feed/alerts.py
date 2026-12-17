@@ -4,14 +4,23 @@ Titles and bodies carry counts, stage names and error classes only, never card t
 the reader profile. In GitHub Actions the issue is opened with the gh CLI and the workflow's own
 token (`issues: write`); elsewhere the alert is only printed.
 
-This is the minimal version for #53 (run failures, R2 usage, Actions minutes); #56 extends it.
+**Delivery (#56).** An issue opened by `github-actions[bot]` notifies only people watching the
+repo, and the owner wasn't (#55: 16 alerts went unseen). So every alert issue is **assigned to
+the repo owner** and **mentions them** in its body. GitHub's docs: being assigned to an issue or
+@mentioned subscribes you to it as a participant, whatever your watch setting; participating
+notifications go to the web inbox, email and GitHub Mobile per the owner's notification settings.
+The owner's login comes from `GITHUB_REPOSITORY_OWNER` (set by Actions) at run time, never from
+code or config. An alert whose open issue already exists is assigned to the owner if it isn't yet.
 """
 
 from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
+
+_LOGIN = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$")
 
 
 def _gh(*args: str) -> subprocess.CompletedProcess:
@@ -22,22 +31,52 @@ def in_actions() -> bool:
     return os.environ.get("GITHUB_ACTIONS") == "true" and bool(os.environ.get("GH_TOKEN"))
 
 
+def owner() -> str | None:
+    """The repo owner's login, from the Actions environment (GITHUB_REPOSITORY_OWNER, else the
+    owner part of GH_REPO / GITHUB_REPOSITORY). None if absent or not a valid login."""
+    login = os.environ.get("GITHUB_REPOSITORY_OWNER") or ""
+    if not login:
+        repo = os.environ.get("GH_REPO") or os.environ.get("GITHUB_REPOSITORY") or ""
+        login = repo.split("/", 1)[0] if "/" in repo else ""
+    return login if _LOGIN.match(login) else None
+
+
+def _with_mention(body: str, who: str | None) -> str:
+    return f"{body}\n\ncc @{who}" if who else body
+
+
 def open_issue(title: str, body: str, labels: tuple[str, ...] = ()) -> str:
-    """Open an issue unless an open one has the same title. Returns what happened."""
+    """Open an issue unless an open one has the same title. Returns what happened:
+    printed | exists | opened | failed."""
     if not in_actions():
         print(f"[alert] {title}")
         return "printed"
-    found = _gh("issue", "list", "--state", "open", "--search", f'"{title}" in:title', "--json", "title")
-    if found.returncode == 0 and any(i["title"] == title for i in json.loads(found.stdout or "[]")):
-        return "exists"
-    args = ["issue", "create", "--title", title, "--body", body]
-    for label in labels:
-        args += ["--label", label]
-    r = _gh(*args)
-    if r.returncode != 0 and labels:            # the label may not exist in the repo yet
-        r = _gh("issue", "create", "--title", title, "--body", body)
-    print(f"[alert] {title} ({'issue opened' if r.returncode == 0 else 'issue failed'})")
-    return "opened" if r.returncode == 0 else "failed"
+    who = owner()
+    found = _gh("issue", "list", "--state", "open", "--search", f'"{title}" in:title',
+                "--json", "number,title,assignees")
+    if found.returncode == 0:
+        for i in json.loads(found.stdout or "[]"):
+            if i["title"] == title:
+                if who and who not in {a.get("login") for a in i.get("assignees") or []}:
+                    _gh("issue", "edit", str(i["number"]), "--add-assignee", who)
+                return "exists"
+    base = ["issue", "create", "--title", title, "--body", _with_mention(body, who)]
+    tries = []                                   # most complete first; each fallback drops one extra
+    lab = [x for label in labels for x in ("--label", label)]
+    asg = ["--assignee", who] if who else []
+    tries.append(base + lab + asg)
+    if lab:
+        tries.append(base + asg)                 # the label may not exist in the repo yet
+    if asg:
+        tries.append(base)                       # e.g. an organization owner can't be assigned
+    r = None
+    for args in tries:
+        r = _gh(*args)
+        if r.returncode == 0:
+            break
+    ok = r is not None and r.returncode == 0
+    print(f"[alert] {title} ({'issue opened' if ok else 'issue failed'})")
+    return "opened" if ok else "failed"
 
 
 def close_issues(prefix: str, comment: str) -> int:

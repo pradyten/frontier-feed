@@ -121,6 +121,32 @@ Each workflow passes `FF_SCHEDULE` (the cron that fired: `github.event.schedule`
 `schedule` input) so every run logs how late it started, and a late submit raises an alert.
 
 
+## Alerts reach you: one-time check (#56)
+
+Alert issues are opened by `github-actions[bot]`. GitHub only notifies people **watching** a repo
+about new issues, and on 2026-12-12 the owner's account wasn't watching the private repo, so the
+first 16 alerts reached nobody (#55). From #56 every alert issue is **assigned to the repo owner**
+and **mentions them** (`cc @<owner>`; the login is read from `GITHUB_REPOSITORY_OWNER` at run time).
+GitHub's docs say being assigned or @mentioned subscribes you to that issue as a participant,
+whatever your watch setting. Where the notification goes (web, email, GitHub Mobile) is your
+notification settings' choice, so check it once:
+
+1. **Notification settings.** github.com → your avatar → **Settings → Notifications**. Under
+   **Subscriptions**, find the setting for conversations you participate in and @mentions, and
+   make sure at least **Email** (or **GitHub Mobile**, if you use the app) is on for it. Under **Default notifications email**, check
+   the address is one you read.
+2. **Update the private repo** (or ask the engineer to, from your machine): copy this folder's
+   `watchdog.yml` over the private repo's, and bump `job-ref` to a commit of `main` that includes
+   #56. Without the new `job-ref`, alerts stay unassigned.
+3. **Injected failure.** Private repo → **Actions → Watchdog → Run workflow**, tick
+   **inject_failure**, run. The run fails on purpose and opens an issue titled
+   "Nightly watchdog run failed (<date>)", assigned to you.
+4. **Confirm** the notification arrived (email or the app) and say so on #56. Then run
+   **Watchdog** once more without the tick: that run succeeds and closes the test issue.
+
+Optional, belt and braces: **Watch → Custom → Issues** on the private repo notifies you of every
+issue there, including any opened before #56.
+
 ## What the job writes
 
 | Bucket | Keys |

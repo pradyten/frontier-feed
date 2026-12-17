@@ -216,9 +216,11 @@ class Triage:
         cands = {cid: candidate_from_dict(d) for cid, d in raw.items()}
         model = self.cfg["junk_filter"]["model"]
         counts, usd, survivors = Counter(), 0.0, {}
+        tokens = Counter()
         errored = set(cands)                     # until a verdict arrives
         for cid, text, usage, err in triage.stream_results(client, stage["batch"]):
             usd += triage.cost(usage, model, self.cfg)
+            tokens.update({k: int((usage or {}).get(k) or 0) for k in ("input_tokens", "output_tokens")})
             c = cands.get(cid)
             if c is None:
                 counts["unknown_result"] += 1
@@ -253,7 +255,8 @@ class Triage:
         JobState(self.s).update_ledger(date.fromisoformat(night["night"]), lambda led: add_spend(
             led, f"{night['night']}:triage:{stage['batch']}", usd, "triage", night["night"]))
         stage["counts"] = {**(stage.get("counts") or {}), **dict(sorted(counts.items())),
-                           "survivors": len(survivors), "usd": round(usd, 4)}
+                           "survivors": len(survivors), "usd": round(usd, 4),
+                           "input_tokens": tokens["input_tokens"], "output_tokens": tokens["output_tokens"]}
         return True
 
 

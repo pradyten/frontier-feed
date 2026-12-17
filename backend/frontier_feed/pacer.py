@@ -1,0 +1,130 @@
+"""Budget pacer: how much tonight may spend and how many cards to write (plan section 1,
+requirements §10, DECISIONS 2026-12-06).
+
+The cap is monthly. Each night:
+1. **Fixed costs first.** What the rest of the month's fixed work needs (triage, the day-0 judge,
+   the claims reserve: `budget.fixed_per_night_usd` for every night after tonight) is set aside,
+   and so is tonight's fixed work not yet in the ledger.
+2. **Even share** = what's left for cards ÷ nights left in the month (tonight included). Budget a
+   light night doesn't use stays in the pool, so later nights' shares grow.
+3. **Ceiling:** tonight may spend up to `budget.night_ceiling` × the even share (starting 3×) when
+   demand is high, never more than the pool. One binge can't empty the month, and the cap holds:
+   the last night's share is the whole pool.
+4. **Cards** = min(what tonight's allowance pays for at the cost per kept card, the demand rule).
+   Demand: items the reader reached per day recently × `cards.margin` (1.5×). Cold start (no usage
+   yet): as many as the even share pays for; the ceiling is only for known high demand. Budget not
+   needed is not spent.
+
+`cap_limited` is set when demand asks for more cards than the budget allows: the cards stage
+records the plan on its stage (`record`), and the job raises the feed notice and a
+`needs-decision` issue from it.
+
+Pure functions, no I/O: the cards stage (#57) reads the ledger and usage and calls `plan_night`.
+"""
+
+from __future__ import annotations
+
+import calendar
+import math
+from dataclasses import asdict, dataclass
+from datetime import date
+
+# Ledger spend kinds that count as fixed (non-card) work.
+FIXED_KINDS = ("triage", "day0_judge", "claims_reserve")
+
+
+@dataclass(frozen=True)
+class NightPlan:
+    night: str
+    cap_usd: float
+    spent_usd: float               # the month so far, from the ledger
+    nights_left: int               # tonight included
+    reserve_usd: float             # fixed costs set aside for the nights after tonight
+    tonight_fixed_usd: float       # tonight's fixed work not yet in the ledger
+    even_share_usd: float          # pool for cards ÷ nights left
+    allowance_usd: float           # what tonight's cards may spend (ceiling and pool applied)
+    cost_per_card_usd: float
+    affordable: int                # cards the allowance (with the ceiling) pays for
+    demand: int | None             # reached per day × margin; None at cold start
+    cards: int                     # cards to write tonight
+    cap_limited: bool              # demand wanted more than the budget allows
+    limited_by: str | None         # "ceiling" (tonight's share) or "month" (the pool) when limited
+
+    def as_log(self) -> dict:
+        """Numbers only (run log and stage counts)."""
+        d = asdict(self)
+        return {k: (round(v, 4) if isinstance(v, float) else v) for k, v in d.items()}
+
+
+def nights_left(today: date) -> int:
+    """Nights left in the month, tonight included."""
+    return calendar.monthrange(today.year, today.month)[1] - today.day + 1
+
+
+def demand(reached_per_day: float | None, margin: float) -> int | None:
+    """Cards wanted: recent items reached per day × margin, rounded up. None = cold start."""
+    if reached_per_day is None:
+        return None
+    return math.ceil(max(0.0, reached_per_day) * margin)
+
+
+def reached_per_day(daily_reached: list[int], window_days: int) -> float | None:
+    """Mean items reached per day over the last `window_days` days that have usage (the phone's
+    synced gestures, M1b). None when there is no usage yet: cold start."""
+    recent = daily_reached[-window_days:] if window_days > 0 else []
+    return sum(recent) / len(recent) if recent else None
+
+
+def plan_night(today: date, spent_usd: float, cfg: dict, *, reached: float | None = None,
+               cost_per_card_usd: float | None = None, tonight_fixed_usd: float = 0.0,
+               fixed_per_night_usd: float | None = None) -> NightPlan:
+    """Tonight's card budget and card count.
+
+    spent_usd: the month's spend so far (ledger `spend_usd`, adjustments included).
+    reached: items reached per day recently (`reached_per_day`); None = cold start.
+    cost_per_card_usd: the running cost per kept card (cards stage, from the ledger); defaults to
+        config `budget.cost_per_kept_card_usd`.
+    tonight_fixed_usd: tonight's fixed work not yet booked in the ledger.
+    fixed_per_night_usd: measured fixed cost per night (`fixed_per_night`); defaults to config.
+    """
+    b = cfg["budget"]
+    cap = float(b["monthly_cap_usd"])
+    cpc = float(cost_per_card_usd if cost_per_card_usd is not None else b["cost_per_kept_card_usd"])
+    if cpc <= 0:
+        raise ValueError("cost per card must be positive")
+    fixed = float(fixed_per_night_usd if fixed_per_night_usd is not None else b["fixed_per_night_usd"])
+    left = nights_left(today)
+    remaining = max(0.0, cap - max(0.0, spent_usd))
+    reserve = min(remaining, fixed * (left - 1))
+    pool = max(0.0, remaining - reserve - max(0.0, tonight_fixed_usd))
+    even = pool / left
+    by_ceiling = float(b["night_ceiling"]) * even
+    allowance = min(pool, by_ceiling)
+    # a hair under the allowance, so float rounding can't buy a card the budget can't
+    affordable = int(math.floor(allowance / cpc + 1e-9))
+    want = demand(reached, float(cfg["cards"]["margin"]))
+    # Cold start: the even share (the ceiling is for nights whose demand is known to be high).
+    cards = int(math.floor(min(pool, even) / cpc + 1e-9)) if want is None else min(affordable, want)
+    limited = want is not None and want > affordable
+    limited_by = None
+    if limited:
+        limited_by = "ceiling" if by_ceiling < pool else "month"
+    return NightPlan(night=today.isoformat(), cap_usd=cap, spent_usd=round(spent_usd, 4), nights_left=left,
+                     reserve_usd=reserve, tonight_fixed_usd=max(0.0, tonight_fixed_usd), even_share_usd=even,
+                     allowance_usd=allowance, cost_per_card_usd=cpc, affordable=affordable, demand=want,
+                     cards=cards, cap_limited=limited, limited_by=limited_by)
+
+
+def fixed_per_night(ledger: dict, cfg: dict) -> float:
+    """Measured fixed spend per night this month (ledger entries of FIXED_KINDS over the nights
+    they fell on); the config estimate until three nights are measured."""
+    items = [x for x in (ledger.get("spend_items") or {}).values() if x.get("kind") in FIXED_KINDS]
+    days = {x["day"] for x in items}
+    if len(days) < 3:
+        return float(cfg["budget"]["fixed_per_night_usd"])
+    return sum(x["usd"] for x in items) / len(days)
+
+
+def record(stage: dict, plan: NightPlan) -> None:
+    """Put the plan on the cards stage, where the run log and the cap alert read it."""
+    stage.setdefault("counts", {})["pacer"] = plan.as_log()

@@ -139,9 +139,11 @@ class Judge:
         pre = f"nights/{night['night']}/"
         index, _ = self.s.get_json("job", pre + "judge-index.json")
         survivors, _ = self.s.get_json("job", pre + "survivors.json")
-        results, usd = {}, 0.0
+        results, usd, tin, tout = {}, 0.0, 0, 0
         for rid, text, usage, err in triage.stream_results(client, stage["batch"]):
             usd += triage.cost(usage, self.cfg["judge_day0"]["model"], self.cfg)
+            tin += int(usage.get("input_tokens") or 0)
+            tout += int(usage.get("output_tokens") or 0)
             if text and not err and rid in index:
                 try:
                     results[rid] = json.loads(text)
@@ -161,5 +163,6 @@ class Judge:
         self.s.put_json("job", pre + "picks.json", picks)
         JobState(self.s).update_ledger(date.fromisoformat(night["night"]), lambda led: add_spend(
             led, f"{night['night']}:judge:{stage['batch']}", usd, "day0_judge", night["night"]))
-        stage["counts"] = {**stage.get("counts", {}), "judged": len(scores), "picks": n, "usd": round(usd, 4)}
+        stage["counts"] = {**stage.get("counts", {}), "judged": len(scores), "picks": n, "usd": round(usd, 4),
+                           "input_tokens": tin, "output_tokens": tout}
         return True

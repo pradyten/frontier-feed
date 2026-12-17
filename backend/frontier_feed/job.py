@@ -22,7 +22,7 @@ import sys
 import traceback
 from datetime import datetime, timedelta, timezone
 
-from . import alerts, bundle, config
+from . import alerts, bundle, config, runlog
 from .jobstate import (JobState, add_run, advance, apply_adjustments, console_check, iso, meters,
                        new_night, parse_iso, record_failure, utcnow)
 from .storage import PreconditionFailed, Storage, from_env
@@ -191,19 +191,123 @@ def late_minutes(started: datetime) -> int | None:
     return None if t is None else int((started - t).total_seconds() // 60)
 
 
-def write_status(s: Storage, js: JobState, now: datetime, kind: str, ledger: dict, active: list[str]) -> None:
+# ---- night outcomes (#56) --------------------------------------------------------------------
+def cards_stage(night: dict) -> dict | None:
+    return next((st for st in night.get("stages", []) if st["name"] == "cards"), None)
+
+
+def cards_ran(night: dict) -> bool:
+    """Whether the night had a real cards stage: not a dry run, and not the placeholder before #57
+    (a night without one publishes no cards by design, so it doesn't count as a zero-card night)."""
+    st = cards_stage(night)
+    return bool(st) and not night.get("dry_run") and "not_built" not in (st.get("counts") or {})
+
+
+def night_outcome(night: dict) -> dict:
+    """A closed night's outcome for status.json: counts, failed stages and error classes, cap."""
+    pacer = ((cards_stage(night) or {}).get("counts") or {}).get("pacer") or {}
+    return {"night": night["night"], "close_reason": night.get("close_reason"),
+            "cards": (night.get("published") or {}).get("cards", 0), "cards_ran": cards_ran(night),
+            "failures_by_stage": {st["name"]: st.get("last_error") or st["status"] for st in night["stages"]
+                                  if st["status"] == "failed" or st.get("failures")},
+            "cap_limited": bool(pacer.get("cap_limited")),
+            "pacer": runlog.safe({k: pacer.get(k) for k in ("cards", "affordable", "demand", "limited_by")})
+            if pacer else None}
+
+
+NIGHT_FAILED, NO_CARDS, CAP_LIMITED = "Night ended with a failed stage", "Night published no cards", \
+    "Budget cap limited cards"
+
+
+def night_alerts(closed: list[dict]) -> list[str]:
+    """Alerts for the nights that closed in this run (plan section 9). Returns the active titles."""
+    titles = []
+    for n in closed:
+        o = night_outcome(n)
+        if o["close_reason"] == "failed":
+            t = f"{NIGHT_FAILED} ({n['night']})"
+            stages = ", ".join(f"{k} ({v})" for k, v in o["failures_by_stage"].items())
+            alerts.open_issue(t, f"Night {n['night']} closed with a failed stage: {stages}. It published "
+                                 f"{o['cards']} cards. The run log in the job bucket has the counts.", labels=("bug",))
+            titles.append(t)
+        elif o["cards_ran"] and not o["cards"]:
+            t = f"{NO_CARDS} ({n['night']})"
+            alerts.open_issue(t, f"Night {n['night']} closed ({o['close_reason']}) with zero cards published. "
+                                 "The run log in the job bucket has the per-stage counts.")
+            titles.append(t)
+        if o["cap_limited"]:
+            p = o["pacer"] or {}
+            t = f"{CAP_LIMITED} ({n['night']})"
+            alerts.open_issue(t, f"Night {n['night']}: the reader's recent reading asked for {p.get('demand')} cards; "
+                                 f"the budget paid for {p.get('affordable')} (limited by: {p.get('limited_by')}). "
+                                 "The owner decides whether to raise the monthly cap (requirements section 10).",
+                              labels=("needs-decision",))
+            titles.append(t)
+        if not o["cap_limited"] and o["close_reason"] != "failed" and o["cards"]:
+            alerts.close_issues(NIGHT_FAILED, f"Night {n['night']} published cards.")
+            alerts.close_issues(NO_CARDS, f"Night {n['night']} published cards.")
+    return titles
+
+
+def closed_this_run(js: JobState, now: datetime) -> list[dict]:
+    """Nights this run closed (their closed_at is this run's time)."""
+    out = []
+    for name in js.night_names()[-7:]:
+        try:
+            n, _ = js.load_night(name)
+        except Exception:                       # noqa: BLE001 - unreadable nights alert elsewhere
+            continue
+        if n and n.get("closed") and n.get("closed_at") == iso(now):
+            out.append(n)
+    return out
+
+
+def feed_notices(cfg: dict, now: datetime, last_publish: dict | None, last_night: dict | None,
+                 m, kind: str, failed: str | None) -> list[str]:
+    """The quiet feed line and status-screen notices (plan section 9). Fixed wording, no content."""
+    j, out = cfg["job"], []
+    if failed:
+        out.append(f"The last {kind} run failed")
+    at = (last_publish or {}).get("at")
+    if not at or now - parse_iso(at) > timedelta(hours=j["status_stale_hours"]):
+        out.append(f"No new cards for over {j['status_stale_hours']} hours")
+    if last_night:
+        if last_night["close_reason"] == "failed":
+            out.append("Last night failed: " + ", ".join(last_night["failures_by_stage"]))
+        elif last_night["cards_ran"] and not last_night["cards"]:
+            out.append("Last night published no cards")
+        if last_night["cap_limited"]:
+            out.append("The budget cap limited last night's cards")
+    if max(m.r2_share.values()) >= j["r2_alert_share"] or m.minutes_projected > j["minutes_alert"]:
+        out.append("Storage or Actions minutes near their limit")
+    return out
+
+
+def write_status(s: Storage, js: JobState, now: datetime, kind: str, ledger: dict, active: list[str],
+                 cfg: dict | None = None, failed: str | None = None) -> None:
     """cards/status.json for the phone's status screen (plan section 9)."""
+    cfg = cfg or config.load()
     status, _ = s.get_json("cards", STATUS_KEY)
     status = status or {}
-    last = None
+    last, last_night = None, None
     for name in js.night_names()[-3:]:
-        n, _ = js.load_night(name)
+        try:
+            n, _ = js.load_night(name)
+        except Exception:                       # noqa: BLE001 - unreadable nights alert elsewhere
+            continue
         if n and n.get("published"):
             last = {"night": name, **n["published"]}
+        if n and n.get("closed"):
+            last_night = night_outcome(n)
     m = meters(ledger, now.date())
+    last = last or status.get("last_publish")
+    last_night = last_night or status.get("last_night")
+    notices = feed_notices(cfg, now, last, last_night, m, kind, failed)
     status.update({
-        "updated": iso(now), "last_run": kind, "last_publish": last or status.get("last_publish"),
+        "updated": iso(now), "last_run": kind, "last_publish": last, "last_night": last_night,
         "open_nights": js.open_nights(), "alerts": active,
+        "cap_notice": bool(last_night and last_night["cap_limited"]),
+        "notices": notices, "line": notices[0] if notices else None,
         "meters": {"r2_share_of_free_tier": {k: round(v, 4) for k, v in m.r2_share.items()},
                    "actions_minutes": m.minutes, "actions_minutes_projected": m.minutes_projected,
                    "spend_usd": ledger.get("spend_usd", 0.0), "console_check": ledger.get("console_check")},
@@ -238,11 +342,22 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--night", help="night date YYYY-MM-DD (default: today, UTC)")
     a = ap.parse_args(argv)
     now = utcnow()
-    try:
-        return _run(a, now)
-    except Exception as e:                      # noqa: BLE001 - storage or config failed: still alert
-        _report_failure(a.kind, now, e, where="storage or set-up")
-        return 1
+    with runlog.Guard():                        # protected content never reaches the Actions log
+        runlog.protect_profile(config.ROOT / "config" / "reader_profile.local.yaml")
+        try:
+            return _run(a, now)
+        except Exception as e:                  # noqa: BLE001 - storage or config failed: still alert
+            _report_failure(a.kind, now, e, where="storage or set-up")
+            return 1
+
+
+class InjectedFailure(Exception):
+    """Raised on purpose when FF_INJECT_FAILURE=true: tests the whole alert path end to end (#56)."""
+
+
+def _inject_failure() -> None:
+    if os.environ.get("FF_INJECT_FAILURE", "").strip().lower() == "true":
+        raise InjectedFailure()
 
 
 def _report_failure(kind: str, now: datetime, e: BaseException, where: str = "") -> str:
@@ -262,6 +377,7 @@ def _run(a, now: datetime) -> int:
     js = JobState(s)
     failed, events = None, []
     try:
+        _inject_failure()
         if a.kind == "submit":
             _, events = submit(js, cfg, now, a.night or now.date().isoformat(), a.dry_run)
         elif a.kind == "collect":
@@ -293,12 +409,17 @@ def _run(a, now: datetime) -> int:
         alerts.open_issue(title, "A night record in the job bucket couldn't be read, so collect runs skip it. "
                                  "It needs a look; other nights are unaffected.", labels=("bug",))
         active.append(title)
+    events = [runlog.scrub(e) for e in events]
+    closed = closed_this_run(js, now)
+    active += night_alerts(closed)
+    nights_log = [runlog.night_record(n) for n in closed]
     # minutes: rounded up, measured from the workflow's first step to here
     minutes = max(1, math.ceil((utcnow() - run_started()).total_seconds() / 60))
     stored = s.stored_bytes() if a.kind == "submit" else None    # 3 list calls a night
     js.update_json(f"runlog/{now:%Y-%m}.json",
                    lambda log: log["runs"].append({"kind": a.kind, "at": iso(now), "minutes": minutes,
-                                                   "r2": s.meter.as_dict(), "events": events}),
+                                                   "r2": s.meter.as_dict(), "events": events,
+                                                   "nights": nights_log}),
                    lambda: {"runs": []})
     # The ledger comes last so it counts this run's other writes. Its own get and put, and
     # write_status's after it, are added as an estimate (approximate by a few operations per run).
@@ -320,9 +441,11 @@ def _run(a, now: datetime) -> int:
         active.append(title)
     elif cc:
         alerts.close_issues("Ledger and Console spend disagree", "The ledger matches the Console again.")
-    write_status(s, js, now, a.kind, ledger, active)
+    write_status(s, js, now, a.kind, ledger, active, cfg, failed)
     m = meters(ledger, now.date())
     print(f"{a.kind}: {'; '.join(events)}")
+    for rec in nights_log:
+        print(runlog.summary_line(rec))
     print(f"minutes this run {minutes}; month {m.minutes} (projected {m.minutes_projected}); "
           f"R2 this run A={meter['class_a']} B={meter['class_b']}")
     return 1 if failed else 0
