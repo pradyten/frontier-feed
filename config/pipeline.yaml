@@ -141,6 +141,14 @@ sources:
   - {name: nature_research_highlights, tier: 1, kind: nature_archive,
      url: "https://www.nature.com/nature/articles?type=research-highlight&year=2026",
      exclude: ["d41586"], max_refs: 3}
+  # AI in pharma and health (#51, owner decision 2026-12-16): the only health-AI commentary found
+  # with a companion-paper link. Estimated ~1 in-scope paper a week together; NMI also feeds AI/ML.
+  - {name: nm_news_views, tier: 1, kind: nature_archive,
+     url: "https://www.nature.com/nm/articles?type=news-and-views&year=2026",
+     exclude: ["d41586"], max_refs: 3}
+  - {name: natmachintell_news_views, tier: 1, kind: nature_archive,
+     url: "https://www.nature.com/natmachintell/articles?type=news-and-views&year=2026",
+     exclude: ["d41586"], max_refs: 3}
   - {name: aas_nova, tier: 1, kind: rss, url: "https://aasnova.org/feed/", max_pages: 3,
      exclude: ["aasnova\\.org"]}
   - {name: ieee_spectrum, tier: 1, kind: rss, urls: ["https://spectrum.ieee.org/feeds/feed.rss",
@@ -155,6 +163,11 @@ sources:
   - {name: blog_kalai, tier: 4, kind: rss, url: "https://gilkalai.wordpress.com/feed/", max_pages: 3}
   - {name: blog_complexity, tier: 4, kind: rss, paging: max-results, max_pages: 4,
      url: "https://blog.computationalcomplexity.org/feeds/posts/default"}
+  # Weekly medical-AI paper picks (#51): every pick linked and in scope, but no posts since Jul 2026
+  # (as of 1 Nov); harmless if it stays quiet. Substack's feed carries full posts with the paper
+  # links; its own pages (subscribe, other posts) are excluded.
+  - {name: doctor_penguin, tier: 4, kind: rss, url: "https://doctorpenguin.substack.com/feed",
+     exclude: ["substack\\.com"], max_refs: 10}
 
 community:
   # Hacker News stories linking to papers on these hosts; below min_points a story is noise.

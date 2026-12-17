@@ -5,6 +5,21 @@ anywhere else in the repo.
 
 ---
 
+## 2026-12-16: Curated sources for AI in pharma and health
+**Decision (#51):**
+- **Added as tier 1:** Nature Medicine News & Views and Nature Machine Intelligence News & Views
+  (the existing `nature_archive` adapter; config only).
+- **Added as tier 4:** the Doctor Penguin newsletter (Substack RSS).
+- **Held** until measured from the owner's machine: NEJM AI editorials, JAMA Invited Commentary,
+  Lancet Digital Health Comments. The November `curated.signals` / `curated.attach` check runs
+  there too.
+- **Not added:** Nature Biotechnology, NRDD Research Highlights, npj Digital Medicine Comments,
+  *Ground Truths* (Topol), *The Signal*.
+**Why:** health AI has no high-volume curated source; every candidate measured at ≤1 in-scope
+item a week. These three link the paper they cover and cost nothing. The group still comes mostly
+from the firehose.
+**Replaces:** "no curated health-AI source yet" in the implementation plan.
+
 ## 2026-12-16: AI and ML journal lane dropped; nightly runs triggered externally
 **Decision (#55, PRs #66, #68, #69):**
 - **AI and ML no longer fetches journal articles.** AI and ML comes from arXiv and the curated
