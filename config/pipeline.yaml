@@ -130,6 +130,9 @@ scope:
 # tier: 1 commentary, 2 editor picks, 4 expert blogs (3 awards: not a weekly source; 5 community
 # below). exclude: link patterns that are the outlet's own pages, not papers. max_refs: papers
 # taken per item (commentary sometimes links background papers too).
+# enabled: false switches a source off (the reason goes in a comment). zero_alert_nights: nights in
+# a row with no usable items before the "Curated source silent" alert (default
+# curated.zero_alert_nights); set higher for sources that publish less than weekly.
 sources:
   - {name: quanta, tier: 1, kind: rss, url: "https://www.quantamagazine.org/feed/", max_pages: 4}
   # physics.aps.org pages return 403 to scripts; the covered paper comes from Crossref references.
@@ -143,12 +146,14 @@ sources:
      exclude: ["d41586"], max_refs: 3}
   # AI in pharma and health (#51, owner decision 2026-12-16): the only health-AI commentary found
   # with a companion-paper link. Estimated ~1 in-scope paper a week together; NMI also feeds AI/ML.
+  # Rates (measured on the live listings, 2026): NM ~1.1 a week (20 items 29 Jul-10 Dec), NMI ~0.4 a
+  # week (21 items 28 Jan-3 Dec), so a gap of 2-4 weeks is a normal quiet spell, not a failure.
   - {name: nm_news_views, tier: 1, kind: nature_archive,
      url: "https://www.nature.com/nm/articles?type=news-and-views&year={year}",
-     exclude: ["d41586"], max_refs: 3}
+     exclude: ["d41586"], max_refs: 3, zero_alert_nights: 21}
   - {name: natmachintell_news_views, tier: 1, kind: nature_archive,
      url: "https://www.nature.com/natmachintell/articles?type=news-and-views&year={year}",
-     exclude: ["d41586"], max_refs: 3}
+     exclude: ["d41586"], max_refs: 3, zero_alert_nights: 35}
   - {name: aas_nova, tier: 1, kind: rss, url: "https://aasnova.org/feed/", max_pages: 3,
      exclude: ["aasnova\\.org"]}
   - {name: ieee_spectrum, tier: 1, kind: rss, urls: ["https://spectrum.ieee.org/feeds/feed.rss",
@@ -158,16 +163,22 @@ sources:
        "https://spectrum.ieee.org/feeds/topic/energy.rss"]}
   - {name: aps_editors_suggestions, tier: 2, kind: rss, item_is_paper: true,
      url: "https://feeds.aps.org/rss/allsuggestions.xml"}
-  - {name: blog_tao, tier: 4, kind: rss, url: "https://terrytao.wordpress.com/feed/", max_pages: 3}
-  - {name: blog_aaronson, tier: 4, kind: rss, url: "https://scottaaronson.blog/?feed=rss2", max_pages: 3}
-  - {name: blog_kalai, tier: 4, kind: rss, url: "https://gilkalai.wordpress.com/feed/", max_pages: 3}
+  # Personal blogs go quiet for weeks (holidays, teaching), so they alert later.
+  - {name: blog_tao, tier: 4, kind: rss, url: "https://terrytao.wordpress.com/feed/", max_pages: 3,
+     zero_alert_nights: 45}
+  - {name: blog_aaronson, tier: 4, kind: rss, url: "https://scottaaronson.blog/?feed=rss2", max_pages: 3,
+     zero_alert_nights: 45}
+  - {name: blog_kalai, tier: 4, kind: rss, url: "https://gilkalai.wordpress.com/feed/", max_pages: 3,
+     zero_alert_nights: 45}
   - {name: blog_complexity, tier: 4, kind: rss, paging: max-results, max_pages: 4,
-     url: "https://blog.computationalcomplexity.org/feeds/posts/default"}
-  # Weekly medical-AI paper picks (#51): every pick linked and in scope, but no posts since Jul 2026
-  # (as of 1 Nov); harmless if it stays quiet. Substack's feed carries full posts with the paper
-  # links; its own pages (subscribe, other posts) are excluded.
+     url: "https://blog.computationalcomplexity.org/feeds/posts/default", zero_alert_nights: 45}
+  # Weekly medical-AI paper picks (#51): every pick linked and in scope, but no posts since 22 Jul
+  # 2026. Substack's feed carries full posts with the paper links; its own pages are excluded.
+  # DISABLED (2026-12-17): Substack answers GitHub's runners with HTTP 403 (first Dev run,
+  # curated-measure), and the job only runs there. No official alternative feed or API exists;
+  # mirrors and proxies are off the table. The owner decides whether to drop it or keep it parked.
   - {name: doctor_penguin, tier: 4, kind: rss, url: "https://doctorpenguin.substack.com/feed",
-     exclude: ["substack\\.com"], max_refs: 10}
+     exclude: ["substack\\.com"], max_refs: 10, enabled: false}
 
 community:
   # Hacker News stories linking to papers on these hosts; below min_points a story is noise.
@@ -262,6 +273,12 @@ curated:
   # Feed and community items dated in the last N days are read each night. Signals are
   # deduplicated on the watch list by (source, url), so the overlap between nights is harmless.
   window_days: 2
+  # A curated source that gives no usable items (none, or none linked while fetches fail) this many
+  # nights in a row opens a "Curated source silent: <name>" alert; sources can set their own
+  # zero_alert_nights. Reason: daily and several-a-week sources (Quanta, APS, Nature N&V, AAS Nova,
+  # Spectrum) never go two weeks without an item, so 14 catches a block or a markup change within
+  # two weeks without alerting on a quiet week. Tuned by: false alerts (raise) or late ones (lower).
+  zero_alert_nights: 14
 
 watchlist:
   # Until S5 (#35) sets per-group windows and bars, every survivor is kept this long and the list

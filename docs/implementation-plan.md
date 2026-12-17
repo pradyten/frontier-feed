@@ -243,6 +243,20 @@ logging helper refuses free text from card, profile or gesture objects (tested).
   - `nature_archive` sources (#74): the listing URL carries a `{year}` placeholder, filled from
     the night's window; a window that crosses New Year reads both years' listings. No year is
     written in config.
+  - A source that can't be read is an error, not a quiet week (first Dev run, 17 Dec): a first
+    request that fails, an RSS URL that answers with a non-feed page, a Nature listing with no
+    article cards (a bot-check page or new markup) or with cards that have no date or link. Each is
+    counted as `source_error:<name>:<why>`; refused article pages as `page_fetch_failed:<name>:<why>`.
+    Every enabled source gets `feed_items:<name>` and `feed_linked:<name>`, zeros included.
+  - Nature listing cards: the date comes from `<time datetime>`, else datePublished microdata,
+    else the visible "13 Nov 2026" text; the link is the title link. `links_via: crossref_refs`
+    also works for nature.com/articles URLs (not switched on; see the Dev-run PR).
+  - `enabled: false` switches a source off (reason in a config comment).
+  - Silent sources: `curated.source_health` (in the triage stage) keeps, per enabled source, the
+    nights in a row with no usable items (`curated/source_health.json` in the job bucket). Silent
+    means no items, or items of which none linked a paper while fetches failed. At
+    `zero_alert_nights` (per source, default `curated.zero_alert_nights`) it opens a
+    "Curated source silent: <name>" alert; items coming back close it.
   - An item never counts its own id as a paper ref (`extract_refs` drops the page's own DOI or
     arXiv id; the Crossref path drops the item's own DOI). Matters for Nature Medicine and Nature
     Machine Intelligence N&V pages, whose own DOIs look like article DOIs (s41591, s42256).
@@ -958,7 +972,7 @@ candidate to one active group, or drops it if it matches none:
   |---|---|---|---|---|
   | Nature Medicine News & Views (`nm_news_views`) | 1 | `nature_archive` | companion article, from the N&V page | ~1/week, ~1 in 4 in scope (one issue, measured) |
   | Nature Machine Intelligence News & Views (`natmachintell_news_views`) | 1 | `nature_archive` | companion article, from the N&V page | ~0.4/week, ~1 in 4 health (titles, opinion); also feeds AI and ML |
-  | Doctor Penguin (`doctor_penguin`) | 4 | `rss` (Substack feed, full posts) | in the post; Substack's own pages excluded | weekly picks, but no posts Aug–Oct 2026 (measured from cached copies) |
+  | Doctor Penguin (`doctor_penguin`) | 4 | `rss` (Substack feed, full posts) | in the post; Substack's own pages excluded | weekly picks, but no posts since 22 Jul 2026. **Disabled 2026-12-17:** Substack returns 403 to GitHub's runners (first Dev run); owner decision pending |
 
   **Held** until measured from a machine that reaches them: NEJM AI editorials, JAMA Invited
   Commentary (AI), Lancet Digital Health Comments. **Not added:** Nature Biotechnology N&V and

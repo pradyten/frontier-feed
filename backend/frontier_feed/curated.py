@@ -26,8 +26,7 @@ log = logging.getLogger(__name__)
 def signals(http, cfg: dict, day_from: date, day_to: date) -> tuple[list, Counter]:
     """[((kind, id), Signal)] from the feeds and community sources in the window."""
     stats: Counter = Counter()
-    items = feeds.collect(http, cfg["sources"], day_from, day_to)
-    stats.update(Counter(f"feed_items:{i.source}" for i in items))
+    items = feeds.collect(http, cfg["sources"], day_from, day_to, stats)
     stats["feed_items_unlinked"] = sum(1 for i in items if not i.refs)
     refs = [(r, feeds.to_signal(i)) for i in items for r in i.refs]
     cc = cfg["community"]
@@ -84,3 +83,61 @@ def attach(cands: list[Candidate], refs: list, cfg: dict, http, oa) -> tuple[lis
             c.is_retracted = True
     stats["retracted"] = sum(c.is_retracted for c in looked)
     return cands + looked, stats
+
+
+# ---- silent sources (found by the first Dev run: two sources gave nothing, unnoticed) -------
+HEALTH_KEY = "curated/source_health.json"
+SILENT = "Curated source silent"
+
+
+def _silent_tonight(name: str, stats: Counter) -> tuple[bool, list[str]]:
+    """Whether a source gave nothing usable tonight, and the error tags seen. Silent: no items, or
+    items of which none linked a paper while fetches failed (article pages refused). A source
+    that answered with items that simply link no paper (Quanta, Spectrum often) isn't silent."""
+    items = stats.get(f"feed_items:{name}", 0)
+    linked = stats.get(f"feed_linked:{name}", 0)
+    errs = sorted(k.split(":", 2)[2] for k in stats
+                  if k.startswith((f"source_error:{name}:", f"page_fetch_failed:{name}:")))
+    return (items == 0 or (linked == 0 and bool(errs))), errs
+
+
+def source_health(storage, cfg: dict, night: str, stats: Counter, alert=None, clear=None) -> list[str]:
+    """Count, per enabled curated source, the nights in a row it gave nothing usable, and alert
+    once a source reaches its limit (`zero_alert_nights` on the source, else
+    `curated.zero_alert_nights`). A source that gives items again has its alert closed. Counted
+    once per night, so a stage that runs ingestion twice doesn't double-count. Returns the
+    titles of the alerts opened or kept open."""
+    from . import alerts
+    alert = alert or alerts.open_issue
+    clear = clear or alerts.close_issues
+    state, etag = storage.get_json("job", HEALTH_KEY)
+    state = state or {}
+    default = int(cfg["curated"]["zero_alert_nights"])
+    titles = []
+    for spec in feeds.enabled(cfg["sources"]):
+        name = spec["name"]
+        row = state.setdefault(name, {"zero_nights": 0, "last_night": None, "last_items_night": None})
+        silent, errs = _silent_tonight(name, stats)
+        title = f"{SILENT}: {name}"
+        if row["last_night"] != night:
+            row["last_night"] = night
+            if silent:
+                row["zero_nights"] += 1
+            else:
+                row["zero_nights"] = 0
+                row["last_items_night"] = night
+                clear(title, f"Night {night}: {name} gave items again.")
+        limit = int(spec.get("zero_alert_nights", default))
+        if silent and row["zero_nights"] >= limit:
+            why = ("errors tonight: " + ", ".join(errs)) if errs else "no errors: the source answered with no items"
+            alert(title, f"Night {night}: curated source `{name}` has given no usable items for "
+                         f"{row['zero_nights']} nights in a row (limit {limit}; last items: "
+                         f"{row['last_items_night'] or 'never recorded'}). Last night's {why}. "
+                         "Blocked from GitHub's runners, a changed page, or a source that stopped "
+                         "publishing: check the source, then fix or disable it in config/pipeline.yaml.",
+                  labels=("bug",))
+            titles.append(title)
+    for gone in set(state) - {s["name"] for s in feeds.enabled(cfg["sources"])}:
+        state.pop(gone)                          # removed or disabled sources stop counting
+    storage.put_json("job", HEALTH_KEY, state, **({"if_match": etag} if etag else {"if_none_match": True}))
+    return titles

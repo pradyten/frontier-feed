@@ -1,0 +1,277 @@
+"""Curated sources that go silent (found by the first Dev run, curated-measure on GitHub's runners).
+
+Two sources gave nothing and nothing said so: Substack answered 403 (logged, then counted as an
+empty week) and the Nature Medicine / NMI News & Views listings gave no items for November although
+the live listings show three. These tests pin the fixes: a source that can't be read is counted as
+an error, per-source counts include zeros, the listing parser reads the date from the visible text
+when there is no `<time datetime>`, and a source silent for N nights alerts.
+
+Fixtures are hand-written, with made-up titles, ids and dates. The listing markup mirrors what the
+live Nature listings showed on 17 Dec 2026: 20 cards a page, newest first, absolute
+`https://www.nature.com/articles/...` links, and the type and date on one line
+("News & Views" then "13 Nov 2026").
+"""
+
+from collections import Counter
+from datetime import date
+
+from frontier_feed import config, curated, night
+from frontier_feed.http import HttpError
+from frontier_feed.ingest import feeds
+from frontier_feed.storage import MemoryStorage
+
+CFG = config.load()
+SPECS = {s["name"]: s for s in CFG["sources"]}
+NM = SPECS["nm_news_views"]
+
+
+class FakeHttp:
+    """Serves pages per URL; `errors` maps a URL to an HTTP status it fails with."""
+
+    def __init__(self, pages=None, errors=None):
+        self.pages, self.errors, self.urls = pages or {}, errors or {}, []
+
+    def get(self, url, **kw):
+        self.urls.append(url)
+        if url in self.errors:
+            host = url.split("/")[2]
+            raise HttpError(f"HTTP {self.errors[url]}", status=self.errors[url], host=host)
+        return self.pages.get(url, "<html><body></body></html>")
+
+
+def _listing(spec, year=2026, page=1):
+    return spec["url"].replace("{year}", str(year)) + f"&page={page}"
+
+
+def _card_text_date(path, day_text):
+    """A card whose date is visible text only (no <time datetime>)."""
+    return (f'<li><article class="c-card"><div class="c-card__body">'
+            f'<h3 class="c-card__title"><a class="c-card__link" href="https://www.nature.com/articles/{path}">'
+            f'Synthetic title</a></h3><p>Synthetic summary.</p>'
+            f'<ul class="c-author-list"><li><a href="/search?author=x">A. Author</a></li></ul></div>'
+            f'<div class="c-card__section c-meta"><span class="c-meta__type">News &amp; Views</span>'
+            f'<span class="c-meta__item">{day_text}</span></div></article></li>')
+
+
+LISTING_TEXT_DATES = "<html><body><ul>" + "".join([
+    _card_text_date("s41591-026-90003-3", "10 Dec 2026"),
+    _card_text_date("s41591-026-90002-2", "13 Nov 2026"),
+    _card_text_date("s41591-026-90001-1", "10 Nov 2026"),
+    _card_text_date("s41591-026-90000-0", "29 Jul 2026"),
+]) + "</ul></body></html>"
+
+ARTICLE = ('<html><body><p>Commentary. <a href="https://www.nature.com/articles/s41591-026-99999-9">'
+           'companion Article</a></p></body></html>')
+
+
+def test_listing_with_text_dates_gives_the_window_items():
+    """The old parser needed <time datetime> and found 0 items here."""
+    http = FakeHttp({_listing(NM): LISTING_TEXT_DATES,
+                     "https://www.nature.com/articles/s41591-026-90002-2": ARTICLE,
+                     "https://www.nature.com/articles/s41591-026-90001-1": ARTICLE})
+    stats = Counter()
+    items = feeds.collect(http, [NM], date(2026, 11, 1), date(2026, 11, 30), stats)
+    assert sorted(i.published for i in items) == [date(2026, 11, 10), date(2026, 11, 13)]
+    assert all(i.refs == [("doi", "10.1038/s41591-026-99999-9")] for i in items)
+    assert stats["feed_items:nm_news_views"] == 2 and stats["feed_linked:nm_news_views"] == 2
+    # the title link, not the author link, is the item's URL
+    assert all(i.url.startswith("https://www.nature.com/articles/") for i in items)
+
+
+def test_text_date_comes_from_the_meta_line_not_the_summary():
+    card = ('<article class="c-card"><h3><a class="c-card__link" href="https://www.nature.com/articles/'
+            's41591-026-90006-6">t</a></h3><p>A trial that ran until 2 Mar 2025.</p>'
+            '<div class="c-meta"><span class="c-meta__type">News &amp; Views</span>'
+            '<span>13 Nov 2026</span></div></article>')
+    http = FakeHttp({_listing(NM): f"<html><body>{card}</body></html>"})
+    items = feeds.nature_archive_items(http, NM, date(2026, 11, 1), date(2026, 11, 30))
+    assert [i.published for i in items] == [date(2026, 11, 13)]
+
+
+def test_listing_with_time_element_still_works():
+    card = ('<article class="c-card"><h3><a itemprop="url" href="/articles/s41591-026-90005-5">t</a></h3>'
+            '<time datetime="2026-11-20" itemprop="datePublished">20 Nov 2026</time></article>')
+    http = FakeHttp({_listing(NM): f"<html><body>{card}</body></html>"})
+    items = feeds.nature_archive_items(http, NM, date(2026, 11, 1), date(2026, 11, 30))
+    assert [(i.url, i.published) for i in items] == [
+        ("https://www.nature.com/articles/s41591-026-90005-5", date(2026, 11, 20))]
+
+
+def test_listing_without_cards_is_an_error_not_a_quiet_week():
+    """A 200 with no article cards (a bot-check page, or new markup) used to give 0 items silently."""
+    http = FakeHttp({_listing(NM): "<html><head><title>Checking</title></head><body>x</body></html>"})
+    stats = Counter()
+    assert feeds.collect(http, [NM], date(2026, 11, 1), date(2026, 11, 30), stats) == []
+    assert stats["source_error:nm_news_views:no_listing_cards"] == 1
+    assert stats["feed_items:nm_news_views"] == 0 and "feed_items:nm_news_views" in stats
+
+
+def test_empty_new_year_listing_does_not_hide_the_old_year():
+    http = FakeHttp({_listing(NM, 2026): LISTING_TEXT_DATES})        # 2027: no cards yet
+    stats = Counter()
+    items = feeds.collect(http, [NM], date(2026, 12, 9), date(2027, 1, 1), stats)
+    assert [i.published for i in items] == [date(2026, 12, 10)]
+    assert not any(k.startswith("source_error:") for k in stats)
+
+
+def test_listing_cards_without_dates_are_an_error():
+    page = '<html><body><article><a href="/articles/s41591-026-1-1">t</a></article></body></html>'
+    stats = Counter()
+    feeds.collect(FakeHttp({_listing(NM): page}), [NM], date(2026, 11, 1), date(2026, 11, 30), stats)
+    assert stats["source_error:nm_news_views:listing_cards_unparsed"] == 1
+
+
+def test_listing_http_error_is_counted():
+    stats = Counter()
+    feeds.collect(FakeHttp(errors={_listing(NM): 403}), [NM], date(2026, 11, 1), date(2026, 11, 30), stats)
+    assert stats["source_error:nm_news_views:HttpError:403@www.nature.com"] == 1
+
+
+def test_article_page_failures_are_counted():
+    http = FakeHttp({_listing(NM): LISTING_TEXT_DATES},
+                    errors={"https://www.nature.com/articles/s41591-026-90002-2": 403,
+                            "https://www.nature.com/articles/s41591-026-90001-1": 403})
+    stats = Counter()
+    items = feeds.collect(http, [NM], date(2026, 11, 1), date(2026, 11, 30), stats)
+    assert len(items) == 2 and not any(i.refs for i in items)
+    assert stats["page_fetch_failed:nm_news_views:HttpError:403@www.nature.com"] == 2
+    assert stats["feed_linked:nm_news_views"] == 0
+
+
+def test_nature_items_can_take_links_from_crossref(monkeypatch):
+    """`links_via: crossref_refs` works for nature.com/articles URLs (the DOI is in the id)."""
+    seen = []
+
+    def reference_dois(http, doi):
+        seen.append(doi)
+        return ["10.1038/s41591-026-90002-2", "10.1038/s41591-026-99999-9"]
+    monkeypatch.setattr("frontier_feed.ingest.crossref.reference_dois", reference_dois)
+    spec = dict(NM, links_via="crossref_refs")
+    http = FakeHttp({_listing(NM): LISTING_TEXT_DATES})
+    items = feeds.collect(http, [spec], date(2026, 11, 13), date(2026, 11, 13))
+    assert seen == ["10.1038/s41591-026-90002-2"]
+    assert items[0].refs == [("doi", "10.1038/s41591-026-99999-9")]     # its own DOI dropped
+    assert http.urls == [_listing(NM)]                                  # no article page fetched
+
+
+SUBSTACK = {"name": "substack_x", "tier": 4, "kind": "rss", "url": "https://x.substack.com/feed"}
+
+
+def test_feed_403_is_an_error():
+    stats = Counter()
+    feeds.collect(FakeHttp(errors={SUBSTACK["url"]: 403}), [SUBSTACK], date(2026, 11, 1),
+                  date(2026, 11, 30), stats)
+    assert stats["source_error:substack_x:HttpError:403@x.substack.com"] == 1
+
+
+def test_multi_url_feed_errors_only_when_every_url_fails():
+    spec = {"name": "multi", "tier": 1, "kind": "rss", "urls": ["https://h/a", "https://h/b"]}
+    stats = Counter()
+    empty = '<?xml version="1.0"?><rss version="2.0"><channel><title>t</title></channel></rss>'
+    feeds.collect(FakeHttp({"https://h/b": empty}, errors={"https://h/a": 403}), [spec], date(2026, 11, 1),
+                  date(2026, 11, 30), stats)
+    assert not any(k.startswith("source_error:") for k in stats)      # b answered (an empty feed)
+    feeds.collect(FakeHttp(errors={"https://h/a": 403, "https://h/b": 403}), [spec], date(2026, 11, 1),
+                  date(2026, 11, 30), stats)
+    assert stats["source_error:multi:HttpError:403@h"] == 1
+
+
+def test_a_page_that_is_not_a_feed_is_an_error():
+    stats = Counter()
+    feeds.collect(FakeHttp({SUBSTACK["url"]: "<html><body>Just a moment</body></html>"}), [SUBSTACK],
+                  date(2026, 11, 1), date(2026, 11, 30), stats)
+    assert stats["source_error:substack_x:not_a_feed"] == 1
+
+
+def test_disabled_source_is_never_fetched():
+    assert SPECS["doctor_penguin"]["enabled"] is False
+    http, stats = FakeHttp(), Counter()
+    feeds.collect(http, [SPECS["doctor_penguin"]], date(2026, 11, 1), date(2026, 11, 30), stats)
+    assert http.urls == [] and not stats
+
+
+def test_every_enabled_source_gets_a_count_even_zero():
+    http, stats = FakeHttp(), Counter()
+    feeds.collect(http, CFG["sources"], date(2026, 11, 1), date(2026, 11, 2), stats)
+    for s in feeds.enabled(CFG["sources"]):
+        assert f"feed_items:{s['name']}" in stats, s["name"]
+    assert "feed_items:doctor_penguin" not in stats
+
+
+# ---- the silent-source alert ----------------------------------------------------------------
+class Alerts:
+    def __init__(self):
+        self.opened, self.closed = [], []
+
+    def open(self, title, body, labels=()):
+        self.opened.append((title, body))
+
+    def close(self, prefix, comment):
+        self.closed.append(prefix)
+
+
+def _cfg(sources, default=3):
+    return dict(CFG, sources=sources, curated=dict(CFG["curated"], zero_alert_nights=default))
+
+
+def _night(i):
+    return f"2026-12-{i:02d}"
+
+
+def _run(st, cfg, n, stats, al):
+    return curated.source_health(st, cfg, n, Counter(stats), alert=al.open, clear=al.close)
+
+
+def test_silent_source_alerts_after_n_nights_and_clears_when_items_return():
+    cfg, st, al = _cfg([{"name": "a", "tier": 1, "kind": "rss", "url": "u"}]), MemoryStorage(), Alerts()
+    for i in (1, 2):
+        assert _run(st, cfg, _night(i), {"feed_items:a": 0}, al) == []
+    assert _run(st, cfg, _night(3), {"feed_items:a": 0, "source_error:a:no_listing_cards": 1}, al) == \
+        ["Curated source silent: a"]
+    title, body = al.opened[0]
+    assert "3 nights in a row" in body and "no_listing_cards" in body
+    # the same night counted again (a second ingestion) doesn't add a night
+    _run(st, cfg, _night(3), {"feed_items:a": 0}, al)
+    state, _ = st.get_json("job", curated.HEALTH_KEY)
+    assert state["a"]["zero_nights"] == 3
+    # items again: the streak resets and the alert is closed
+    assert _run(st, cfg, _night(4), {"feed_items:a": 2, "feed_linked:a": 1}, al) == []
+    assert "Curated source silent: a" in al.closed
+    state, _ = st.get_json("job", curated.HEALTH_KEY)
+    assert state["a"] == {"zero_nights": 0, "last_night": _night(4), "last_items_night": _night(4)}
+
+
+def test_items_with_no_links_count_as_silent_only_when_fetches_failed():
+    cfg = _cfg([{"name": "a", "tier": 1, "kind": "rss", "url": "u"}], default=1)
+    st, al = MemoryStorage(), Alerts()
+    # items that link no paper, no errors (Quanta, Spectrum often): not silent
+    assert _run(st, cfg, _night(1), {"feed_items:a": 3, "feed_linked:a": 0}, al) == []
+    # items but every article page refused: silent
+    assert _run(st, cfg, _night(2), {"feed_items:a": 3, "feed_linked:a": 0,
+                                     "page_fetch_failed:a:HttpError:403@h": 3}, al) == ["Curated source silent: a"]
+
+
+def test_per_source_limit_and_disabled_sources():
+    cfg = _cfg([{"name": "a", "tier": 1, "kind": "rss", "url": "u", "zero_alert_nights": 2},
+                {"name": "b", "tier": 1, "kind": "rss", "url": "u"},
+                {"name": "off", "tier": 4, "kind": "rss", "url": "u", "enabled": False}], default=5)
+    st, al = MemoryStorage(), Alerts()
+    _run(st, cfg, _night(1), {}, al)
+    assert _run(st, cfg, _night(2), {}, al) == ["Curated source silent: a"]
+    state, _ = st.get_json("job", curated.HEALTH_KEY)
+    assert set(state) == {"a", "b"} and state["b"]["zero_nights"] == 2
+
+
+def test_config_limits():
+    assert CFG["curated"]["zero_alert_nights"] >= 7
+    for s in feeds.enabled(CFG["sources"]):
+        assert int(s.get("zero_alert_nights", CFG["curated"]["zero_alert_nights"])) >= 7, s["name"]
+
+
+def test_triage_stage_records_source_health():
+    t = night.Triage(MemoryStorage(), CFG, client_factory=lambda: None,
+                     ingest_fn=lambda cfg, d, **kw: ([], Counter({"feed_items:quanta": 0})))
+    stage = {}
+    assert t.start({"night": "2026-12-07"}, stage, None) is None
+    state, _ = t.s.get_json("job", curated.HEALTH_KEY)
+    assert state["quanta"]["zero_nights"] == 1 and state["quanta"]["last_night"] == "2026-12-07"

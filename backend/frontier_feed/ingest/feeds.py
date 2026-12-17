@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import logging
 import re
+from collections import Counter
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from urllib.parse import urljoin
@@ -20,7 +21,7 @@ from urllib.parse import urljoin
 import feedparser
 from bs4 import BeautifulSoup
 
-from ..http import Http, HttpError
+from ..http import Http, HttpError, describe
 from ..models import Signal, norm_arxiv, norm_doi
 
 log = logging.getLogger(__name__)
@@ -29,6 +30,17 @@ DOI_RE = re.compile(r"\b(10\.\d{4,9}/[^\s\"'<>?#]+)", re.I)
 ARXIV_RE = re.compile(r"arxiv\.org/(?:abs|pdf|html)/((?:\d{4}\.\d{4,5})|(?:[a-z\-]+(?:\.[A-Z]{2})?/\d{7}))",
                       re.I)
 NATURE_ARTICLE_RE = re.compile(r"nature\.com/articles/(s\d{5}-\d{3}-\d{5}-\w)", re.I)
+TEXT_DATE_RE = re.compile(r"\b(\d{1,2} (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]* \d{4})\b")
+
+
+class SourceUnreadable(RuntimeError):
+    """A source answered but gave nothing usable: its first request failed, or its listing page
+    held no article cards (a bot-check page, or the markup changed). `reason` is safe to log
+    (an error class or a fixed tag, never page content)."""
+
+    def __init__(self, reason: str):
+        super().__init__(reason)
+        self.reason = reason
 
 
 @dataclass
@@ -93,15 +105,22 @@ def rss_items(http: Http, spec: dict, day_from: date, day_to: date) -> list[Feed
     """Items of one RSS/Atom source dated inside the window, paging back as configured."""
     items: list[FeedItem] = []
     urls = spec["urls"] if "urls" in spec else [spec["url"]]
+    failed: list[str] = []
     for base in urls:
         for page in range(1, spec.get("max_pages", 1) + 1):
             url = base if page == 1 else _page_url(base, page, spec.get("paging", "paged"))
             try:
                 feed = feedparser.parse(http.get(url))
             except HttpError as e:
-                log.warning("feed %s failed: %s", spec["name"], e)
+                log.warning("feed %s failed: %s", spec["name"], describe(e))
+                if page == 1:
+                    failed.append(describe(e))
                 break
             if not feed.entries:
+                if page == 1 and not feed.get("version"):
+                    # a 200 that isn't a feed (a bot-check or error page), not an empty feed
+                    log.warning("feed %s: not a feed", spec["name"])
+                    failed.append("not_a_feed")
                 break
             oldest = None
             for e in feed.entries:
@@ -117,6 +136,8 @@ def rss_items(http: Http, spec: dict, day_from: date, day_to: date) -> list[Feed
                 items.append(FeedItem(spec["name"], spec["tier"], link, d, refs))
             if oldest and oldest < day_from:
                 break
+    if failed and len(failed) == len(urls):          # every URL refused: an error, not a quiet week
+        raise SourceUnreadable(failed[0])
     # one item per URL (topic feeds overlap)
     return list({i.url: i for i in items}.values())
 
@@ -139,10 +160,53 @@ def nature_archive_items(http: Http, spec: dict, day_from: date, day_to: date) -
     if "{year}" not in spec["url"]:
         return _nature_archive_listing(http, spec, spec["url"], day_from, day_to)
     items: list[FeedItem] = []
-    for year in archive_years(day_from, day_to):
+    years = archive_years(day_from, day_to)
+    errors = []
+    for year in years:
         listing = spec["url"].replace("{year}", str(year))
-        items += _nature_archive_listing(http, spec, listing, day_from, day_to)
+        try:
+            items += _nature_archive_listing(http, spec, listing, day_from, day_to)
+        except SourceUnreadable as e:
+            # A new year's listing has no cards for its first days; across New Year the other
+            # year still counts. Only every year failing is an error.
+            errors.append(e)
+    if len(errors) == len(years):
+        raise errors[0]
     return list({i.url: i for i in items}.values())
+
+
+def _card_date(card) -> date | None:
+    """A listing card's date: `<time datetime>`, else the datePublished microdata, else the
+    visible "13 Nov 2026" text (the listing shows the type and date on one line)."""
+    t = card.find("time")
+    if t and t.get("datetime"):
+        return datetime.fromisoformat(t["datetime"][:10]).date()
+    m = card.find(attrs={"itemprop": "datePublished"})
+    if m is not None:
+        raw = (m.get("content") or m.get("datetime") or m.get_text(" ", strip=True) or "")[:10]
+        try:
+            return datetime.fromisoformat(raw).date()
+        except ValueError:
+            pass
+    meta = card.select_one(".c-meta")                 # the type-and-date line, before the summary
+    m = (meta is not None and TEXT_DATE_RE.search(meta.get_text(" ", strip=True))) or \
+        TEXT_DATE_RE.search(card.get_text(" ", strip=True))
+    if m:
+        for fmt in ("%d %b %Y", "%d %B %Y"):
+            try:
+                return datetime.strptime(m.group(1), fmt).date()
+            except ValueError:
+                continue
+    return None
+
+
+def _card_link(card):
+    """The card's article link: the title link, not an image, author or subject link."""
+    for sel in ('a[itemprop="url"]', "a.c-card__link", "h3 a[href]", "h2 a[href]"):
+        a = card.select_one(sel)
+        if a is not None and a.get("href"):
+            return a
+    return next((a for a in card.find_all("a", href=True) if "/articles/" in a["href"]), None)
 
 
 def _nature_archive_listing(http: Http, spec: dict, listing: str, day_from: date,
@@ -151,29 +215,50 @@ def _nature_archive_listing(http: Http, spec: dict, listing: str, day_from: date
     for page in range(1, spec.get("max_pages", 3) + 1):
         url = f"{listing}&page={page}"
         try:
-            soup = BeautifulSoup(http.get(url), "lxml")
+            html = http.get(url)
         except HttpError as e:
-            log.warning("archive %s failed: %s", spec["name"], e)
+            log.warning("archive %s failed: %s", spec["name"], describe(e))
+            if page == 1:
+                raise SourceUnreadable(describe(e)) from None
             break
+        soup = BeautifulSoup(html, "lxml")
         arts = soup.find_all("article")
         if not arts:
+            if page == 1:
+                # A 200 with no cards at all: a bot-check page or new markup, not a quiet week.
+                log.warning("archive %s: page 1 has no article cards (%d bytes)", spec["name"], len(html))
+                raise SourceUnreadable("no_listing_cards")
             break
-        oldest = None
+        oldest, parsed = None, 0
         for a in arts:
-            t, link = a.find("time"), a.find("a", href=True)
-            if not t or not link or not t.get("datetime"):
+            d, link = _card_date(a), _card_link(a)
+            if not d or link is None:
                 continue
-            d = datetime.fromisoformat(t["datetime"][:10]).date()
+            parsed += 1
             oldest = d if oldest is None or d < oldest else oldest
             if day_from <= d <= day_to:
                 items.append(FeedItem(spec["name"], spec["tier"], urljoin(url, link["href"]), d))
+        if not parsed:
+            log.warning("archive %s: %d cards, none with a date and link", spec["name"], len(arts))
+            raise SourceUnreadable("listing_cards_unparsed")
         if oldest and oldest < day_from:
             break
     return items
 
 
-def resolve_links(http: Http, items: list[FeedItem], spec: dict) -> None:
-    """Fetch the article page for items whose feed entry had no paper links."""
+def _own_doi(url: str) -> str | None:
+    """The DOI an item's URL names: one written in the URL, or a nature.com/articles id."""
+    m = DOI_RE.search(url)
+    if m:
+        return m.group(1)
+    refs = _href_refs(url)
+    return refs[0][1] if refs and refs[0][0] == "doi" else None
+
+
+def resolve_links(http: Http, items: list[FeedItem], spec: dict, stats: Counter | None = None) -> None:
+    """Fetch the article page (or the Crossref reference list, `links_via: crossref_refs`) for
+    items whose feed entry had no paper links. Failures are counted per source and error class."""
+    stats = stats if stats is not None else Counter()
     if spec.get("item_is_paper"):
         return
     for it in items:
@@ -181,35 +266,52 @@ def resolve_links(http: Http, items: list[FeedItem], spec: dict) -> None:
             continue
         if spec.get("links_via") == "crossref_refs":
             from .crossref import reference_dois
-            m = DOI_RE.search(it.url)
-            if m:
-                own = norm_doi(m.group(1))
-                it.refs = [("doi", d) for d in reference_dois(http, m.group(1))
-                           if d != own][: spec.get("max_refs", 5)]
+            own = _own_doi(it.url)
+            if own:
+                it.refs = [("doi", d) for d in reference_dois(http, own)
+                           if d != norm_doi(own)][: spec.get("max_refs", 5)]
             continue
         try:
             html = http.get(it.url)
         except HttpError as e:
-            log.info("page fetch failed (%s): %s", spec["name"], e)
+            stats[f"page_fetch_failed:{spec['name']}:{describe(e)}"] += 1
+            log.warning("page fetch failed (%s): %s", spec["name"], describe(e))
             continue
         it.refs = extract_refs(html, spec.get("exclude", []), it.url)[: spec.get("max_refs", 5)]
 
 
-def collect(http: Http, specs: list[dict], day_from: date, day_to: date) -> list[FeedItem]:
+def enabled(specs: list[dict]) -> list[dict]:
+    """Sources not switched off in config (`enabled: false`, with the reason in a comment)."""
+    return [s for s in specs if s.get("enabled", True)]
+
+
+def collect(http: Http, specs: list[dict], day_from: date, day_to: date,
+            stats: Counter | None = None) -> list[FeedItem]:
+    """Items of every enabled source in the window. `stats` gets, per source, `feed_items` and
+    `feed_linked` (zero included, so a silent source is visible) and `source_error:<name>:<why>`."""
+    stats = stats if stats is not None else Counter()
     out = []
-    for spec in specs:
+    for spec in enabled(specs):
+        name = spec["name"]
+        stats[f"feed_items:{name}"] += 0
+        stats[f"feed_linked:{name}"] += 0
         try:
             if spec["kind"] == "nature_archive":
                 items = nature_archive_items(http, spec, day_from, day_to)
             else:
                 items = rss_items(http, spec, day_from, day_to)
-            resolve_links(http, items, spec)
+            resolve_links(http, items, spec, stats)
             for it in items:
                 it.refs = it.refs[: spec.get("max_refs", 5)]
-            log.info("source %s: %d items in window", spec["name"], len(items))
+            log.info("source %s: %d items in window", name, len(items))
+            stats[f"feed_items:{name}"] += len(items)
+            stats[f"feed_linked:{name}"] += sum(1 for i in items if i.refs)
             out.extend(items)
+        except SourceUnreadable as e:
+            stats[f"source_error:{name}:{e.reason}"] += 1
         except Exception as e:   # one broken source never fails the run
-            log.warning("source %s skipped: %s", spec["name"], type(e).__name__)
+            log.warning("source %s skipped: %s", name, describe(e))
+            stats[f"source_error:{name}:{describe(e)}"] += 1
     return out
 
 

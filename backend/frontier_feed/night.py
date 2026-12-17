@@ -357,6 +357,10 @@ class Triage:
         keep, st2, updates = screen(cands, self.cfg, seen or {})
         stats.update(st2)
         self._source_failures(night, stage, stats, src.failed)
+        try:                                     # a curated source silent for too many nights alerts
+            curated.source_health(self.s, self.cfg, night["night"], stats)
+        except Exception as e:                   # noqa: BLE001 - bookkeeping never fails the night
+            stats[f"curated_health_failed:{type(e).__name__}"] += 1
         self.s.put_json("job", _prefix(night) + "signals.json", updates)
         items = {cid_for(c): c for c in keep}
         stage["counts"] = {k: v for k, v in sorted(stats.items())}

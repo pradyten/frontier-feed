@@ -170,7 +170,8 @@ SUBSTACK_RSS = """<?xml version="1.0" encoding="UTF-8"?>
 
 
 def test_doctor_penguin_substack_feed():
-    spec = {s["name"]: s for s in _sources()}["doctor_penguin"]
+    # The parser stays tested; the source itself is disabled in config (Substack 403s the runners).
+    spec = dict({s["name"]: s for s in _sources()}["doctor_penguin"], enabled=True)
     http = PagedHttp({spec["url"]: SUBSTACK_RSS})
     items = feeds.collect(http, [spec], date(2026, 11, 17), date(2026, 11, 18))
     assert len(items) == 1
