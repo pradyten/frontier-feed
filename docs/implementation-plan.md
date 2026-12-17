@@ -825,8 +825,21 @@ candidate to one active group, or drops it if it matches none:
   likely conference abstracts, which the junk filter has to catch; M1a checks this.
 - **Preprint servers:** medRxiv (31 of 312 works with an AI topic that week) and bioRxiv (36 of
   1,196), measured in OpenAlex. Adding them is a source decision, so it's open question Q5 (#50).
-- **Curated lane:** no health-AI commentary source has been added yet; the existing Nature News &
-  Views and Research Highlights cover some. New curated sources are also a source decision, in Q5.
+- **Curated lane (#51, owner decision 2026-12-16):** health AI has no high-volume curated source
+  (every candidate measured at ≤1 in-scope item a week), so the group comes mostly from the
+  firehose. Added, config only (`sources` in `config/pipeline.yaml`):
+
+  | Source (`name`) | Tier | Adapter | Links to paper | Expected yield |
+  |---|---|---|---|---|
+  | Nature Medicine News & Views (`nm_news_views`) | 1 | `nature_archive` | companion article, from the N&V page | ~1/week, ~1 in 4 in scope (one issue, measured) |
+  | Nature Machine Intelligence News & Views (`natmachintell_news_views`) | 1 | `nature_archive` | companion article, from the N&V page | ~0.4/week, ~1 in 4 health (titles, opinion); also feeds AI and ML |
+  | Doctor Penguin (`doctor_penguin`) | 4 | `rss` (Substack feed, full posts) | in the post; Substack's own pages excluded | weekly picks, but no posts Aug–Oct 2026 (measured from cached copies) |
+
+  **Held** until measured from a machine that reaches them: NEJM AI editorials, JAMA Invited
+  Commentary (AI), Lancet Digital Health Comments. **Not added:** Nature Biotechnology N&V and
+  Research Highlights, NRDD Research Highlights, npj Digital Medicine Comments, *Ground Truths*,
+  *The Signal*. Measured counts and lag for the added sources come from a `curated.signals` /
+  `curated.attach` run for 1–30 Nov 2026 on the owner's machine (#51).
 
 **Rotation (phone):** turns follow `fields.active.<group>.share`. Exploration slots pick subfields
 inside the active groups that the reader has barely met; paused groups never appear (requirements
@@ -865,7 +878,7 @@ inside the active groups that the reader has barely met; paused groups never app
 **Q5 (open, #50). Sources for AI in pharma and health.** Measured in section 13:
 - medRxiv and bioRxiv together add ≈ 67 AI-topic preprints a week. That's about as many as arXiv
   gives the group.
-- No curated health-AI commentary source exists yet.
+- No high-volume curated health-AI source exists; three small ones were added on #51.
 
 Adding sources is a product decision (how-we-work §8). My recommendation:
 - add medRxiv and bioRxiv through OpenAlex, filtered like the journal lane (AI topic plus a health
