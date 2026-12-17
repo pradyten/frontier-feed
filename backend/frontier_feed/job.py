@@ -23,8 +23,9 @@ import traceback
 from datetime import datetime, timedelta, timezone
 
 from . import alerts, bundle, config, runlog
-from .jobstate import (JobState, add_run, advance, apply_adjustments, console_check, iso, meters,
-                       new_night, parse_iso, record_failure, utcnow)
+from .http import describe
+from .jobstate import (JobState, add_run, advance, apply_adjustments, console_check, iso, max_failures_for,
+                       meters, new_night, parse_iso, record_failure, utcnow)
 from .storage import PreconditionFailed, Storage, from_env
 
 STATUS_KEY = "status.json"
@@ -121,8 +122,8 @@ def _advance_one(js: JobState, cfg: dict, name: str, now: datetime) -> list[str]
     except Exception as e:
         # keep this run's progress before the raise (stages done or skipped); the raising stage's
         # own entry is unchanged, because the exception came before its update
-        events = record_failure(n, now, getattr(e, "stage", ""), type(e).__name__,
-                                cfg["job"]["max_stage_failures"])
+        stage = getattr(e, "stage", "")
+        events = record_failure(n, now, stage, describe(e), max_failures_for(cfg["job"], stage))
         try:
             js.save_night(n, etag)
         except PreconditionFailed:
@@ -379,10 +380,11 @@ def _print_where(e: BaseException) -> None:
 
 
 def _report_failure(kind: str, now: datetime, e: BaseException, where: str = "") -> str:
-    """Alert with the error class only, and print where it happened (file:line, no message: an
-    exception's message could quote content)."""
-    name = type(e).__name__
+    """Alert with the error class (plus HTTP status and host for an HttpError, never the URL's
+    params) and print where it happened (file:line, no message: it could quote content)."""
+    name = describe(e)
     _print_where(e)
+    print(f"{kind} run failed: {name}", file=sys.stderr)
     alerts.open_issue(f"Nightly {kind} run failed ({now.date()})",
                       f"The {kind} run raised {name}{f' in {where}' if where else ''}. The Actions log for "
                       "this run shows where (file and line only).", labels=("bug",))

@@ -194,6 +194,26 @@ logging helper refuses free text from card, profile or gesture objects (tested).
   (HTTP 403), so the journal lane and preprints use a 14-day publication-date look-back and the
   seen list stops repeats. arXiv: the last 3 OAI datestamp days (a missed night is caught up),
   papers still at v1 only. A paper counts as seen once it has a verdict, so failed requests retry.
+- **arXiv OAI resilience (#78; the 17 Dec night failed on a 503 storm from oaipmh.arxiv.org).**
+  - `http.py` has per-host retry policies (`RetryPolicy`). arXiv OAI: 6 retries, backoff 10 s
+    doubling to 120 s, `Retry-After` honoured (seconds or a date, capped at 300 s), still one request
+    every 3.1 s on one connection (help/api/tou, re-checked 2026-12-17). Config: `arxiv_oai`.
+  - The harvest is resumable (`arxiv.harvest_units`). Each (set, datestamp day) is one unit with
+    from=until=that day. After every page, its records and its resumptionToken (with the day it was
+    issued) are saved under `nights/<night>/arxiv/`. A later run continues from the token. A token
+    from an earlier day is treated as expired (help/oa: tokens "expire daily"), and so is an OAI
+    `badResumptionToken`; either way that unit restarts.
+  - Each run harvests for at most `run_budget_minutes` (10), and no retry sleeps past that. A
+    stage with units still open WAITs (it doesn't fail), and the next collect resumes.
+  - A unit is given up after `max_unit_failed_runs` (4) failing runs, or when it is still open
+    `give_up_hours_before_deadline` (3) before the night's deadline. The night then goes on with the
+    other sets and sources. The run log gets `source arxiv:<set> failed (<error>)` and the counts
+    get `source_failed:arxiv:<set>`. An alert issue `Source failed: arXiv (<night>)` is opened.
+  - Errors are logged as `http.describe()`: class, status and host, e.g.
+    `HttpError:503@oaipmh.arxiv.org`, never URL params. This goes in the failure line, the
+    alert body and the night's `last_error`.
+  - `job.stage_max_failures: {triage: 5}` (other stages 3): an OpenAlex outage still raises, but
+    the night's deadline bounds it anyway.
 
 **Built in #55 (curated lane, watch list, day-0 judge):**
 - `curated.py`: the curated lane, moved from S4. Feeds (`sources`), HF Daily Papers and HN for
@@ -651,6 +671,8 @@ A stale feed should never be the first sign of a problem.
   - the night ends with zero cards (#56: only nights whose cards stage really ran, so dry runs and
     the placeholder before #57 don't alert every night);
   - a source fails 3 nights running (not built yet);
+  - an arXiv set is given up for the night (`Source failed: arXiv (<night>)`, #78): the night
+    still publishes from the other sets and sources;
   - the cap limits cards (labelled `needs-decision`);
   - R2 use passes 50% of a free-tier limit (section 4);
   - the month's Actions minutes are projected past 1,300 (section 2);

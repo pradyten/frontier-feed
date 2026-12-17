@@ -1,7 +1,11 @@
 """Polite HTTP: one client for every adapter.
 
 - A minimum interval per host (arXiv asks for pauses; Semantic Scholar allows ~1 request/s with a key).
-- Retries with backoff on 429 / 5xx, honouring Retry-After.
+- Retries with backoff on 429 / 5xx and network errors, honouring Retry-After (seconds or an
+  HTTP date). The policy can differ per host (`RetryPolicy`): arXiv's OAI-PMH endpoint gets more
+  retries and a longer backoff (config `arxiv_oai.retry`, #78).
+- A caller may pass `give_up_at` (a time.monotonic() value): no retry sleeps past it, so a run's
+  time budget holds even through a storm of 503s.
 - An optional disk cache (data/cache, gitignored) so a second run doesn't re-fetch.
 - Secrets (API keys) are never part of a cache key, a log line or an error message.
 - Per-host counters, so the run log can report calls and (for OpenAlex) usage per day.
@@ -14,6 +18,9 @@ import json
 import logging
 import time
 from collections import Counter
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 from urllib.parse import urlencode, urlsplit
 
@@ -26,8 +33,58 @@ SECRET_PARAMS = {"api_key", "apikey", "key", "mailto"}
 SECRET_HEADERS = {"x-api-key", "authorization"}
 
 
+RETRY_STATUS = (429, 500, 502, 503, 504)
+
+
 class HttpError(RuntimeError):
-    pass
+    """Final failure of a request. `status` is the last HTTP status (None for a network error),
+    `host` the host name: both are safe to log (no path, params or keys)."""
+
+    def __init__(self, msg: str, status: int | None = None, host: str = "", kind: str = ""):
+        super().__init__(msg)
+        self.status, self.host, self.kind = status, host, kind
+
+
+def describe(e: BaseException) -> str:
+    """An error as it may appear in logs, alerts and the night file: the class name, plus the HTTP
+    status (or network error class) and host for an HttpError, e.g. `HttpError:503@oaipmh.arxiv.org`.
+    Never the message (it could quote content) and never a URL's path or params."""
+    name = type(e).__name__
+    if isinstance(e, HttpError):
+        what = str(e.status) if e.status else (e.kind or "network")
+        return f"{name}:{what}@{e.host}" if e.host else f"{name}:{what}"
+    return name
+
+
+@dataclass(frozen=True)
+class RetryPolicy:
+    """Retries after the first try; the wait starts at backoff_s and doubles up to backoff_max_s.
+    A Retry-After header raises the wait (never lowers it), capped at retry_after_max_s."""
+    max_retries: int = 5
+    backoff_s: float = 2.0
+    backoff_max_s: float = 120.0
+    retry_after_max_s: float = 600.0
+
+    @classmethod
+    def from_cfg(cls, d: dict | None) -> "RetryPolicy":
+        d = d or {}
+        return cls(**{k: d[k] for k in ("max_retries", "backoff_s", "backoff_max_s", "retry_after_max_s") if k in d})
+
+
+def retry_after_seconds(value: str | None, now: datetime | None = None) -> float | None:
+    """Retry-After as seconds: delta-seconds or an HTTP date (RFC 9110 section 10.2.3)."""
+    if not value:
+        return None
+    value = value.strip()
+    if value.isdigit():
+        return float(value)
+    try:
+        when = parsedate_to_datetime(value)
+    except (TypeError, ValueError):
+        return None
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=timezone.utc)
+    return max(0.0, (when - (now or datetime.now(timezone.utc))).total_seconds())
 
 
 def redact(url: str, params: dict | None = None) -> str:
@@ -38,17 +95,21 @@ def redact(url: str, params: dict | None = None) -> str:
 
 class Http:
     def __init__(self, cache_dir: Path | None = None, min_interval: dict[str, float] | None = None,
-                 timeout: float = 60.0, max_retries: int = 5, offline: bool = False):
+                 timeout: float = 60.0, max_retries: int = 5, offline: bool = False,
+                 policies: dict[str, RetryPolicy] | None = None, transport=None, sleep=None):
         self.cache_dir = cache_dir
         self.min_interval = min_interval or {}
         self.max_retries = max_retries
+        self.default_policy = RetryPolicy(max_retries=max_retries)
+        self.policies = policies or {}               # per host
+        self._sleep = sleep or time.sleep            # tests pass a fake
         self.offline = offline          # cache only; raises on a miss (for re-running the report)
         self._last: dict[str, float] = {}
         self.calls: Counter[str] = Counter()        # network calls per host
         self.cache_hits: Counter[str] = Counter()
         self.headers_seen: dict[str, dict] = {}     # last response headers per host (usage meters)
         self._client = httpx.Client(timeout=timeout, follow_redirects=True,
-                                    headers={"User-Agent": USER_AGENT})
+                                    headers={"User-Agent": USER_AGENT}, transport=transport)
 
     # ---- cache -------------------------------------------------------------------------------
     def _cache_path(self, method: str, url: str, params: dict | None, body) -> Path | None:
@@ -60,7 +121,8 @@ class Http:
 
     # ---- request -----------------------------------------------------------------------------
     def request(self, method: str, url: str, *, params: dict | None = None, json_body=None,
-                headers: dict | None = None, cache: bool = True, expect_json: bool = False):
+                headers: dict | None = None, cache: bool = True, expect_json: bool = False,
+                give_up_at: float | None = None):
         """Returns text (or parsed JSON when expect_json). Raises HttpError on final failure."""
         cpath = self._cache_path(method, url, params, json_body) if cache else None
         if cpath and cpath.exists():
@@ -68,17 +130,20 @@ class Http:
             payload = json.loads(cpath.read_text(encoding="utf-8"))
             return payload["body"]
         if self.offline:
-            raise HttpError(f"offline cache miss: {redact(url, params)}")
+            raise HttpError(f"offline cache miss: {redact(url, params)}", host=urlsplit(url).netloc, kind="offline")
         host = urlsplit(url).netloc
-        delay = 2.0
-        for attempt in range(self.max_retries + 1):
+        pol = self.policies.get(host, self.default_policy)
+        delay = pol.backoff_s
+        status, kind = None, ""
+        for attempt in range(pol.max_retries + 1):
             self._wait(host)
             try:
                 r = self._client.request(method, url, params=params, json=json_body, headers=headers)
             except httpx.HTTPError as e:
-                err = f"{type(e).__name__}"
+                status, kind = None, type(e).__name__
                 r = None
             self.calls[host] += 1
+            wait = delay
             if r is not None:
                 self.headers_seen[host] = {k.lower(): v for k, v in r.headers.items()
                                            if k.lower() not in SECRET_HEADERS}
@@ -89,17 +154,22 @@ class Http:
                         cpath.write_text(json.dumps({"url": redact(url, params), "body": body}),
                                          encoding="utf-8")
                     return body
-                err = f"HTTP {r.status_code}"
-                if r.status_code not in (429, 500, 502, 503, 504):
+                status, kind = r.status_code, ""
+                if r.status_code not in RETRY_STATUS:
                     break
-                ra = r.headers.get("retry-after")
-                if ra and ra.isdigit():
-                    delay = max(delay, float(ra))
-            if attempt < self.max_retries:
-                log.info("retry %s after %s (%.0fs)", redact(url, params), err, delay)
-                time.sleep(delay)
-                delay = min(delay * 2, 120)
-        raise HttpError(f"{err}: {redact(url, params)}")
+                ra = retry_after_seconds(r.headers.get("retry-after"))
+                if ra is not None:
+                    wait = max(wait, min(ra, pol.retry_after_max_s))
+            if attempt >= pol.max_retries:
+                break
+            if give_up_at is not None and time.monotonic() + wait > give_up_at:
+                log.info("giving up on %s after %s: the run's time budget is spent", host, status or kind)
+                break
+            log.info("retry %s after %s (%.0fs)", host, status or kind, wait)
+            self._sleep(wait)
+            delay = min(max(delay * 2, wait), pol.backoff_max_s)
+        err = f"HTTP {status}" if status else kind
+        raise HttpError(f"{err}: {redact(url, params)}", status=status, host=host, kind=kind)
 
     def get(self, url: str, **kw):
         return self.request("GET", url, **kw)
@@ -112,5 +182,5 @@ class Http:
         if gap:
             wait = self._last.get(host, 0.0) + gap - time.monotonic()
             if wait > 0:
-                time.sleep(wait)
+                self._sleep(wait)
         self._last[host] = time.monotonic()

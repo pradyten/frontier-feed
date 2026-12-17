@@ -9,6 +9,12 @@ triage, on collect:
 
 Everything written goes to the private job bucket; logs and the night file hold counts only.
 
+The arXiv harvest is resumable (#78): progress per (set, datestamp day) lives under
+`nights/<night>/arxiv/`, so a later collect run continues where a failing or slow run stopped. While
+units are left and the night isn't near its deadline, the stage WAITs instead of failing. A unit
+that keeps failing (or is still open near the deadline) is given up: the night goes on with the
+other sets and sources, logs `source arxiv:<set> failed (<status@host>)` and opens an alert.
+
 Submission is idempotent: before sending, the run claims `nights/<night>/triage-claim.json` with
 a create-only put. A run that finds the claim adopts the batch recorded there; if the id was never
 recorded (the run died just after sending), it looks for a batch of the same size created after the
@@ -19,14 +25,16 @@ from __future__ import annotations
 
 import dataclasses
 import hashlib
+import time
 from collections import Counter
 from datetime import date, datetime, timedelta, timezone
 
-from . import curated, filters, groups, junk, merge, triage
+from . import alerts, curated, filters, groups, junk, merge, triage
 from .jobstate import WAIT, JobState, add_spend, iso, parse_iso
 from .models import Candidate
 from .storage import PreconditionFailed, Storage
 from .store import candidate_from_dict
+from .ingest import arxiv as arxiv_mod
 
 SEEN_KEY = "seen.json"
 CLAIM_GRACE = timedelta(minutes=20)     # a claim this young may still be sending its batch
@@ -42,21 +50,110 @@ def cid_for(c: Candidate) -> str:
 
 
 # ---- ingestion ------------------------------------------------------------------------------
-def ingest(cfg: dict, night: date, http=None, oa=None) -> tuple[list[Candidate], Counter]:
-    """Yesterday's new arXiv papers in the harvested sets, and the group lanes' journal articles
-    and preprints published in the look-back window, merged. Network calls only."""
-    from .http import Http
+def arxiv_window(cfg: dict, night: date) -> tuple[list[date], date, date]:
+    """The datestamp days harvested (a few, so a missed night doesn't lose arXiv papers; the seen
+    list drops repeats) and the v1-date window kept."""
+    y = night - timedelta(days=1)
+    stamps = cfg["junk_filter"]["arxiv_stamp_days"]
+    days = [y - timedelta(days=i) for i in range(stamps - 1, -1, -1)]
+    return days, y - timedelta(days=7 + stamps), y
+
+
+def make_http(cfg: dict):
+    from .http import Http, RetryPolicy
+    ao = cfg.get("arxiv_oai") or {}
+    host = arxiv_mod.OAI_HOST
+    return Http(min_interval={host: float(ao.get("min_interval_s", arxiv_mod.MIN_INTERVAL)), "api.openalex.org": 0.2},
+                policies={host: RetryPolicy.from_cfg(ao.get("retry"))})
+
+
+class HarvestPending(Exception):
+    """The resumable arXiv harvest has units left and may still finish on a later run."""
+
+    def __init__(self, left: int, total: int):
+        super().__init__(f"{left} of {total} arxiv units left")
+        self.left, self.total = left, total
+
+
+class HarvestStore:
+    """arxiv.UnitStore in the job bucket, under the night's prefix. Paper metadata only."""
+
+    def __init__(self, storage: Storage, night: dict):
+        self.s, self.base = storage, _prefix(night) + "arxiv/"
+
+    def load(self) -> dict:
+        return self.s.get_json("job", self.base + "progress.json")[0] or {}
+
+    def save(self, progress: dict) -> None:
+        self.s.put_json("job", self.base + "progress.json", progress)
+
+    def load_records(self, unit: str) -> list[Candidate]:
+        return [candidate_from_dict(d) for d in self.s.get_json("job", self.base + unit + ".json")[0] or []]
+
+    def save_records(self, unit: str, records: list[Candidate]) -> None:
+        self.s.put_json("job", self.base + unit + ".json", [_cand_dict(c) for c in records])
+
+
+class ResumableArxiv:
+    """The night's arXiv source: runs `arxiv.harvest_units` within this run's time budget, gives up
+    units per config `arxiv_oai`, and returns the harvested candidates. Raises HarvestPending while
+    units are left that a later run may still finish. `failed` maps a given-up set to its last error."""
+
+    def __init__(self, store, cfg: dict, night: dict, now: datetime, clock=time.monotonic):
+        self.store, self.cfg, self.night, self.now, self.clock = store, cfg, night, now, clock
+        self.failed: dict[str, str] = {}
+        self.units = 0
+
+    def __call__(self, http) -> list[Candidate]:
+        ao = self.cfg.get("arxiv_oai") or {}
+        nd = date.fromisoformat(self.night["night"])
+        days, d0, d1 = arxiv_window(self.cfg, nd)
+        stop_at = self.clock() + 60 * float(ao.get("run_budget_minutes", 10))
+        progress = arxiv_mod.harvest_units(http, self.cfg["scope"]["arxiv_sets"], days, d0, d1, self.store,
+                                           today=self.now.date(), stop_at=stop_at, clock=self.clock)
+        units = progress.get("units", {})
+        give_up_all = self.now >= parse_iso(self.night["deadline"]) - timedelta(
+            hours=float(ao.get("give_up_hours_before_deadline", 3)))
+        changed = False
+        for u in units.values():
+            if u["status"] == "pending" and (give_up_all or u["failed_runs"] >= int(ao.get("max_unit_failed_runs", 4))):
+                u["status"], changed = "failed", True
+        if changed:
+            self.store.save(progress)
+        self.units = len(units)
+        left = sum(1 for u in units.values() if u["status"] == "pending")
+        if left:
+            raise HarvestPending(left, len(units))
+        out = []
+        for uid, u in units.items():
+            if u["status"] == "failed":
+                self.failed.setdefault(uid.split("/", 1)[0], u.get("last_error") or "not_reached")
+            out.extend(self.store.load_records(uid))     # a failed unit keeps the pages it got
+        return out
+
+
+def one_shot_arxiv(cfg: dict, night: date):
+    """The plain harvest (scripts and tests): all sets in one go, raising on a failure."""
     from .ingest import arxiv
+    days, d0, d1 = arxiv_window(cfg, night)
+
+    def run(http):
+        return arxiv.harvest(http, cfg["scope"]["arxiv_sets"], d0, d1, until=days[-1], stamp_from=days[0])
+    return run
+
+
+def ingest(cfg: dict, night: date, http=None, oa=None, arxiv_source=None) -> tuple[list[Candidate], Counter]:
+    """Yesterday's new arXiv papers in the harvested sets, and the group lanes' journal articles
+    and preprints published in the look-back window, merged. Network calls only.
+    `arxiv_source(http)` gives the arXiv candidates (default: the one-shot harvest); the night
+    passes a ResumableArxiv, which may raise HarvestPending before any other source is called."""
     from .ingest.openalex import OpenAlex
-    http = http or Http(min_interval={"oaipmh.arxiv.org": arxiv.MIN_INTERVAL, "api.openalex.org": 0.2})
+    http = http or make_http(cfg)
     oa = oa or OpenAlex(http)
     stats: Counter = Counter()
     y = night - timedelta(days=1)
     seen_ax: dict[str, Candidate] = {}
-    # a few datestamp days, so a missed night doesn't lose arXiv papers; the seen list drops repeats
-    stamps = cfg["junk_filter"]["arxiv_stamp_days"]
-    for c in arxiv.harvest(http, cfg["scope"]["arxiv_sets"], y - timedelta(days=7 + stamps), y, until=y,
-                           stamp_from=y - timedelta(days=stamps - 1)):
+    for c in (arxiv_source or one_shot_arxiv(cfg, night))(http):
         stats["arxiv_records"] += 1
         if c.versions > 1:
             stats["arxiv_revisions_skipped"] += 1
@@ -144,8 +241,10 @@ class Triage:
     """Ingestion + the junk filter, on the night's stage machine (jobstate)."""
     name, final = "triage", False
 
-    def __init__(self, storage: Storage, cfg: dict, client_factory=None, ingest_fn=None, clock=None):
+    def __init__(self, storage: Storage, cfg: dict, client_factory=None, ingest_fn=None, clock=None,
+                 mono=None):
         self.s, self.cfg = storage, cfg
+        self.mono = mono or time.monotonic       # the run's time budget (arXiv harvest)
         # looked up now, not when the class is defined, so a run-level test can swap them in
         self.client_factory = client_factory or anthropic_client
         self.ingest_fn = ingest_fn or ingest
@@ -161,10 +260,18 @@ class Triage:
                 return bid                       # a batch id, or WAIT
             # claimed, but no batch was ever created (the send failed): take the claim over
         nd = date.fromisoformat(night["night"])
-        cands, stats = self.ingest_fn(self.cfg, nd)
+        src = ResumableArxiv(HarvestStore(self.s, night), self.cfg, night, now, self.mono)
+        try:
+            cands, stats = self.ingest_fn(self.cfg, nd, arxiv_source=src)
+        except HarvestPending as p:
+            # a transient arXiv failure or a spent time budget: a later collect run resumes
+            stage["note"] = f"arxiv harvest: {p.left} of {p.total} units left"
+            return WAIT
+        stage.pop("note", None)
         seen, _ = self.s.get_json("job", SEEN_KEY)
         keep, st2, updates = screen(cands, self.cfg, seen or {})
         stats.update(st2)
+        self._source_failures(night, stage, stats, src.failed)
         self.s.put_json("job", _prefix(night) + "signals.json", updates)
         items = {cid_for(c): c for c in keep}
         stage["counts"] = {k: v for k, v in sorted(stats.items())}
@@ -187,6 +294,22 @@ class Triage:
         except PreconditionFailed:
             pass                                 # someone took the claim over; this batch is still ours
         return bid
+
+    def _source_failures(self, night: dict, stage: dict, stats: Counter, failed: dict[str, str]) -> None:
+        """A source given up for the night: counted, named in the run log (the stage note) and
+        alerted; the night still publishes what the other sources gave."""
+        if not failed:
+            return
+        lines = []
+        for name, err in sorted(failed.items()):
+            stats[f"source_failed:arxiv:{name}"] += 1
+            lines.append(f"source arxiv:{name} failed ({err})")
+        stage["note"] = "; ".join(lines)
+        alerts.open_issue(
+            f"Source failed: arXiv ({night['night']})",
+            f"Night {night['night']}: " + "; ".join(lines) + ". The harvest retried it across the night's "
+            "runs and gave up (config `arxiv_oai`); the night went on with the other sets and sources. "
+            "The run log in the job bucket has the counts.", labels=("bug",))
 
     def _adopt(self, claim: dict, claim_key: str, now: datetime) -> str | None:  # noqa: ARG002
         """The claimed batch's id; WAIT while a young claim may still be sending; None when the
