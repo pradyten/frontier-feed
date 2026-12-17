@@ -23,10 +23,10 @@ from .models import Candidate, norm_doi
 log = logging.getLogger(__name__)
 
 
-def signals(http, cfg: dict, day_from: date, day_to: date) -> tuple[list, Counter]:
+def signals(http, cfg: dict, day_from: date, day_to: date, oa=None) -> tuple[list, Counter]:
     """[((kind, id), Signal)] from the feeds and community sources in the window."""
     stats: Counter = Counter()
-    items = feeds.collect(http, cfg["sources"], day_from, day_to, stats)
+    items = feeds.collect(http, cfg["sources"], day_from, day_to, stats, defaults=cfg["curated"], oa=oa)
     stats["feed_items_unlinked"] = sum(1 for i in items if not i.refs)
     refs = [(r, feeds.to_signal(i)) for i in items for r in i.refs]
     cc = cfg["community"]

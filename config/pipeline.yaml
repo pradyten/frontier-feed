@@ -138,22 +138,24 @@ sources:
   # physics.aps.org pages return 403 to scripts; the covered paper comes from Crossref references.
   - {name: aps_physics, tier: 1, kind: rss, url: "https://feeds.aps.org/rss/recent/physics.xml",
      links_via: crossref_refs, max_refs: 10}
-  - {name: nature_news_views, tier: 1, kind: nature_archive,
-     url: "https://www.nature.com/nature/articles?type=news-and-views&year={year}",
-     exclude: ["d41586"], max_refs: 3}
-  - {name: nature_research_highlights, tier: 1, kind: nature_archive,
-     url: "https://www.nature.com/nature/articles?type=research-highlight&year={year}",
-     exclude: ["d41586"], max_refs: 3}
+  # Journal News & Views come from OpenAlex, never from nature.com pages: nature.com serves GitHub's
+  # runners a bot-check page (Dev run 17 Dec; owner decision 2026-12-17). openalex_source: the
+  # journal's OpenAlex id; work_type: OpenAlex `type` of its N&V; doi_prefix: keeps the journal's own
+  # pieces. The companion paper is the newest reference (see ingest/commentary.py).
+  # Nature itself: news, N&V and Research Highlights are all `type:other` d41586 works in OpenAlex,
+  # and neither OpenAlex nor Crossref tells them apart (measured 17 Dec), so this would take Nature's
+  # news stories too. Off until the owner decides (needs-decision issue).
+  - {name: nature_news_views, tier: 1, kind: openalex_commentary, openalex_source: S137773608,
+     work_type: other, doi_prefix: "10.1038/d41586", max_refs: 3, enabled: false}
   # AI in pharma and health (#51, owner decision 2026-12-16): the only health-AI commentary found
-  # with a companion-paper link. Estimated ~1 in-scope paper a week together; NMI also feeds AI/ML.
-  # Rates (measured on the live listings, 2026): NM ~1.1 a week (20 items 29 Jul-10 Dec), NMI ~0.4 a
-  # week (21 items 28 Jan-3 Dec), so a gap of 2-4 weeks is a normal quiet spell, not a failure.
-  - {name: nm_news_views, tier: 1, kind: nature_archive,
-     url: "https://www.nature.com/nm/articles?type=news-and-views&year={year}",
-     exclude: ["d41586"], max_refs: 3, zero_alert_nights: 21}
-  - {name: natmachintell_news_views, tier: 1, kind: nature_archive,
-     url: "https://www.nature.com/natmachintell/articles?type=news-and-views&year={year}",
-     exclude: ["d41586"], max_refs: 3, zero_alert_nights: 35}
+  # with a companion-paper link. NMI also feeds AI/ML. Measured in OpenAlex (17 Dec): NMI
+  # `type:other` in 2026 = its 21 N&V exactly; NM `type:other` = 70 against 49 N&V on the journal's
+  # listing (the rest are other short pieces). Rates: NM ~1.1 N&V a week, NMI ~0.4, so a gap of
+  # 2-4 weeks is a normal quiet spell, not a failure.
+  - {name: nm_news_views, tier: 1, kind: openalex_commentary, openalex_source: S203256638,
+     work_type: other, doi_prefix: "10.1038/s41591", max_refs: 3, zero_alert_nights: 21}
+  - {name: natmachintell_news_views, tier: 1, kind: openalex_commentary, openalex_source: S2912241403,
+     work_type: other, doi_prefix: "10.1038/s42256", max_refs: 3, zero_alert_nights: 35}
   - {name: aas_nova, tier: 1, kind: rss, url: "https://aasnova.org/feed/", max_pages: 3,
      exclude: ["aasnova\\.org"]}
   - {name: ieee_spectrum, tier: 1, kind: rss, urls: ["https://spectrum.ieee.org/feeds/feed.rss",
@@ -172,13 +174,6 @@ sources:
      zero_alert_nights: 45}
   - {name: blog_complexity, tier: 4, kind: rss, paging: max-results, max_pages: 4,
      url: "https://blog.computationalcomplexity.org/feeds/posts/default", zero_alert_nights: 45}
-  # Weekly medical-AI paper picks (#51): every pick linked and in scope, but no posts since 22 Jul
-  # 2026. Substack's feed carries full posts with the paper links; its own pages are excluded.
-  # DISABLED (2026-12-17): Substack answers GitHub's runners with HTTP 403 (first Dev run,
-  # curated-measure), and the job only runs there. No official alternative feed or API exists;
-  # mirrors and proxies are off the table. The owner decides whether to drop it or keep it parked.
-  - {name: doctor_penguin, tier: 4, kind: rss, url: "https://doctorpenguin.substack.com/feed",
-     exclude: ["substack\\.com"], max_refs: 10, enabled: false}
 
 community:
   # Hacker News stories linking to papers on these hosts; below min_points a story is noise.
@@ -279,6 +274,17 @@ curated:
   # Spectrum) never go two weeks without an item, so 14 catches a block or a markup change within
   # two weeks without alerting on a quiet week. Tuned by: false alerts (raise) or late ones (lower).
   zero_alert_nights: 14
+  # openalex_commentary sources: each night reads this many days back, because OpenAlex can date a
+  # piece to its issue (1 Dec for N&V that appeared on 3-10 Dec) and indexes new works a day or
+  # more late (measured 17 Dec). Signals are deduplicated by (source, url), so re-reading is
+  # harmless. Tuned by: N&V that never show up (raise).
+  lookback_days: 21
+  # The companion paper is a reference published at most this many days before the commentary.
+  # Reason: on the 4 measured November N&V the companion was 0-26 days older; background refs were
+  # years older. Commentary signals also pass signals.link_max_age_days.
+  companion_max_age_days: 120
+  # Hosts whose pages the job never loads (owner decision 2026-12-17: no nature.com pages).
+  no_fetch_hosts: [nature.com]
 
 watchlist:
   # Until S5 (#35) sets per-group windows and bars, every survivor is kept this long and the list

@@ -1,15 +1,14 @@
-"""Curated sources that go silent (found by the first Dev run, curated-measure on GitHub's runners).
+"""Curated sources that go silent, and journal News & Views from OpenAlex (first Dev run, 17 Dec).
 
-Two sources gave nothing and nothing said so: Substack answered 403 (logged, then counted as an
-empty week) and the Nature Medicine / NMI News & Views listings gave no items for November although
-the live listings show three. These tests pin the fixes: a source that can't be read is counted as
-an error, per-source counts include zeros, the listing parser reads the date from the visible text
-when there is no `<time datetime>`, and a source silent for N nights alerts.
+The Dev run (curated-measure on GitHub's runners) found two sources silent and nothing said so:
+Substack answered 403 (Doctor Penguin, since dropped) and nature.com answered with a bot-check page
+(3 kB, no articles) for Nature Medicine and NMI News & Views. These tests pin the fixes: a source
+that can't be read is counted as an error, per-source counts include zeros, N&V come from OpenAlex
+(never nature.com pages), and a source silent for N nights alerts.
 
-Fixtures are hand-written, with made-up titles, ids and dates. The listing markup mirrors what the
-live Nature listings showed on 17 Dec 2026: 20 cards a page, newest first, absolute
-`https://www.nature.com/articles/...` links, and the type and date on one line
-("News & Views" then "13 Nov 2026").
+Fixtures are hand-written with made-up ids and dates. The OpenAlex JSON mirrors the shape measured
+on 17 Dec 2026: `/works` list results with id, doi (https://doi.org/...), publication_date and
+referenced_works_count; `cited_by:<W id>` lists the works a commentary cites.
 """
 
 from collections import Counter
@@ -17,7 +16,8 @@ from datetime import date
 
 from frontier_feed import config, curated, night
 from frontier_feed.http import HttpError
-from frontier_feed.ingest import feeds
+from frontier_feed.ingest import commentary, feeds
+from frontier_feed.ingest.openalex import OpenAlex
 from frontier_feed.storage import MemoryStorage
 
 CFG = config.load()
@@ -26,132 +26,127 @@ NM = SPECS["nm_news_views"]
 
 
 class FakeHttp:
-    """Serves pages per URL; `errors` maps a URL to an HTTP status it fails with."""
+    """Pages per URL (text), OpenAlex JSON per `filter` param; `errors` maps a URL or filter to an
+    HTTP status it fails with. Every URL requested is recorded."""
 
-    def __init__(self, pages=None, errors=None):
-        self.pages, self.errors, self.urls = pages or {}, errors or {}, []
+    def __init__(self, pages=None, oa=None, errors=None):
+        self.pages, self.oa, self.errors, self.urls = pages or {}, oa or {}, errors or {}, []
+        self.cache_hits = Counter()
 
-    def get(self, url, **kw):
+    def get(self, url, params=None, expect_json=False, **kw):
         self.urls.append(url)
-        if url in self.errors:
-            host = url.split("/")[2]
-            raise HttpError(f"HTTP {self.errors[url]}", status=self.errors[url], host=host)
+        key = (params or {}).get("filter", url)
+        if key in self.errors or url in self.errors:
+            st = self.errors.get(key) or self.errors[url]
+            raise HttpError(f"HTTP {st}", status=st, host=url.split("/")[2])
+        if expect_json:
+            if url.startswith("https://api.crossref.org/"):
+                return self.pages.get(url, {"message": {}})
+            return self.oa.get(key, {"results": [], "meta": {}})
         return self.pages.get(url, "<html><body></body></html>")
 
 
-def _listing(spec, year=2026, page=1):
-    return spec["url"].replace("{year}", str(year)) + f"&page={page}"
+def _w(wid, doi, day, refs=0):
+    return {"id": f"https://openalex.org/{wid}", "doi": f"https://doi.org/{doi}",
+            "publication_date": day, "referenced_works_count": refs}
 
 
-def _card_text_date(path, day_text):
-    """A card whose date is visible text only (no <time datetime>)."""
-    return (f'<li><article class="c-card"><div class="c-card__body">'
-            f'<h3 class="c-card__title"><a class="c-card__link" href="https://www.nature.com/articles/{path}">'
-            f'Synthetic title</a></h3><p>Synthetic summary.</p>'
-            f'<ul class="c-author-list"><li><a href="/search?author=x">A. Author</a></li></ul></div>'
-            f'<div class="c-card__section c-meta"><span class="c-meta__type">News &amp; Views</span>'
-            f'<span class="c-meta__item">{day_text}</span></div></article></li>')
+def _list_filter(spec, d0, d1, look=21):
+    from datetime import timedelta
+    return (f"primary_location.source.id:{spec['openalex_source']},type:other,"
+            f"from_publication_date:{d0 - timedelta(days=look)},to_publication_date:{d1}")
 
 
-LISTING_TEXT_DATES = "<html><body><ul>" + "".join([
-    _card_text_date("s41591-026-90003-3", "10 Dec 2026"),
-    _card_text_date("s41591-026-90002-2", "13 Nov 2026"),
-    _card_text_date("s41591-026-90001-1", "10 Nov 2026"),
-    _card_text_date("s41591-026-90000-0", "29 Jul 2026"),
-]) + "</ul></body></html>"
+NM_LIST = {"results": [
+    _w("W3", "10.1038/s41591-026-90003-3", "2026-11-30", 9),
+    _w("W2", "10.1038/s41591-026-90002-2", "2026-11-13", 10),
+    _w("W1", "10.1038/s41591-026-90001-1", "2026-11-10", 0),       # no references in OpenAlex yet
+    _w("W9", "10.1038/d41591-026-00001-1", "2026-11-12", 2),       # not the journal's N&V prefix
+]}
+CITED_W3 = {"results": [
+    _w("W30", "10.1016/s0140-6736(03)00000-0", "2003-11-01"),
+    _w("W31", "10.1038/s41591-026-80001-1", "2026-11-04"),          # the companion: 26 days older
+    _w("W32", "10.1016/j.lanplh.2026.100001", "2026-10-01"),
+    _w("W33", "10.48550/arxiv.2610.00001", "2026-10-20"),
+    _w("W34", "10.1038/ncomms00001", "2017-06-06"),
+]}
+CITED_W2 = {"results": [_w("W20", "10.1056/nejmoa2600001", "2026-05-31"),   # 166 days: background
+                        _w("W21", "10.1038/nature00001", "2017-11-01")]}
+CROSSREF_W1 = "https://api.crossref.org/v1/works/10.1038/s41591-026-90001-1"
 
-ARTICLE = ('<html><body><p>Commentary. <a href="https://www.nature.com/articles/s41591-026-99999-9">'
-           'companion Article</a></p></body></html>')
+
+def _nm_http(**kw):
+    d0, d1 = date(2026, 11, 1), date(2026, 11, 30)
+    return FakeHttp(pages={CROSSREF_W1: {"message": {"reference": [
+                        {"DOI": "10.1038/S41591-026-80002-2"}, {"DOI": "10.1038/s41591-026-90001-1"}]}}},
+                    oa={_list_filter(NM, d0, d1): NM_LIST, "cited_by:W3": CITED_W3, "cited_by:W2": CITED_W2},
+                    **kw)
 
 
-def test_listing_with_text_dates_gives_the_window_items():
-    """The old parser needed <time datetime> and found 0 items here."""
-    http = FakeHttp({_listing(NM): LISTING_TEXT_DATES,
-                     "https://www.nature.com/articles/s41591-026-90002-2": ARTICLE,
-                     "https://www.nature.com/articles/s41591-026-90001-1": ARTICLE})
+def test_news_and_views_from_openalex_with_companion_papers():
+    http, stats = _nm_http(), Counter()
+    items = feeds.collect(http, [NM], date(2026, 11, 1), date(2026, 11, 30), stats, defaults=CFG["curated"])
+    by = {i.url: i for i in items}
+    assert set(by) == {"https://doi.org/10.1038/s41591-026-90003-3", "https://doi.org/10.1038/s41591-026-90002-2",
+                       "https://doi.org/10.1038/s41591-026-90001-1"}          # d41591 dropped by prefix
+    # newest references within companion_max_age_days, newest first; background dropped
+    assert by["https://doi.org/10.1038/s41591-026-90003-3"].refs == [
+        ("doi", "10.1038/s41591-026-80001-1"), ("arxiv", "2610.00001"), ("doi", "10.1016/j.lanplh.2026.100001")]
+    assert by["https://doi.org/10.1038/s41591-026-90002-2"].refs == []
+    # no OpenAlex references: Crossref's list, its own DOI dropped
+    assert by["https://doi.org/10.1038/s41591-026-90001-1"].refs == [("doi", "10.1038/s41591-026-80002-2")]
+    assert by["https://doi.org/10.1038/s41591-026-90003-3"].published == date(2026, 11, 30)
+    assert stats["feed_items:nm_news_views"] == 3 and stats["feed_linked:nm_news_views"] == 2
+    assert stats["crossref_fallback:nm_news_views"] == 1
+    # never a nature.com page; only OpenAlex and Crossref
+    assert all(u.startswith(("https://api.openalex.org/", "https://api.crossref.org/")) for u in http.urls)
+
+
+def test_openalex_filter_uses_the_configured_values():
+    d0, d1 = date(2026, 11, 1), date(2026, 11, 30)
+    http = FakeHttp()
+    feeds.collect(http, [NM], d0, d1, Counter(), defaults=dict(CFG["curated"], lookback_days=5))
+    assert http.urls == ["https://api.openalex.org/works"]
+    http2 = FakeHttp(oa={_list_filter(NM, d0, d1, look=5): {"results": [_w("W1", "10.1038/s41591-1", "2026-11-02")]}})
+    assert len(feeds.collect(http2, [NM], d0, d1, Counter(), defaults=dict(CFG["curated"], lookback_days=5))) == 1
+
+
+def test_companion_refs_rule():
+    cited = [_w("A", "10.1/old", "2020-01-01"), _w("B", "10.1/near", "2026-11-01"),
+             _w("C", "10.1/later", "2026-11-20"), _w("D", "10.1/own", "2026-11-10"), {"doi": None}]
+    refs = commentary.companion_refs(cited, date(2026, 11, 10), "10.1/own", 120, 3)
+    assert refs == [("doi", "10.1/later"), ("doi", "10.1/near")]
+
+
+def test_openalex_failure_is_a_source_error():
+    d0, d1 = date(2026, 11, 1), date(2026, 11, 30)
     stats = Counter()
-    items = feeds.collect(http, [NM], date(2026, 11, 1), date(2026, 11, 30), stats)
-    assert sorted(i.published for i in items) == [date(2026, 11, 10), date(2026, 11, 13)]
-    assert all(i.refs == [("doi", "10.1038/s41591-026-99999-9")] for i in items)
-    assert stats["feed_items:nm_news_views"] == 2 and stats["feed_linked:nm_news_views"] == 2
-    # the title link, not the author link, is the item's URL
-    assert all(i.url.startswith("https://www.nature.com/articles/") for i in items)
+    feeds.collect(FakeHttp(errors={_list_filter(NM, d0, d1): 503}), [NM], d0, d1, stats, defaults=CFG["curated"])
+    assert stats["source_error:nm_news_views:HttpError:503@api.openalex.org"] == 1
 
 
-def test_text_date_comes_from_the_meta_line_not_the_summary():
-    card = ('<article class="c-card"><h3><a class="c-card__link" href="https://www.nature.com/articles/'
-            's41591-026-90006-6">t</a></h3><p>A trial that ran until 2 Mar 2025.</p>'
-            '<div class="c-meta"><span class="c-meta__type">News &amp; Views</span>'
-            '<span>13 Nov 2026</span></div></article>')
-    http = FakeHttp({_listing(NM): f"<html><body>{card}</body></html>"})
-    items = feeds.nature_archive_items(http, NM, date(2026, 11, 1), date(2026, 11, 30))
-    assert [i.published for i in items] == [date(2026, 11, 13)]
-
-
-def test_listing_with_time_element_still_works():
-    card = ('<article class="c-card"><h3><a itemprop="url" href="/articles/s41591-026-90005-5">t</a></h3>'
-            '<time datetime="2026-11-20" itemprop="datePublished">20 Nov 2026</time></article>')
-    http = FakeHttp({_listing(NM): f"<html><body>{card}</body></html>"})
-    items = feeds.nature_archive_items(http, NM, date(2026, 11, 1), date(2026, 11, 30))
-    assert [(i.url, i.published) for i in items] == [
-        ("https://www.nature.com/articles/s41591-026-90005-5", date(2026, 11, 20))]
-
-
-def test_listing_without_cards_is_an_error_not_a_quiet_week():
-    """A 200 with no article cards (a bot-check page, or new markup) used to give 0 items silently."""
-    http = FakeHttp({_listing(NM): "<html><head><title>Checking</title></head><body>x</body></html>"})
-    stats = Counter()
-    assert feeds.collect(http, [NM], date(2026, 11, 1), date(2026, 11, 30), stats) == []
-    assert stats["source_error:nm_news_views:no_listing_cards"] == 1
-    assert stats["feed_items:nm_news_views"] == 0 and "feed_items:nm_news_views" in stats
-
-
-def test_empty_new_year_listing_does_not_hide_the_old_year():
-    http = FakeHttp({_listing(NM, 2026): LISTING_TEXT_DATES})        # 2027: no cards yet
-    stats = Counter()
-    items = feeds.collect(http, [NM], date(2026, 12, 9), date(2027, 1, 1), stats)
-    assert [i.published for i in items] == [date(2026, 12, 10)]
-    assert not any(k.startswith("source_error:") for k in stats)
-
-
-def test_listing_cards_without_dates_are_an_error():
-    page = '<html><body><article><a href="/articles/s41591-026-1-1">t</a></article></body></html>'
-    stats = Counter()
-    feeds.collect(FakeHttp({_listing(NM): page}), [NM], date(2026, 11, 1), date(2026, 11, 30), stats)
-    assert stats["source_error:nm_news_views:listing_cards_unparsed"] == 1
-
-
-def test_listing_http_error_is_counted():
-    stats = Counter()
-    feeds.collect(FakeHttp(errors={_listing(NM): 403}), [NM], date(2026, 11, 1), date(2026, 11, 30), stats)
-    assert stats["source_error:nm_news_views:HttpError:403@www.nature.com"] == 1
+def test_job_never_loads_nature_pages():
+    """An RSS item whose own page is on nature.com is never fetched (owner decision 2026-12-17)."""
+    spec = {"name": "x", "tier": 1, "kind": "rss", "url": "https://feed.example/rss"}
+    rss = ('<?xml version="1.0"?><rss version="2.0"><channel><title>t</title><item><title>a</title>'
+           '<link>https://www.nature.com/articles/d41586-026-00001-1</link>'
+           '<pubDate>Wed, 18 Nov 2026 16:00:00 GMT</pubDate></item></channel></rss>')
+    http, stats = FakeHttp(pages={spec["url"]: rss}), Counter()
+    items = feeds.collect(http, [spec], date(2026, 11, 17), date(2026, 11, 18), stats, defaults=CFG["curated"])
+    assert len(items) == 1 and http.urls == [spec["url"]]
+    assert stats["page_fetch_skipped:x"] == 1
+    assert "nature.com" in CFG["curated"]["no_fetch_hosts"]
 
 
 def test_article_page_failures_are_counted():
-    http = FakeHttp({_listing(NM): LISTING_TEXT_DATES},
-                    errors={"https://www.nature.com/articles/s41591-026-90002-2": 403,
-                            "https://www.nature.com/articles/s41591-026-90001-1": 403})
-    stats = Counter()
-    items = feeds.collect(http, [NM], date(2026, 11, 1), date(2026, 11, 30), stats)
-    assert len(items) == 2 and not any(i.refs for i in items)
-    assert stats["page_fetch_failed:nm_news_views:HttpError:403@www.nature.com"] == 2
-    assert stats["feed_linked:nm_news_views"] == 0
-
-
-def test_nature_items_can_take_links_from_crossref(monkeypatch):
-    """`links_via: crossref_refs` works for nature.com/articles URLs (the DOI is in the id)."""
-    seen = []
-
-    def reference_dois(http, doi):
-        seen.append(doi)
-        return ["10.1038/s41591-026-90002-2", "10.1038/s41591-026-99999-9"]
-    monkeypatch.setattr("frontier_feed.ingest.crossref.reference_dois", reference_dois)
-    spec = dict(NM, links_via="crossref_refs")
-    http = FakeHttp({_listing(NM): LISTING_TEXT_DATES})
-    items = feeds.collect(http, [spec], date(2026, 11, 13), date(2026, 11, 13))
-    assert seen == ["10.1038/s41591-026-90002-2"]
-    assert items[0].refs == [("doi", "10.1038/s41591-026-99999-9")]     # its own DOI dropped
-    assert http.urls == [_listing(NM)]                                  # no article page fetched
+    spec = {"name": "x", "tier": 1, "kind": "rss", "url": "https://feed.example/rss"}
+    rss = ('<?xml version="1.0"?><rss version="2.0"><channel><title>t</title><item><title>a</title>'
+           '<link>https://blog.example/p/1</link><pubDate>Wed, 18 Nov 2026 16:00:00 GMT</pubDate></item>'
+           '</channel></rss>')
+    http, stats = FakeHttp(pages={spec["url"]: rss}, errors={"https://blog.example/p/1": 403}), Counter()
+    items = feeds.collect(http, [spec], date(2026, 11, 17), date(2026, 11, 18), stats)
+    assert len(items) == 1 and not items[0].refs
+    assert stats["page_fetch_failed:x:HttpError:403@blog.example"] == 1 and stats["feed_linked:x"] == 0
 
 
 SUBSTACK = {"name": "substack_x", "tier": 4, "kind": "rss", "url": "https://x.substack.com/feed"}
@@ -184,18 +179,19 @@ def test_a_page_that_is_not_a_feed_is_an_error():
 
 
 def test_disabled_source_is_never_fetched():
-    assert SPECS["doctor_penguin"]["enabled"] is False
+    assert SPECS["nature_news_views"]["enabled"] is False
     http, stats = FakeHttp(), Counter()
-    feeds.collect(http, [SPECS["doctor_penguin"]], date(2026, 11, 1), date(2026, 11, 30), stats)
+    feeds.collect(http, [SPECS["nature_news_views"]], date(2026, 11, 1), date(2026, 11, 30), stats)
     assert http.urls == [] and not stats
 
 
 def test_every_enabled_source_gets_a_count_even_zero():
     http, stats = FakeHttp(), Counter()
-    feeds.collect(http, CFG["sources"], date(2026, 11, 1), date(2026, 11, 2), stats)
+    feeds.collect(http, CFG["sources"], date(2026, 11, 1), date(2026, 11, 2), stats, defaults=CFG["curated"],
+                  oa=OpenAlex(http, api_key=""))
     for s in feeds.enabled(CFG["sources"]):
         assert f"feed_items:{s['name']}" in stats, s["name"]
-    assert "feed_items:doctor_penguin" not in stats
+    assert "feed_items:nature_news_views" not in stats
 
 
 # ---- the silent-source alert ----------------------------------------------------------------
@@ -228,7 +224,7 @@ def test_silent_source_alerts_after_n_nights_and_clears_when_items_return():
         assert _run(st, cfg, _night(i), {"feed_items:a": 0}, al) == []
     assert _run(st, cfg, _night(3), {"feed_items:a": 0, "source_error:a:no_listing_cards": 1}, al) == \
         ["Curated source silent: a"]
-    title, body = al.opened[0]
+    _, body = al.opened[0]
     assert "3 nights in a row" in body and "no_listing_cards" in body
     # the same night counted again (a second ingestion) doesn't add a night
     _run(st, cfg, _night(3), {"feed_items:a": 0}, al)

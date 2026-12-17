@@ -260,7 +260,7 @@ def ingest(cfg: dict, night: date, http=None, oa=None, arxiv_source=None) -> tup
     merged = merge.merge(ax + jr)
     # the curated lane: commentary, editor picks, blogs, community, linked to papers (#55)
     try:
-        refs, st = curated.signals(http, cfg, y - timedelta(days=cfg["curated"]["window_days"] - 1), y)
+        refs, st = curated.signals(http, cfg, y - timedelta(days=cfg["curated"]["window_days"] - 1), y, oa)
         stats.update(st)
         merged, st = curated.attach(merged, refs, cfg, http, oa)
         stats.update({f"curated:{k}": v for k, v in st.items()})
