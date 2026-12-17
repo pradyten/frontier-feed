@@ -210,27 +210,33 @@ def test_batch_spend_goes_to_the_ledger_once(world):
     key = f"{NIGHT}:triage:msgbatch_1"
     # 3 requests x (1600 in x $0.05 + 40 out x $0.25) / 1e6, plus the config adjustment for 8-12 Dec
     assert led["spend_items"][key] == {"usd": 0.0003, "kind": "triage", "day": NIGHT}
-    assert led["spend_usd"] == 3.8203
+    assert led["spend_usd"] == 2.7564
     from frontier_feed.jobstate import JobState, add_spend
     JobState(s).update_ledger(date(2026, 12, 8), lambda x: add_spend(x, key, 0.0003, "triage", NIGHT))
-    assert s.get_json("job", "ledger/2026-12.json")[0]["spend_usd"] == 3.8203      # a re-run doesn't double it
+    assert s.get_json("job", "ledger/2026-12.json")[0]["spend_usd"] == 2.7564      # a re-run doesn't double it
 
 
 def test_console_figure_is_recorded_once_and_compared(world, monkeypatch):
+    import copy
+    from frontier_feed import config
+    from frontier_feed.jobstate import JobState, add_spend
+    cfg = copy.deepcopy(config.load())                         # load() is cached: never mutate it
+    cfg["ledger"]["console"] = [{"through": "2026-12-12", "usd": 3.82}]   # the real reading (#55)
+    monkeypatch.setattr(config, "load", lambda: cfg)
     s = world.s
+    # the 11 Dec batch as the real job measured it; the adjustment covers 8-10 Dec
+    JobState(s).update_ledger(date(2026, 12, 11), lambda x: add_spend(
+        x, "2026-12-11:triage:msgbatch_real", 1.0639, "triage", "2026-12-11"))
     assert job.main(["watchdog"]) == 0 and job.main(["watchdog"]) == 0
     led, _ = s.get_json("job", "ledger/2026-12.json")
-    assert led["spend_items"]["console:2026-12-08..12"]["usd"] == 3.82 and led["spend_usd"] == 3.82
+    assert led["spend_items"]["console:2026-12-08..12"]["usd"] == 2.7561       # applied once
+    assert led["spend_usd"] == 3.82
     assert led["console_check"] == {"through": "2026-12-12", "console_usd": 3.82, "ledger_usd": 3.82,
                                     "gap_usd": 0.0, "ok": True}
     assert status(s)["meters"]["console_check"]["ok"]
     assert not [t for t in world.opened if t.startswith("Ledger")]
     # a later Console reading that the ledger doesn't explain raises an alert
-    import copy
-    from frontier_feed import config
-    cfg = copy.deepcopy(config.load())                         # load() is cached: never mutate it
-    cfg["ledger"] = {**cfg["ledger"], "console": cfg["ledger"]["console"] + [{"through": "2026-12-20", "usd": 6.0}]}
-    monkeypatch.setattr(config, "load", lambda: cfg)
+    cfg["ledger"]["console"] = cfg["ledger"]["console"] + [{"through": "2026-12-20", "usd": 6.0}]
     world.clock["now"] = T0 + timedelta(days=12)
     assert job.main(["watchdog"]) == 0
     assert "Ledger and Console spend disagree (2026-12)" in world.opened

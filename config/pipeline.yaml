@@ -293,10 +293,11 @@ job:
 # read by the owner, is compared with the ledger on every run (alert past the tolerance).
 ledger:
   adjustments:
-    # The first real nights (8-11 Dec) crashed before collecting their batches, so their cost was
-    # never measured by the job; this is the Console's figure for 8-12 Dec (#55).
-    - {id: "console:2026-12-08..12", month: "2026-12", day: "2026-12-12", usd: 3.82,
-       note: "first real nights, batches never collected (#55)"}
+    # The first real nights' batches: 8-10 Dec were never collected (closed at their deadlines), so
+    # their cost is the Console's $3.82 for 8-12 Dec minus the 11 Dec batch, which the fixed job did
+    # collect and measured at $1.0639 (#55). The id is unchanged, so this replaces the earlier $3.82.
+    - {id: "console:2026-12-08..12", month: "2026-12", day: "2026-12-12", usd: 2.7561,
+       note: "8-10 Dec batches never collected: Console 3.82 minus measured 11 Dec 1.0639 (#55)"}
   console:
     - {through: "2026-12-12", usd: 3.82}
   tolerance: {usd: 0.25, share: 0.10}
