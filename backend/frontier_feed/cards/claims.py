@@ -13,9 +13,11 @@ Flow for one card (the card stage wires it; round 4 of the night, plan §1):
    in code (`locate`); claims, notes and limitations whose quotes aren't found are discarded. The
    paper's verdict is its worst located claim's gap score against config thresholds:
    supported / overstated / clearly_overstated, or unclear when no claim could be scored.
-3. `apply`: the note (overstated only) and the stated limitations the card lacks become sentences
-   of the limits slide (field "LIMITS"), each with char-location citations built from its quotes,
-   within the word budget. Run after the span check and the uncited rule.
+3. `apply`: the note (overstated only) and the stated limitations the card lacks become the limits
+   block (field "LIMITS"): its own block on the limits slide, below the writer's result text, with
+   its own word cap (`claims.limits_block_words`; owner's decision on #38). Each sentence carries
+   char-location citations built from its quotes. The writer's result text is never trimmed to
+   make room (the trim only reads the RESULT field). Run after the span check and the uncited rule.
 4. `span_items` / `apply_span` (batch) or `span_check_added` (sync): the checker model checks each
    added sentence against its own quotes, as for every other card sentence. A failing one is
    deleted, never shipped.
@@ -254,13 +256,13 @@ def assess(answer: dict, paper_text: str, limits_text: str, n_docs: int, title: 
 
 # ---- the limits slide ------------------------------------------------------------------------------
 def apply(parsed: dict, result: dict, cfg: dict, stats: Counter) -> None:
-    """Add the note (first) and the stated limitations the card lacks (most important first) to
-    the limits slide, within the word budget. Their verdicts come from the span check that follows.
+    """Fill the limits block: the note (first) and the stated limitations the card lacks (most
+    important first), within the block's own word cap. The writer's result text is untouched. Their verdicts come from the span check that follows.
     Must run after the card's span check and uncited rule (they don't know the LIMITS field)."""
     if any("verdict" not in s for s in parsed["sentences"] if s["field"] != FIELD):
         raise ValueError("run the span check and the uncited rule before claims.apply")
     c = cfg["claims"]
-    budget, added = c["added_words_max"], []
+    budget, added = c["limits_block_words"], []
     if result.get("note"):
         added.append(("claims_note", result["note"]))
         budget -= _words(result["note"]["text"])
@@ -350,14 +352,6 @@ def decide(parsed: dict, result: dict, cfg: dict, stats: Counter) -> dict:
             "note": note["text"] if note else None, "penalty": c["downgrade_penalty"] if action == "downgrade" else 0.0,
             "limitations_stated": len(lims), "limitations_on_card": on_card,
             "limitations_added": added_ok, "limitations_shown": on_card + added_ok}
-
-
-def result_caps(caps: dict, parsed: dict, cfg: dict) -> dict:
-    """Word caps for the trim once sentences were added: the writer's result text gets the result
-    cap minus the added words (never below `min_result_words`), so the whole slide still fits.
-    The trim (`checks.trim_slides`) only shortens the writer's sentences, never the added ones."""
-    added = sum(_words(s["text"]) for s in parsed["sentences"] if s["field"] == FIELD and not s.get("deleted"))
-    return {**caps, "result": max(cfg["claims"]["min_result_words"], caps["result"] - added)}
 
 
 def extend_docs(kinds: list[str], doc_urls: list, result: dict, paper_url: str | None) -> tuple[list, list]:

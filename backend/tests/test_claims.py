@@ -135,7 +135,7 @@ def test_apply_adds_note_first_then_missing_limitations_within_budget():
     # note (18 words) + the first limitation not on the card (6 words); the third fits the budget
     # (40) but max_limitations is 2: one on the card doesn't count, so both missing ones fit
     assert [s["role"] for s in added] == ["claims_note", "limitation", "limitation"]
-    assert sum(len(s["text"].split()) for s in added) <= CFG["claims"]["added_words_max"]
+    assert sum(len(s["text"].split()) for s in added) <= CFG["claims"]["limits_block_words"]
     assert all(s["citations"] for s in added)
 
 
@@ -144,7 +144,7 @@ def test_apply_respects_max_limitations_and_the_word_budget():
     claims.apply(p, assess(answer(gap=0)), cfg(max_limitations=1), Counter())
     assert [s["role"] for s in p["sentences"] if s["field"] == claims.FIELD] == ["limitation"]
     p, st = card_parsed(), Counter()
-    claims.apply(p, assess(answer(gap=2)), cfg(added_words_max=20), st)
+    claims.apply(p, assess(answer(gap=2)), cfg(limits_block_words=20), st)
     assert [s["role"] for s in p["sentences"] if s["field"] == claims.FIELD] == ["claims_note"]
     assert st["claims_limitation_no_room"] == 2
 
@@ -210,14 +210,14 @@ def test_clearly_overstated_is_dropped_and_unclear_kept():
     assert claims.decide(card_parsed(), r, CFG, Counter())["action"] == "keep"
 
 
-def test_result_caps_make_room_for_added_sentences():
+def test_the_writers_result_text_is_never_trimmed_for_the_limits_block():
+    """Owner's decision on #38: limits get their own block; the result keeps its full cap."""
     p, *_ = checked_card(gap=2)
-    added = sum(len(s["text"].split()) for s in p["sentences"] if s["field"] == claims.FIELD and not s.get("deleted"))
-    caps = claims.result_caps(CFG["cards"]["word_caps"], p, CFG)
-    assert caps["result"] == max(CFG["claims"]["min_result_words"], CFG["cards"]["word_caps"]["result"] - added)
-    assert caps["idea"] == CFG["cards"]["word_caps"]["idea"]
-    # the trim and the writer's slide text ignore the added sentences
-    assert "The paper says" not in parse.slide_text(p, "RESULT")
+    before = [s["text"] for s in card_parsed()["sentences"] if s["field"] == "RESULT" and not s.get("deleted")]
+    assert parse.slide_text(p, "RESULT") == " ".join(before)          # untouched, and the block isn't in it
+    assert not hasattr(claims, "result_caps")                         # no cap borrowed from the result
+    # the trim sees only the writer's text, against the full result cap
+    assert checks.overflows(p, CFG["cards"]["word_caps"], CFG["cards"]["cap_tolerance"]) == []
 
 
 # ---- the bundle ------------------------------------------------------------------------------------------
@@ -225,12 +225,39 @@ def test_bundle_carries_the_note_the_limitations_and_the_downgrade():
     b = bundle_example.example_bundle()
     assert bundle.check_bundle(b, CFG["cards"]["word_caps"], CFG["cards"]["cap_tolerance"]) == []
     card = b["cards"][1]
-    roles = [s.get("role") for s in card["slides"][3]["sentences"]]
-    assert roles == [None, None, "claims_note", "limitation"]
-    assert card["claims_note"] == card["slides"][3]["sentences"][2]["text"]
+    result = card["slides"][3]
+    assert [s.get("role") for s in result["sentences"]] == [None, None]          # the writer's text
+    assert [s["role"] for s in result["limits"]] == ["claims_note", "limitation"]  # its own block
+    assert card["claims_note"] == result["limits"][0]["text"]
     assert card["claims"] == {"verdict": "overstated", "downgrade": True, "limitations_stated": 2,
                               "limitations_shown": 2}
     assert card["prior_score"] == pytest.approx(4.1 - CFG["claims"]["downgrade_penalty"])
+    assert "limits" not in b["cards"][0]["slides"][3]                             # nothing to add: no block
+
+
+def _words(n):
+    return " ".join(["word"] * (n - 1) + ["end."])
+
+
+def test_limits_block_has_its_own_cap_and_does_not_count_against_the_result():
+    caps, tol = CFG["cards"]["word_caps"], CFG["cards"]["cap_tolerance"]
+    full_result = checks._limit(caps["result"], tol)
+    b = bundle_example.example_bundle()
+    res = b["cards"][1]["slides"][3]
+    res["sentences"][0]["text"] = _words(full_result - len(res["sentences"][1]["text"].split()))
+    block = CFG["claims"]["limits_block_words"]
+    res["limits"][0]["text"] = _words(block - len(res["limits"][1]["text"].split()))
+    assert bundle.check_bundle(b, caps, tol) == []           # a full result slide AND a full limits block
+    res["limits"][0]["text"] += " over"
+    assert any("limits block has" in e for e in bundle.check_bundle(b, caps, tol))
+    assert bundle.check_bundle(b, caps, tol, limits_cap=block + 1) == []
+
+
+def test_limits_block_only_on_the_result_slide():
+    b = bundle_example.example_bundle()
+    b["cards"][1]["slides"][1]["limits"] = b["cards"][1]["slides"][3]["limits"]
+    assert any("only allowed on the result slide" in e for e in
+               bundle.check_bundle(b, CFG["cards"]["word_caps"], CFG["cards"]["cap_tolerance"]))
 
 
 def test_a_dropped_card_is_never_built():

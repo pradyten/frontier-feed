@@ -371,16 +371,16 @@ claims:
   # dropped: showing it without the note would pass its overclaim on to the reader (truth first).
   # "downgrade" keeps it, downgraded, without a note. Tuned by: how often notes fail (run log).
   on_note_failure: drop
-  # Words added to the limits slide (requirements §5: a slide fits one screen). The note comes
-  # first, then the paper's stated limitations, most important first, while they fit. The writer's
-  # result text is trimmed to make room (result cap minus the added words, never below
-  # min_result_words). Reason: one screen holds ~80 words; limits get about half at most.
-  # Tuned by: on-phone fit in M1, and the eval's coverage.
+  # The limits block: its own block on the limits slide, below the writer's result text, with its
+  # own word cap (owner's decision on #38, 2026-12-16). The writer's result text keeps its full cap
+  # (cards.word_caps.result) and is never trimmed to make room. The note comes first, then the
+  # paper's stated limitations, most important first, while they fit the block.
+  # Reason: limits are part of the result (requirements §5) and shouldn't cost the result words;
+  # ~40 words is about a third of a phone screen. Tuned by: on-phone fit in M1, the eval's coverage.
   note_max_words: 30
   limitation_max_words: 20
   max_limitations: 2
-  added_words_max: 40
-  min_result_words: 40
+  limits_block_words: 40
   # Characters of a paper's limitations section given to the check (beyond the key sections).
   limitations_max_chars: 3000
 

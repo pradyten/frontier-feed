@@ -379,7 +379,7 @@ card
   why_picked          {kind: "expert" | "day0_judge" | "proven" | "classic", reason: "Editors' Suggestion"}
   evidence            {level: "preprint" | "peer-reviewed", criticism: null | "caveat" | "contested" | "disputed"}
   claims_note         null | short text from #38 when claims outrun the evidence (also shipped,
-                      cited, as a result-slide sentence with role "claims_note")
+                      cited, in the result slide's limits block with role "claims_note")
   claims?             {verdict: "supported" | "overstated" | "unclear", downgrade: bool,
                        limitations_stated, limitations_shown}   (#38; optional, every card after #38)
   abstract_only       bool   (labelled on the card; ranking penalty)
@@ -392,9 +392,10 @@ card
     order             exactly hook, idea, how, result, doors
     hook only:        headline sentences[≥1], line sentences[≥1]
     idea, how, result: sentences[≥1]
+    result only:      limits?: sentences[≥1]   (#38's limits block, own word cap)
     doors only:       connects[], questions[], source {text, url, expert_coverage[{outlet, url}]}
   sentence            {text, citations[≥1], support: "supported" | "partial", inherited?: bool,
-                       role?: "claims_note" | "limitation"   (added by #38, result slide only)}
+                       role?: "claims_note" | "limitation"   (#38, limits block only)}
   citation            {doc_kind: "paper" | "metadata" | "commentary" | "background",
                        doc_title, doc_url, start, end, cited_text}
   concepts[]          {id: "wikipedia:<Title>" | "slug:<name>", name,
@@ -1127,11 +1128,14 @@ plus a note when claims outrun evidence), required before cards reach the phone.
   document (`claims.extend_docs`).
 - **Verdict** = the worst located claim's score against `claims.overstated_at` / `claims.drop_at`;
   unclear when nothing could be scored or the key sections have no results (no call then).
-- **The limits slide:** the note first, then the stated limitations the card lacks, most important
-  first, within `claims.added_words_max` (field `LIMITS`, shown after the result sentences). Run after
-  the span check and the uncited rule; then the checker model span-checks each added sentence
-  (`claims.span_request` in the night, `span_check_added` sync); a failing one is deleted. The trim
-  uses `claims.result_caps`, so the writer's text makes room and the slide still fits.
+- **The limits block (owner's decision on #38, 2026-12-16):** its own block on the limits slide,
+  below the writer's result text, with its own word cap (`claims.limits_block_words`, ~40). The
+  note comes first, then the stated limitations the card lacks, most important first, while they
+  fit (field `LIMITS`; in the bundle the result slide's `limits` list). The writer's result text
+  keeps its full cap and is never trimmed to make room: the trim only reads the RESULT field, and
+  `check_bundle` checks the block against its own cap, separately from the result. Run after the
+  span check and the uncited rule; then the checker model span-checks each added sentence
+  (`claims.span_request` in the night, `span_check_added` sync); a failing one is deleted.
 - **Decision:** clearly overstated → drop; overstated → downgrade (note + `claims_note` +
   `claims.downgrade_penalty` off the prior score), or drop when the note didn't survive
   (`claims.on_note_failure`); supported or unclear → keep.

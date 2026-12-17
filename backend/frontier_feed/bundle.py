@@ -163,7 +163,9 @@ def build_card(*, parsed: dict, kinds: list[str], doc_urls: list[str | None], pa
     slides = [{"kind": "hook", "headline": _sentences(parsed, "HEADLINE", kinds, doc_urls),
                "line": _sentences(parsed, "LINE", kinds, doc_urls)}]
     slides += [{"kind": k, "sentences": _sentences(parsed, f, kinds, doc_urls)} for k, f in SLIDE_FIELDS.items()]
-    slides[3]["sentences"] += _sentences(parsed, LIMITS_FIELD, kinds, doc_urls)   # the limits slide (#38)
+    limits = _sentences(parsed, LIMITS_FIELD, kinds, doc_urls)     # the limits block (#38), own cap
+    if limits:
+        slides[3]["limits"] = limits
     prior = float(pick.get("prior_score") or 0.0)
     if claims:
         claims_note = claims["note"]
@@ -215,11 +217,16 @@ def _describe(e) -> str:
     return f"{where}: fails {e.validator} {json.dumps(e.validator_value, default=str)[:80]}"
 
 
-def check_bundle(bundle: dict, caps: dict[str, int], tolerance: float) -> list[str]:
+def check_bundle(bundle: dict, caps: dict[str, int], tolerance: float, limits_cap: int | None = None) -> list[str]:
     """Everything wrong with a bundle; [] when it's fine to publish.
 
     caps / tolerance: `cards.word_caps` and `cards.cap_tolerance` from config. A slide may run to
-    floor(cap × (1 + tolerance)) words, the same limit the trim uses."""
+    floor(cap × (1 + tolerance)) words, the same limit the trim uses.
+    limits_cap: the limits block's own cap (`claims.limits_block_words`, #38; config when None).
+    The block is filled to fit, so it gets no tolerance, and it never counts against the result."""
+    if limits_cap is None:
+        from .config import load
+        limits_cap = load()["claims"]["limits_block_words"]
     errors = [_describe(e) for e in
               sorted(_validator().iter_errors(bundle), key=lambda e: list(map(str, e.absolute_path)))]
     if errors:                                          # the checks below assume the schema's shape
@@ -236,10 +243,15 @@ def check_bundle(bundle: dict, caps: dict[str, int], tolerance: float) -> list[s
             if k in caps and w > _limit(caps[k], tolerance):
                 errors.append(f"{where}: {k} has {w} words, over {_limit(caps[k], tolerance)} "
                               f"(cap {caps[k]} + {tolerance:.0%})")
+        if any("limits" in sl for sl in card["slides"][1:3]):
+            errors.append(f"{where}: a limits block is only allowed on the result slide")
+        lw = len(" ".join(s["text"] for s in card["slides"][3].get("limits", [])).split())
+        if lw > limits_cap:
+            errors.append(f"{where}: limits block has {lw} words, over its cap {limits_cap}")
         if card["expires"] <= card["created"]:
             errors.append(f"{where}: expires is not after created")
         for slide in card["slides"][:4]:
-            for part in ("headline", "line", "sentences"):
+            for part in ("headline", "line", "sentences", "limits"):
                 for s in slide.get(part, []):
                     for c in s["citations"]:
                         if c["end"] <= c["start"]:

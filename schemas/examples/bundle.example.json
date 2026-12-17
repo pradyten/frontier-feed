@@ -381,7 +381,9 @@
                 }
               ],
               "support": "partial"
-            },
+            }
+          ],
+          "limits": [
             {
               "text": "The paper says the layer helps any qubit, but it was tested on one device.",
               "citations": [

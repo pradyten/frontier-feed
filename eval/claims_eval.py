@@ -243,7 +243,7 @@ def model_summary(rows: list[dict], model: str) -> tuple[list[str], dict]:
         f"| Stated limitations on the card, before → after (all {stated}) | "
         f"{pct(sum(d(r)['limitations_on_card'] for r in done), stated)} → {pct(sum(d(r)['limitations_shown'] for r in done), stated)} |",
         f"| Top {k} stated limitations shown after | {pct(top_shown, top)} |",
-        f"| Limitations left out for lack of room | {st['claims_limitation_no_room']} |",
+        f"| Limitations left out for lack of room in the limits block | {st['claims_limitation_no_room']} |",
         f"| Cost of the check (Batch API) | ${usd:.3f} for {calls} papers"
         + (f", ${usd / calls:.4f} a paper |" if calls else " |"),
         "",
