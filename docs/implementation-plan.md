@@ -161,6 +161,12 @@ logging helper refuses free text from card, profile or gesture objects (tested).
   are looked up (arXiv, OpenAlex by DOI) and grouped like the firehose. Then they go through the
   same screen and junk filter. A paper already judged on an earlier night isn't sent again; its
   new signals go to `nights/<night>/signals.json` for the watch list.
+  - `nature_archive` sources (#74): the listing URL carries a `{year}` placeholder, filled from
+    the night's window; a window that crosses New Year reads both years' listings. No year is
+    written in config.
+  - An item never counts its own id as a paper ref (`extract_refs` drops the page's own DOI or
+    arXiv id; the Crossref path drops the item's own DOI). Matters for Nature Medicine and Nature
+    Machine Intelligence N&V pages, whose own DOIs look like article DOIs (s41591, s42256).
 - `watchlist.py`, a stage after triage:
   - Every survivor joins the list for its group's window (`watchlist.default_window_days`,
     120 until S5).

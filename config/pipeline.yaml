@@ -136,18 +136,18 @@ sources:
   - {name: aps_physics, tier: 1, kind: rss, url: "https://feeds.aps.org/rss/recent/physics.xml",
      links_via: crossref_refs, max_refs: 10}
   - {name: nature_news_views, tier: 1, kind: nature_archive,
-     url: "https://www.nature.com/nature/articles?type=news-and-views&year=2026",
+     url: "https://www.nature.com/nature/articles?type=news-and-views&year={year}",
      exclude: ["d41586"], max_refs: 3}
   - {name: nature_research_highlights, tier: 1, kind: nature_archive,
-     url: "https://www.nature.com/nature/articles?type=research-highlight&year=2026",
+     url: "https://www.nature.com/nature/articles?type=research-highlight&year={year}",
      exclude: ["d41586"], max_refs: 3}
   # AI in pharma and health (#51, owner decision 2026-12-16): the only health-AI commentary found
   # with a companion-paper link. Estimated ~1 in-scope paper a week together; NMI also feeds AI/ML.
   - {name: nm_news_views, tier: 1, kind: nature_archive,
-     url: "https://www.nature.com/nm/articles?type=news-and-views&year=2026",
+     url: "https://www.nature.com/nm/articles?type=news-and-views&year={year}",
      exclude: ["d41586"], max_refs: 3}
   - {name: natmachintell_news_views, tier: 1, kind: nature_archive,
-     url: "https://www.nature.com/natmachintell/articles?type=news-and-views&year=2026",
+     url: "https://www.nature.com/natmachintell/articles?type=news-and-views&year={year}",
      exclude: ["d41586"], max_refs: 3}
   - {name: aas_nova, tier: 1, kind: rss, url: "https://aasnova.org/feed/", max_pages: 3,
      exclude: ["aasnova\\.org"]}
