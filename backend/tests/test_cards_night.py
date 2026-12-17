@@ -213,7 +213,7 @@ def world(monkeypatch):
     monkeypatch.setattr(night, "anthropic_client", lambda: night.BatchOnlyClient(NS(messages=NoCreate(batches))))
     from test_real_night import FakeRefresher
     monkeypatch.setattr(watchlist, "default_refresher", FakeRefresher)
-    fetch = {"fn": lambda http, meta, stats, give_up_at=None, limits=None: text_for(meta)}
+    fetch = {"fn": lambda http, meta, stats, give_up_at=None, limits=None, clock=None: text_for(meta)}
     monkeypatch.setattr(fulltext, "fetch", lambda *a, **k: fetch["fn"](*a, **k))
     monkeypatch.setattr(stage, "_details", lambda http, meta: {"authors": ["A. Author", "B. Author"], "abstract": "",
                                                                 "title": "", "journal": "", "pmcid": None,
@@ -329,7 +329,7 @@ def test_batches_resume_across_runs(world):
 
 
 def test_a_failed_extraction_is_skipped_not_fatal(world):
-    def fetch(http, meta, stats, give_up_at=None, limits=None):
+    def fetch(http, meta, stats, give_up_at=None, limits=None, clock=None):
         if meta["arxiv_id"].endswith("2"):
             stats["extract_error:html:HttpError:404@arxiv.org"] += 1
             return None
@@ -886,3 +886,128 @@ def test_pypdf_work_is_bounded_by_pages_and_time(monkeypatch):
     calls.clear()
     pdf.pdf_bytes_text(buf.getvalue(), give_up_at=10.0, clock=clock)
     assert calls["p"] < 15
+
+
+# ---- re-review follow-ups (#81) ------------------------------------------------------------
+def test_a_streamed_body_without_a_length_stops_at_the_cap_and_at_give_up_at():
+    import httpx
+    from frontier_feed.http import Http, HttpError
+    sent = Counter()
+
+    def chunks():
+        for _ in range(1000):                                  # ~1 GB if nobody stops it
+            sent["chunks"] += 1
+            yield b"0" * 1_000_000
+    t = httpx.MockTransport(lambda req: httpx.Response(200, content=chunks()))
+    with pytest.raises(HttpError) as e:
+        Http(transport=t).get("https://example.org/p.pdf", expect_bytes=True, max_bytes=3_000_000)
+    assert e.value.kind == "too_large" and sent["chunks"] <= 4
+    clock = {"t": 0.0}
+
+    def tick():
+        clock["t"] += 1.0                                      # each check "takes" a second
+        return clock["t"]
+    sent.clear()
+    t2 = httpx.MockTransport(lambda req: httpx.Response(200, content=chunks()))
+    with pytest.raises(HttpError) as e:
+        Http(transport=t2, clock=tick).get("https://example.org/p.pdf", expect_bytes=True, give_up_at=5.0)
+    assert e.value.kind == "timeout" and sent["chunks"] < 10
+
+
+def test_fetch_passes_the_download_limits_through():
+    seen = {}
+
+    class Rec(FakeHttp):
+        def get(self, url, expect_bytes=False, give_up_at=None, max_bytes=None, **kw):
+            seen[url.rsplit("/", 2)[-2]] = max_bytes
+            return super().get(url, expect_bytes=expect_bytes, give_up_at=give_up_at)
+    lim = {"pdf_max_bytes": 111, "source_max_bytes": 222, "xml_max_bytes": 333, "pdf_max_pages": 5}
+    REAL_FETCH(Rec({}), {"arxiv_id": "2612.00001", "pmcid": "PMC1", "abstract": "a"}, Counter(), limits=lim)
+    assert seen["e-print"] == 222 and seen["pdf"] == 111 and seen["PMC1"] == 333
+
+
+def test_picks_the_pacer_did_not_start_still_alert(world):
+    world.cfg["budget"]["cost_per_kept_card_usd"] = 100.0     # the pacer affords 0 cards
+    assert run(world, "submit", 0) == 0
+    assert run(world, "collect", 1) == 0
+    cs = cards_stage(world)["counts"]
+    assert cs["pacer"]["cards"] == 0 and cs["papers"] == 0 and cs["picks_tonight"] == 3
+    assert world.opened == [f"Night published no cards ({NIGHT})"]
+    st = world.s.get_json("cards", "status.json")[0]
+    assert not st["last_night"]["no_picks"]
+
+
+def test_publish_keeps_a_young_claim_whose_batch_isnt_found_yet(world):
+    assert run(world, "submit", 0) == 0
+    world.batches.hold = 10**6
+    assert run(world, "collect", 1) == 0
+    bid = _lose_the_batch_id(world)
+    world.batches.listed = False                               # the API doesn't list it (yet)
+    assert run(world, "collect", 11) == 0                      # deadline, claim only seconds old
+    pub = next(st for st in night_file(world)["stages"] if st["name"] == "publish")["counts"]
+    assert pub["round_claim_pending"] == 1 and "round_never_sent" not in pub
+    orphan = world.s.get_json("job", "cards/carry.json")[0]["orphans"][0]
+    assert orphan["batch"] is None
+    # next night it is listed: adopted, cancelled, its spend booked; the papers then resume
+    world.batches.listed, world.batches.hold = True, 0
+    world.ingest["papers"] = []
+    assert run(world, "submit", 24) == 0
+    assert run(world, "collect", 25) == 0
+    assert bid in world.batches.cancelled
+    led = world.s.get_json("job", "ledger/2026-12.json")[0]
+    assert f"{NIGHT}:cards:{bid}" in led["spend_items"] and len(review_bundle(world, "2026-12-09")["cards"]) == 3
+
+
+def test_an_old_claim_with_no_batch_is_never_sent(world):
+    assert run(world, "submit", 0) == 0
+    world.batches.hold = 10**6
+    assert run(world, "collect", 1) == 0
+    _lose_the_batch_id(world)
+    st = state(world)
+    st["round"]["claimed_at"] = "2026-12-08T03:00:00+00:00"   # long ago
+    world.s.put_json("job", f"nights/{NIGHT}/cards.json", st)
+    world.batches.listed = False
+    assert run(world, "collect", 11) == 0
+    pub = next(x for x in night_file(world)["stages"] if x["name"] == "publish")["counts"]
+    assert pub["round_never_sent"] == 1 and world.s.get_json("job", "cards/carry.json")[0]["orphans"] == []
+
+
+@pytest.mark.parametrize("age,resumed", [(2, True), (3, False)])
+def test_carry_expiry_boundary(world, age, resumed):
+    _to_deadline(world)
+    world.batches.hold = 0
+    carry = world.s.get_json("job", "cards/carry.json")[0]
+    since = (date(2026, 12, 9) - timedelta(days=age)).isoformat()
+    for c in carry["papers"].values():
+        c["since"] = since
+    carry["orphans"] = []
+    world.s.put_json("job", "cards/carry.json", carry)
+    world.ingest["papers"] = []
+    assert run(world, "submit", 24) == 0
+    assert run(world, "collect", 25) == 0
+    cs = cards_stage(world, "2026-12-09")["counts"]
+    assert (cs.get("carried_resumed", 0) == 3) is resumed and (cs.get("carried_expired", 0) == 3) is not resumed
+
+
+@pytest.mark.parametrize("age,taken", [(6, True), (7, False)])
+def test_waiting_pick_expiry_boundary(world, age, taken):
+    world.ingest["papers"] = []
+    since = (date(2026, 12, 8) - timedelta(days=age)).isoformat()
+    world.s.put_json("job", "cards/carry.json", {"papers": {}, "orphans": [], "waiting": {
+        "arxiv:2612.00009": {"pick": {"key": "arxiv:2612.00009", "group": "ai_ml", "lane": "fresh"}, "since": since}}})
+    assert run(world, "submit", 0) == 0
+    assert run(world, "collect", 1) == 0
+    cs = cards_stage(world)["counts"]
+    assert (cs["picks_started"] == 1) is taken and (cs.get("waiting_expired", 0) == 1) is not taken
+
+
+def test_an_orphan_claim_is_kept_while_young_and_dropped_once_old(world):
+    world.batches.listed = False
+    cards = stage.Cards(world.s, world.cfg, client_factory=lambda: NS(messages=NS(batches=world.batches)))
+    young = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    carry = {"papers": {}, "waiting": {}, "orphans": [
+        {"night": NIGHT, "batch": None, "requests": {}, "claimed_at": young, "size": 3},
+        {"night": NIGHT, "batch": None, "requests": {}, "claimed_at": "2026-12-08T03:00:00+00:00", "size": 3}]}
+    c = Counter()
+    cards._orphans(carry, c)
+    assert [o["claimed_at"] for o in carry["orphans"]] == [young] and c["round_never_sent"] == 1

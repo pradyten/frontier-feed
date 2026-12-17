@@ -107,8 +107,9 @@ def redact(url: str, params: dict | None = None) -> str:
 class Http:
     def __init__(self, cache_dir: Path | None = None, min_interval: dict[str, float] | None = None,
                  timeout: float = 60.0, max_retries: int = 5, offline: bool = False,
-                 policies: dict[str, RetryPolicy] | None = None, transport=None, sleep=None):
+                 policies: dict[str, RetryPolicy] | None = None, transport=None, sleep=None, clock=None):
         self.cache_dir = cache_dir
+        self.clock = clock or time.monotonic         # the clock `give_up_at` is measured on
         self.min_interval = min_interval or {}
         self.max_retries = max_retries
         self.default_policy = RetryPolicy(max_retries=max_retries)
@@ -166,7 +167,7 @@ class Http:
                                            if k.lower() not in SECRET_HEADERS}
                 if r.status_code < 400:
                     if expect_bytes:
-                        return self._read_capped(r, host, url, max_bytes, give_up_at)
+                        return self._read_capped(r, host, url, max_bytes, give_up_at, self.clock)
                     body = r.json() if expect_json else r.text
                     if cpath:
                         cpath.parent.mkdir(parents=True, exist_ok=True)
@@ -183,7 +184,7 @@ class Http:
                     wait = max(wait, min(ra, pol.retry_after_max_s))
             if attempt >= pol.max_retries:
                 break
-            if give_up_at is not None and time.monotonic() + wait > give_up_at:
+            if give_up_at is not None and self.clock() + wait > give_up_at:
                 log.info("giving up on %s after %s: the run's time budget is spent", host, status or kind)
                 break
             log.info("retry %s after %s (%.0fs)", host, status or kind, wait)
@@ -193,7 +194,8 @@ class Http:
         raise HttpError(f"{err}: {where(url)}", status=status, host=host, kind=kind)
 
     @staticmethod
-    def _read_capped(r, host: str, url: str, max_bytes: int | None, give_up_at: float | None) -> bytes:
+    def _read_capped(r, host: str, url: str, max_bytes: int | None, give_up_at: float | None,
+                     clock=time.monotonic) -> bytes:
         try:
             declared = r.headers.get("content-length")
             if max_bytes and declared and declared.isdigit() and int(declared) > max_bytes:
@@ -203,7 +205,7 @@ class Http:
                 out += chunk
                 if max_bytes and len(out) > max_bytes:
                     raise HttpError(f"too large: {where(url)}", host=host, kind="too_large")
-                if give_up_at is not None and time.monotonic() > give_up_at:
+                if give_up_at is not None and clock() > give_up_at:
                     raise HttpError(f"timeout: {where(url)}", host=host, kind="timeout")
             return bytes(out)
         except httpx.HTTPError as e:

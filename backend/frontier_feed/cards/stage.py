@@ -152,7 +152,7 @@ class Cards:
 
     def _http(self):
         from ..http import Http
-        return Http(min_interval={k: float(v) for k, v in self.cn["min_interval_s"].items()})
+        return Http(min_interval={k: float(v) for k, v in self.cn["min_interval_s"].items()}, clock=self.mono)
 
     def budget_left(self) -> float:
         return self.t0 + 60 * float(self.cn["run_budget_minutes"]) - self.mono()
@@ -274,6 +274,18 @@ class Cards:
         in the carried papers."""
         keep = []
         for o in carry.get("orphans") or []:
+            if o["batch"] is None:                   # a claim that was young at publish (finalize)
+                from ..night import CLAIM_GRACE, find_batch
+                since = parse_iso(o["claimed_at"])
+                o["batch"] = find_batch(self.client(), since, o["size"])
+                if o["batch"] is None:
+                    if self.clock() - since >= CLAIM_GRACE:
+                        counts["round_never_sent"] += 1      # nothing was sent: nothing to wait for
+                    else:
+                        keep.append(o)
+                    continue
+                self.client().messages.batches.cancel(o["batch"])   # its night is closed
+                counts["orphan_adopted"] += 1
             try:
                 b = self.client().messages.batches.retrieve(o["batch"])
             except Exception as e:                   # noqa: BLE001 - try again next night
@@ -298,8 +310,8 @@ class Cards:
         """Advance as far as this run's time budget allows. (batch id to wait for, done)."""
         n = night["night"]
         ctx = self.ctx(n)
-        self._profile_check(n, st)
         try:
+            self._profile_check(n, st)
             while True:
                 r = st["round"]
                 if r and not r["processed"]:
@@ -458,8 +470,8 @@ class Cards:
                     meta["journal_ref"] = d["journal"]
                 if not meta["url"] and meta["openalex_id"]:
                     meta["url"] = f"https://openalex.org/{meta['openalex_id']}"
-            text = self.fetch_fn(http, meta, counts, give_up_at=time.monotonic() + max(60.0, self.budget_left()),
-                                 limits=self.cn["fetch_limits"])
+            text = self.fetch_fn(http, meta, counts, give_up_at=self.mono() + max(60.0, self.budget_left()),
+                                 limits=self.cn["fetch_limits"], clock=self.mono)
             if text is None or not meta["title"] or not meta["url"]:
                 p.update(status=pipeline.SKIPPED, reason="extract_failed")
                 counts["skipped:extract_failed"] += 1
@@ -535,8 +547,16 @@ def finalize(stage_obj: Cards, night: dict, now: datetime) -> tuple[list[dict], 
     if r and not r["processed"]:
         if r["batch"] is None:                   # claimed; a run may have sent it and died before saving
             from ..night import find_batch
-            r["batch"] = find_batch(stage_obj.client(), parse_iso(r["claimed_at"]), r["size"])
-            if r["batch"] is None:
+            from ..night import CLAIM_GRACE
+            since = parse_iso(r["claimed_at"])
+            r["batch"] = find_batch(stage_obj.client(), since, r["size"])
+            if r["batch"] is None and stage_obj.clock() - since < CLAIM_GRACE:
+                # a young claim: a run may still be sending it. Keep it as an orphan; the next
+                # night adopts it by size and time (or finds nothing) before resuming its papers
+                carry.setdefault("orphans", []).append({"night": n, "batch": None, "requests": r["requests"],
+                                                        "claimed_at": r["claimed_at"], "size": r["size"]})
+                counts["round_claim_pending"] += 1
+            elif r["batch"] is None:
                 counts["round_never_sent"] += 1
         if r["batch"]:
             b = stage_obj.client().messages.batches.retrieve(r["batch"])

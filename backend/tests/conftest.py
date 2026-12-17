@@ -32,5 +32,5 @@ def no_card_network(monkeypatch, tmp_path_factory):
     (root / "config" / "reader_profile.example.yaml").write_text(
         (config.ROOT / "config" / "reader_profile.example.yaml").read_text(encoding="utf-8"), encoding="utf-8")
     monkeypatch.setattr(stage, "ROOT", root)
-    monkeypatch.setattr(fulltext, "fetch", lambda http, paper, stats, give_up_at=None, limits=None: None)
+    monkeypatch.setattr(fulltext, "fetch", lambda http, paper, stats, give_up_at=None, limits=None, clock=None: None)
     monkeypatch.setattr(stage, "_details", lambda http, meta: None)

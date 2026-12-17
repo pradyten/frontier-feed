@@ -208,7 +208,12 @@ logging helper refuses free text from card, profile or gesture objects (tested).
   - **Carried papers:** they wait while their cancelled batch is still running, and a carried
     paper already carded is dropped.
   - **Carded:** papers are marked carded only after the bundle is written (`mark_published`).
-  - **No picks:** a night with nothing to write gets a status note, not an alert.
+  - **No picks:** a night with nothing to write (no pick tonight, none waiting, nothing carried)
+    gets a status note, not an alert. Picks the pacer didn't start still alert.
+  - **Claims at publish:** a claimed round with no id that the API doesn't list yet, and that is
+    younger than `CLAIM_GRACE`, is kept as an orphan. The next night adopts and cancels it, or
+    drops it once old.
+  - **pypdf floor:** `>=7.4.1`. The advisories to 10 Nov 2026 are fixed by 7.0.1.
 - **Publish** (`finalize`, from the final stage, also at the deadline):
   1. reads an ended round; a running round is cancelled, and its spend and answers are collected
      the next night;

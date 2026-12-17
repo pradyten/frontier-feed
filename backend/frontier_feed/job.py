@@ -229,9 +229,11 @@ def night_outcome(night: dict) -> dict:
     counts = (cards_stage(night) or {}).get("counts") or {}
     return {"night": night["night"], "close_reason": night.get("close_reason"),
             "cards": (night.get("published") or {}).get("cards", 0), "cards_ran": cards_ran(night),
-            # nothing to write: no pick tonight and nothing carried (#57). Common until S5 turns on
+            # nothing to write: no pick tonight and nothing carried or started (#57). A night with
+            # picks the pacer didn't start (0 cards planned) still alerts. Common until S5 turns on
             # the day-0 judge and proven picks; a status note, not an alert.
-            "no_picks": cards_ran(night) and "papers" in counts and int(counts["papers"] or 0) == 0,
+            "no_picks": cards_ran(night) and "papers" in counts and int(counts["papers"] or 0) == 0
+            and int(counts.get("picks_tonight") or 0) == 0 and int(counts.get("picks_waiting") or 0) == 0,
             "failures_by_stage": {st["name"]: st.get("last_error") or st["status"] for st in night["stages"]
                                   if st["status"] == "failed" or st.get("failures")},
             "cap_limited": bool(pacer.get("cap_limited")),
