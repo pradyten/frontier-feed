@@ -511,6 +511,30 @@ Kotlin, Jetpack Compose, Room, WorkManager, Coil, kotlinx.serialization (`requir
 | `:core:concepts` | Pure Kotlin: concept state machine (new → learning → familiar, resets, decay) |
 | `:ui` | Theme (design.md), the generic slide renderer, feed, Explore, Saved |
 
+**As built in #58 (first PR).** Code-level choices; the first two bullets depart from the table above:
+- The R2 client is its own pure-JVM module, `:core:r2` (a SigV4 signer on OkHttp, tested against
+  signatures botocore produces via `scripts/sigv4_vectors.py`), not part of `:core:data`.
+- Modules are added when their issue starts (`:ui` and `:core:ranking` in #59), never as empty
+  shells.
+- `:core:model` is pure JVM too: card and bundle types, `CardValidator` and the set-up code
+  parser. A JVM test validates `schemas/examples/` against `schemas/card.schema.json` and checks
+  that every required key and enum in the schema exists in the Kotlin types (drift test).
+- Credentials: an AES-256-GCM key in the Android Keystore encrypts one small file; no
+  `security-crypto` (deprecated). A lost or broken key means "re-scan", never a crash.
+- DI is manual (`AppContainer` plus a `WorkerFactory`), no Hilt.
+- Toolchain (verified against Google Maven, Maven Central and services.gradle.org on
+  2026-12-17): AGP 9.5.3 with built-in Kotlin, KGP 2.4.21, KSP 2.3.16, Compose BOM 2026.12.00
+  (needs compileSdk 37.1), Room 2.8.5, WorkManager 2.12.0, OkHttp 5.5.1, JDK 17. Pinned in
+  `android/gradle/libs.versions.toml`.
+- SDK levels: **minSdk 35** (one current phone, plan review on #58), targetSdk 36,
+  compileSdk 37.1.
+- Room 2.x, not 3.x: Room 3 targets Kotlin Multiplatform and drops SupportSQLite, which this
+  one-platform app doesn't need. Moving later is mostly an import change.
+- The set-up code (QR or pasted) is compact JSON with a version field, the account ID, a
+  `[bucket, key id, secret]` triple per bucket and an expiry date. Bucket names travel in the
+  code, so the same app points at the dev buckets (`ff-cards-dev`, `ff-sync-dev`) or the real
+  ones. If the R2 token form has no hard expiry, the date is a rotation reminder.
+
 **Room schema (M1, grows in M2):**
 
 | Table | Columns |

@@ -51,8 +51,10 @@ class CredentialStore(private val file: File, private val keys: KeyProvider) {
 
     fun load(): State {
         if (!file.exists()) return State.None
-        val key = keys.get() ?: return lose()
         return try {
+            // Inside the try: the Keystore can throw (e.g. UnrecoverableKeyException) after an
+            // OS or vendor change, and that must mean "re-scan", not a crash.
+            val key = keys.get() ?: return lose()
             val blob = file.readBytes()
             require(blob.size > 2 && blob[0] == FORMAT) { "unknown format" }
             val ivLen = blob[1].toInt()
@@ -104,7 +106,7 @@ class CredentialStore(private val file: File, private val keys: KeyProvider) {
 
     private fun lose(): State {
         file.delete()
-        keys.delete()
+        runCatching { keys.delete() }   // a broken Keystore must not turn "re-scan" into a crash
         return State.Lost
     }
 

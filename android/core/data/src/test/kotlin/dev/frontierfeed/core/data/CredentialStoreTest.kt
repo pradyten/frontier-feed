@@ -102,6 +102,17 @@ class CredentialStoreTest {
         assertEquals(CredentialStore.State.Lost, store().load())
     }
 
+    @Test fun keystoreErrorMeansRescan() {
+        store().save(payload)
+        val failing = object : KeyProvider {
+            override fun get(): SecretKey? = throw java.security.UnrecoverableKeyException("gone")
+            override fun getOrCreate(): SecretKey = throw java.security.UnrecoverableKeyException("gone")
+            override fun delete() {}
+        }
+        assertEquals(CredentialStore.State.Lost, CredentialStore(file, failing).load())
+        assertFalse(file.exists())
+    }
+
     @Test fun clearRemovesFileAndKey() {
         store().save(payload)
         store().clear()
