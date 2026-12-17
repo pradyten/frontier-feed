@@ -12,7 +12,8 @@
 // Logs carry workflow file names and HTTP status codes only.
 
 const API = "https://api.github.com";
-const RETRY_DELAYS_MS = [5_000, 30_000]; // 3 attempts; only network errors and 5xx/429 retry
+const RETRY_DELAYS_MS = [5_000, 30_000]; // 3 attempts; only network errors, timeouts and 5xx/429 retry
+const TIMEOUT_MS = 20_000; // per attempt; a timed-out attempt counts as a network error
 
 export class DispatchError extends Error {}
 
@@ -53,8 +54,11 @@ export function workflowsFor(cron, cfg) {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-/** POST one workflow_dispatch. Resolves on 204; throws DispatchError otherwise (after retries). */
-export async function dispatch(file, cron, cfg, { fetchFn = fetch, delays = RETRY_DELAYS_MS, log = console.log } = {}) {
+/** POST one workflow_dispatch. Resolves on any 2xx (GitHub answers 204); throws DispatchError otherwise (after retries). */
+export async function dispatch(
+  file, cron, cfg,
+  { fetchFn = fetch, delays = RETRY_DELAYS_MS, timeoutMs = TIMEOUT_MS, log = console.log } = {},
+) {
   const url = `${API}/repos/${cfg.repo}/actions/workflows/${encodeURIComponent(file)}/dispatches`;
   const init = {
     method: "POST",
@@ -72,16 +76,21 @@ export async function dispatch(file, cron, cfg, { fetchFn = fetch, delays = RETR
   for (let attempt = 0; attempt <= delays.length; attempt++) {
     if (attempt > 0) await sleep(delays[attempt - 1]);
     let status;
+    // AbortController + setTimeout: both documented Workers APIs (Web standards page).
+    const ac = new AbortController();
+    const timer = setTimeout(() => ac.abort(Object.assign(new Error("timed out"), { name: "TimeoutError" })), timeoutMs);
     try {
-      const res = await fetchFn(url, init);
+      const res = await fetchFn(url, { ...init, signal: ac.signal });
       status = res.status;
     } catch (e) {
       last = `network error (${e?.name || "Error"})`;
       log(`dispatch ${file}: ${last}, attempt ${attempt + 1}`);
       continue;
+    } finally {
+      clearTimeout(timer);
     }
     log(`dispatch ${file}: HTTP ${status}, attempt ${attempt + 1}`);
-    if (status === 204) return;
+    if (status >= 200 && status < 300) return;
     last = `HTTP ${status}`;
     if (status < 500 && status !== 429) break; // 401/403/404/422: retrying won't help
   }
@@ -98,12 +107,13 @@ export async function run(cron, env, opts = {}) {
 
 export default {
   // A rejected waitUntil promise marks the invocation as failed in the Worker's Cron Events.
-  async scheduled(controller, env, ctx) {
-    ctx.waitUntil(
-      run(controller.cron, env).catch((e) => {
-        console.error(`scheduler failed: ${e.message}`);
-        throw e;
-      }),
-    );
+  // The handler also awaits the work, so the invocation stays alive through every retry.
+  async scheduled(controller, env, ctx, opts = {}) {
+    const p = run(controller.cron, env, opts).catch((e) => {
+      console.error(`scheduler failed: ${e.message}`);
+      throw e;
+    });
+    ctx.waitUntil(p);
+    await p.catch(() => {});
   },
 };

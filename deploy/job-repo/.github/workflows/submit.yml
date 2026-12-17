@@ -7,6 +7,14 @@ on:
   # schedule:
   #   - cron: "<minute> <hour> * * *"     # plain UTC only (no timezone key; #55)
   workflow_dispatch:
+    inputs:
+      schedule:
+        # Sent by the scheduler Worker (scheduler/README.md): the cron that fired, for the
+        # late-start check. Leave empty when starting a run by hand.
+        description: "Cron that fired (set by the scheduler; leave empty)"
+        required: false
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -61,7 +69,7 @@ jobs:
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           R2_CHECKSUMS: ${{ vars.R2_CHECKSUMS }}   # optional repo variable: "when_required" if R2 rejects checksums
-          FF_SCHEDULE: ${{ github.event.schedule }}   # the cron that fired (empty on manual runs): late-start check
+          FF_SCHEDULE: ${{ github.event.schedule || inputs.schedule }}   # the cron that fired (GitHub cron or the scheduler Worker; empty on manual runs): late-start check
           # real nights only (#54); dry runs don't read them, and they may be unset until then
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           OPENALEX_API_KEY: ${{ secrets.OPENALEX_API_KEY }}

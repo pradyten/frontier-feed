@@ -72,8 +72,25 @@ test("dispatch: 4xx fails at once; persistent 5xx fails after retries", async ()
   const f500 = fakeFetch([500]);
   await assert.rejects(dispatch("x.yml", "c", readConfig(ENV), { fetchFn: f500, delays: [0, 0], log: quiet }), /HTTP 500/);
   assert.equal(f500.calls.length, 3);
-  // 200 is not success here: without return_run_details GitHub answers 204
-  await assert.rejects(dispatch("x.yml", "c", readConfig(ENV), { fetchFn: fakeFetch([200]), delays: [], log: quiet }), /HTTP 200/);
+  // any other 2xx is accepted too (GitHub answers 204, or 200 with return_run_details)
+  await dispatch("x.yml", "c", readConfig(ENV), { fetchFn: fakeFetch([200]), delays: [], log: quiet });
+  await assert.rejects(dispatch("x.yml", "c", readConfig(ENV), { fetchFn: fakeFetch([302]), delays: [], log: quiet }), /HTTP 302/);
+});
+
+test("dispatch: each attempt has a timeout; a timed-out attempt is retried", async () => {
+  let n = 0;
+  const hangThenOk = async (url, init) => {
+    assert.ok(init.signal instanceof AbortSignal);
+    if (++n === 1) {
+      // never answers: only the abort signal ends this attempt
+      return new Promise((_, reject) => init.signal.addEventListener("abort", () => reject(init.signal.reason)));
+    }
+    return { status: 204 };
+  };
+  const lines = [];
+  await dispatch("x.yml", "c", readConfig(ENV), { fetchFn: hangThenOk, delays: [0], timeoutMs: 20, log: (l) => lines.push(l) });
+  assert.equal(n, 2);
+  assert.match(lines[0], /network error \(TimeoutError\)/);
 });
 
 test("logs carry file names and status codes only, never the token or body", async () => {
@@ -88,11 +105,20 @@ test("run: every mapped workflow is attempted, and one failure fails the run", a
   assert.equal(f.calls.length, 2);
 });
 
+test("scheduled handler awaits every retry before returning, and records success", async () => {
+  const f = fakeFetch([503, 204]);
+  let p;
+  await worker.scheduled({ cron: "0 1 * * *" }, ENV, { waitUntil: (x) => { p = x; } }, { fetchFn: f, delays: [0], log: quiet });
+  assert.equal(f.calls.length, 2); // both attempts happened before scheduled() returned
+  await p; // resolves: success
+});
+
 test("scheduled handler hands a rejecting promise to waitUntil on failure", async () => {
   let p;
   const origError = console.error;
   console.error = quiet;
   try {
+    // returns normally (the failure is recorded through waitUntil, not thrown twice)
     await worker.scheduled({ cron: "0 9 * * *" }, ENV, { waitUntil: (x) => { p = x; } });
     await assert.rejects(p, DispatchError);
   } finally {

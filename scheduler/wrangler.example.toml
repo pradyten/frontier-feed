@@ -10,14 +10,15 @@ preview_urls = false
 
 [triggers]
 # UTC, standard 5-field cron. One line per schedule; the free plan allows 5 per account.
+# PLACEHOLDERS: replace all three with the real UTC crons (and the same strings in JOBS below).
 crons = [
-  "<SUBMIT CRON>",
-  "<COLLECT CRON>",
-  "<WATCHDOG CRON>",
+  "0 0 * * *",   # REPLACE: submit
+  "1 0 * * *",   # REPLACE: collect
+  "2 0 * * *",   # REPLACE: watchdog
 ]
 
 [vars]
 GH_REPO = "<owner>/<private job repo>"
 GH_REF = "main"
 # Each cron above, spelled exactly the same, mapped to the workflow file(s) it starts.
-JOBS = { "<SUBMIT CRON>" = "submit.yml", "<COLLECT CRON>" = "collect.yml", "<WATCHDOG CRON>" = "watchdog.yml" }
+JOBS = { "0 0 * * *" = "submit.yml", "1 0 * * *" = "collect.yml", "2 0 * * *" = "watchdog.yml" }   # REPLACE the crons

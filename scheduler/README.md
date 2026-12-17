@@ -15,8 +15,9 @@ Cloudflare Cron Trigger ──> Worker (src/index.js) ──POST .../actions/wor
   live only in Cloudflare (the dashboard, or a gitignored `wrangler.toml`). Nothing about the
   schedule is committed.
 - **Logs:** workflow file names and HTTP status codes only.
-- **Failures:** anything other than HTTP 204 is a failure. 5xx, 429 and network errors are
-  retried twice (after 5 s and 30 s); 4xx is not retried. A failed dispatch marks the invocation
+- **Failures:** anything other than a 2xx answer (GitHub sends 204) is a failure. 5xx, 429,
+  network errors and attempts that take over 20 s are retried twice (after 5 s and 30 s); 4xx is
+  not retried. A failed dispatch marks the invocation
   as failed in the Worker's **Cron Events**, and the morning watchdog opens an issue if no night
   was published.
 - **Cost: $0 on the Workers Free plan.** The free plan allows 5 Cron Triggers per account,
@@ -33,9 +34,9 @@ Cloudflare Cron Trigger ──> Worker (src/index.js) ──POST .../actions/wor
 | `GH_REF` | variable | branch the workflows run from; default `main` |
 | `JOBS` | variable | JSON: each cron, spelled exactly as in the Cron Triggers, mapped to a workflow file (or a list of files) |
 
-Example `JOBS` (placeholder times):
+Example `JOBS`. These are **placeholder crons; replace every one** with the real UTC times:
 ```json
-{"0 1 * * *": "submit.yml", "0 2-9 * * *": "collect.yml", "0 11 * * *": "watchdog.yml"}
+{"0 0 * * *": "submit.yml", "1 0 * * *": "collect.yml", "2 0 * * *": "watchdog.yml"}
 ```
 Cron Triggers run on **UTC**. Use the same UTC crons the private workflows use today.
 A cron that fires without a `JOBS` entry fails loudly. Check that spelling and spacing match
@@ -43,20 +44,23 @@ exactly.
 
 ## Owner set-up
 
-**Order matters.** Step 0 (the private repo's change) goes in first, or every dispatch fails with
-HTTP 422. That happens because the Worker sends a `schedule` input that the workflows don't
-define yet.
+**Order matters.** Step 0 goes in first. Until it does, GitHub rejects every dispatch with HTTP
+422, because the Worker sends a `schedule` input that the private workflows don't define yet.
 
-### 0. Merge the private repo's workflow change
-The engineer prepares it: it adds a `schedule` input to `workflow_dispatch` and passes it on as
-`FF_SCHEDULE`, so late starts are still measured. Merge it in the private repo.
+### 0. Update the private repo's workflows from the templates
+The templates in `deploy/job-repo/.github/workflows/` (`submit.yml`, `collect.yml`,
+`watchdog.yml`) define the `schedule` input under `workflow_dispatch` and pass it on as
+`FF_SCHEDULE: ${{ github.event.schedule || inputs.schedule }}`, so late starts are still measured.
+**All three need it, the watchdog included**, because the Worker sends the input to every
+workflow it starts. Copy those two changes into the private repo's three workflow files, keeping
+their `schedule:` blocks for now (step 4), and merge.
 
 ### 1. Create the GitHub token
 github.com → profile picture → **Settings → Developer settings → Personal access tokens →
 Fine-grained tokens → Generate new token**.
 - **Token name:** `ff-scheduler`.
-- **Expiration:** 1 year (366 days at most, or a custom date). Put a reminder in your calendar a
-  week before it runs out. When a token expires, the dispatches fail with HTTP 401 and the
+- **Expiration:** pick one, for example 1 year (custom date). Don't choose "no expiration". Put
+  a reminder in your calendar a week before it runs out. When a token expires, the dispatches fail with HTTP 401 and the
   watchdog raises an issue the next morning.
 - **Resource owner:** you.
 - **Repository access:** **Only select repositories** → the private job repo only.
@@ -91,8 +95,8 @@ cd scheduler
 copy wrangler.example.toml wrangler.toml      # Windows; cp on macOS/Linux. Gitignored.
 # edit wrangler.toml: real crons in [triggers] and JOBS, GH_REPO
 npx wrangler login
+npx wrangler secret put GH_TOKEN              # first: paste the token when asked
 npx wrangler deploy
-npx wrangler secret put GH_TOKEN              # paste the token when asked
 ```
 
 New Cron Triggers can take up to 15 minutes to reach Cloudflare's network. Invocations can be
