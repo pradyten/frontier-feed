@@ -721,7 +721,7 @@ candidate to one active group, or drops it if it matches none:
 |---|---|---|
 | AI and ML (⅓ of the main share) | cs.LG, cs.AI, cs.CL, cs.CV, stat.ML, cs.NE, cs.MA, cs.IR | **None** (dropped, product decision on PR #66; `journals: false`). Subfields Artificial Intelligence (1702) and Computer Vision and Pattern Recognition (1707) still assign the group to arXiv papers by their OpenAlex topics and to curated-lane journal papers |
 | Robotics and self-driving (⅓) | cs.RO | Robotics topics (e.g. T10653 Robot Manipulation and Learning, T10586 Robotic Path Planning) and T11099 Autonomous Vehicle Technology |
-| AI in pharma and health (⅓) | q-bio (BM, QM, GN, MN, TO, CB) or physics.med-ph, **together with** an AI category above. Not eess.IV: it's general image processing, so it would pull ordinary vision papers out of AI and ML | Subfields Health Informatics (2718), Radiology (2741), Drug Discovery (3002), Pharmaceutical Science (3003), Pharmacology (3004), Biomedical Engineering (2204), **with** a topic in subfield 1702 or 1707 |
+| AI in pharma and health (⅓) | q-bio (BM, QM, GN, MN, TO, CB) or physics.med-ph, **together with** an AI category above. Not eess.IV: it's general image processing, so it would pull ordinary vision papers out of AI and ML | Subfields Health Informatics (2718), Radiology (2741), Drug Discovery (3002), Pharmaceutical Science (3003), Pharmacology (3004), Biomedical Engineering (2204), **with** a topic in subfield 1702 or 1707; **plus** the reverse (`journal_also.ai_primary`, DECISIONS 2026-12-16): primary subfield 1702 or 1707 **with** a topic in one of those health subfields |
 | Space, astrophysics and cosmology (part of the ~15% slot; scope changed on PR #63) | astro-ph.CO, astro-ph.HE, astro-ph.GA, astro-ph.SR, astro-ph.EP, gr-qc (hep-th only when cross-listed into those) | Subfield Astronomy and Astrophysics (3103); topics T10025 Black Holes and Theoretical Physics, T11090 Dark Matter and Cosmic Phenomena, T10325 Astro and Planetary Science, T10406 Planetary Science and Exploration |
 | Quantum (part of the ~15% slot) | quant-ph | Topics T10682 Quantum Computing Algorithms and Architecture, T10020 Quantum Information and Cryptography |
 
@@ -739,9 +739,15 @@ candidate to one active group, or drops it if it matches none:
   when the curated lane links it. **Side effect for pharma and health:** AI-primary journal
   articles with a secondary health topic (≈ 250 a week, measured 16–22 Nov, the "+250" in the
   table below) used to arrive through the AI-and-ML lane and land in pharma and health; they're no
-  longer fetched. The pharma-and-health lane still fetches health-primary articles with an AI topic.
-  Getting the other ≈ 250 back would be one more filter on that lane (≈ $0.1 a month,
-  estimated); that's a product call, not made here.
+  longer fetched by that lane. **Brought back (DECISIONS 2026-12-16, owner agreed):** one more
+  filter on the pharma-and-health lane, `fields.active.pharma_health.journal_also.ai_primary`:
+  journal articles whose primary subfield is 1702 or 1707 and that have a topic in a health
+  subfield. It can't overlap the main pharma-and-health filter (that one needs a health *primary*
+  subfield), and `assign()` already puts these papers in pharma and health. Cost: ≈ 250 papers a
+  week (measured 16–22 Nov), about a third without an abstract and dropped free, so ≈ 700
+  junk-filter requests a month at ≈ $0.0001, **≈ $0.07–0.11 a month** (estimated), plus ≈ 3
+  OpenAlex list pages a night (≈ $0.01 a month of the free allowance, estimated). The run log's
+  `openalex:pharma_health:ai_primary` count measures it.
 - **"AI or ML is the core contribution"** can't be read from metadata. Metadata makes the paper a
   candidate, and the junk filter checks the rule as a scope check, as it already does for the
   interfaces rule. The group still comes from metadata.
@@ -766,7 +772,7 @@ candidate to one active group, or drops it if it matches none:
 |---|---|---|
 | AI and ML (primary subfield 1702 or 1707) | 2,185 | 2,232 (not fetched since PR #66) |
 | Robotics and self-driving (topics above) | 485 | 206 |
-| AI in pharma and health | 58–83 (health subfield + AI topic, or the reverse) | 279 (+250 the other way round, mostly already counted in AI and ML; not fetched since PR #66) |
+| AI in pharma and health | 58–83 (health subfield + AI topic, or the reverse) | 279 (+250 the other way round, mostly already counted in AI and ML; fetched again by `journal_also.ai_primary` since 2026-12-16) |
 | Quantum (topics above) | 275 | 172 |
 | Space and aerospace (old scope, replaced on PR #63) | 10 | 74 |
 | Space, astrophysics and cosmology (PR #63, measured) | 728 (S4's week, by category) | 697 (OpenAlex count) |
