@@ -142,7 +142,7 @@ class GestureUploaderTest {
 
     @Test fun tooManyRequestsAndTimeoutsRetry() {
         putCodes += 429
-        putCodes += 408
+        putCodes += listOf(408, 408)   // OkHttp itself retries a 408 once before giving it to us
         outbox.add(g(1))
         assertEquals(UploadOutcome.RetryLater("http-429"), uploader().run())
         assertEquals(UploadOutcome.RetryLater("http-408"), uploader().run())
