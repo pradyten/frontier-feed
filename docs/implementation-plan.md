@@ -45,10 +45,10 @@ One Python package, `backend/frontier_feed/`, one module per pipeline stage (`re
 | 6 Day-0 judge | `judge_day0.py` (short-list per group, authors hidden, k judgements, within-group pairwise) | M1, **off** until S5 sets it up; expert picks qualify meanwhile |
 | 7 Watch list | `watchlist.py` (store survivors, nightly refresh from free metadata, proven bar, expiry) | M1: collects from day one; bars from S5 |
 | 8 Prior score | `prior.py` | Built in S4 |
-| 9 Extraction | `cards/extract.py` (+ JATS via Unpaywall / Europe PMC in M1) | Built in S1/V7 |
+| 9 Extraction | `cards/extract.py`, `cards/pdf.py`, `cards/fulltext.py` (order; JATS via Europe PMC) | Built in S1/V7; JATS and the night order in #57 |
 | 10 Context | `cards/context.py`, `cards/concept_state.py` | Built in V7 |
-| 11 Cards | `cards/documents.py`, `cards/parse.py`, `pacer.py` (how many) | Built in V7; pacer built in #56 |
-| 12 Faithfulness and gate | `cards/checks.py`; `cards/claims.py` (#38) | Built in V7; #38 open |
+| 11 Cards | `cards/documents.py`, `cards/parse.py`, `pacer.py` (how many); `cards/stage.py`, `cards/pipeline.py`, `cards/rounds.py` (the night) | Built in V7; pacer #56; night stage #57 |
+| 12 Faithfulness and gate | `cards/checks.py`; `cards/claims.py` (#38, through `pipeline.ClaimsCheck`) | Built in V7; hook built in #57; #38 open |
 | 13 Classics | `classics.py` (weekly) | M2 |
 | 14 Profile update, run log | `profile.py`, `runlog.py` | M1; run log built in #56 |
 | Output | `bundle.py` (card JSON, section 3), `storage.py` (section 4), `jobstate.py` | M1 |
@@ -155,6 +155,84 @@ logging helper refuses free text from card, profile or gesture objects (tested).
   - A record holds the status, failures and error class per stage, and its counts (cost, and
     tokens from triage and the judge).
   - The Actions log prints one counts-only line per closed night.
+
+**Built in #57 (cards in the night):**
+- **V7 code by replay** (`cards/rounds.py`, `cards/pipeline.py`). The night may only use Message
+  Batches, and the V7 checks call `ask()` synchronously. Each paper keeps a cache of answers by
+  request. A pass runs V7's functions in V7's order (`pick_concepts`, `background_for`,
+  `card_params`, `span_check`, `uncited_rule`, `trim_slides`, `gate`, `outcome`, `rewrite_turns`).
+  An unanswered call is recorded and a placeholder of the schema's shape is returned. Each step whose
+  input depends on an earlier one waits behind a barrier. All papers' unanswered calls go into
+  one batch: a **round**. A test checks the night writes the same card as V7's synchronous order and
+  pays for no request V7 wouldn't make. The one exception is documented: a concept's parent article
+  is matched in the same round as its own (≈ $0.00003).
+- **Rounds per card:**
+  - **5** when it passes first time: concepts, background, card, checks, gate.
+  - **+2** for a trim (the trim, then the re-check of the trimmed sentences).
+  - **+3** for a rewrite (card, checks, gate).
+
+  **Concept picks are batched too.** The plan above had them sync, but #55 put the night on
+  batches only. A run polls its batch in-process within `cards.night.run_budget_minutes`, so several
+  rounds usually finish in one run. A run polls only when the batch can be expected to end within
+  its budget (tonight's measured median round time, else `round_minutes_estimate`).
+  `cards.night.max_rounds` (16) bounds a check that keeps failing. Actions minutes, estimated:
+  worst case ≈ 24–56 extra a night (3–7 runs × 8 minutes); typical ≈ 8–16.
+- **How many:** the pacer's cards ÷ `expected_keep_rate` (0.8, V7 held-out) papers are started.
+  The cost per kept card comes from the config until `running_cost_min_kept` cards are kept that
+  month, then from the ledger (`cards_kept` per night, card spend). Once a round's measured spend
+  passes tonight's allowance, no new card call goes out: those papers stop with `budget_stop`.
+- **Which picks:** in this order:
+  1. carried papers;
+  2. picks waiting from earlier nights (≤ `pick_wait_nights`);
+  3. tonight's picks (fresh first, then by judge score).
+
+  Picks are rotated over the groups by their shares. A paper never gets a second card
+  (`cards/carded.json`).
+- **Text:** OpenAlex single lookup (free: authors, abstract, PMCID, open-access PDF). Then, in order:
+  1. arXiv HTML;
+  2. LaTeX source;
+  3. **JATS** from Europe PMC (`/<PMCID>/fullTextXML`, `extract.x_jats`);
+  4. pypdf (`cards/pdf.py`, moved from `eval/cards_eval.py`);
+  5. the abstract.
+
+  A paper with neither text nor abstract is skipped and counted.
+- **Commentary text is not fetched yet** (#84, needs-decision). The expert outlet and its link go
+  on the card (`expert_coverage`), but V7's commentary *document* needs the article's text, and
+  nature.com serves a bot-check page to the runners (#83).
+- **Safety and accounting:**
+  - **Limits:** downloads are capped (`fetch_limits`); pypdf reads at most `pdf_max_pages` pages
+    and stops between pages past the time budget.
+  - **Reader profile:** counted as `profile:local|example`; the example profile raises an alert
+    once a night.
+  - **Spend:** an answer's spend is booked even when its paper is gone.
+  - **Carried papers:** they wait while their cancelled batch is still running, and a carried
+    paper already carded is dropped.
+  - **Carded:** papers are marked carded only after the bundle is written (`mark_published`).
+  - **No picks:** a night with nothing to write (no pick tonight, none waiting, nothing carried)
+    gets a status note, not an alert. Picks the pacer didn't start still alert.
+  - **Claims at publish:** a claimed round with no id that the API doesn't list yet, and that is
+    younger than `CLAIM_GRACE`, is kept as an orphan. The next night adopts and cancels it, or
+    drops it once old.
+  - **pypdf floor:** `>=7.4.1`. The advisories to 10 Nov 2026 are fixed by 7.0.1.
+- **Publish** (`finalize`, from the final stage, also at the deadline):
+  1. reads an ended round; a running round is cancelled, and its spend and answers are collected
+     the next night;
+  2. runs a last pass with `at_publish=True`;
+  3. validates each card on its own (an invalid card is dropped and counted; the rest publish);
+  4. publishes to `review/bundles/` in the cards bucket (`cards.night.publish_prefix`) until #38
+     ships;
+  5. carries what isn't finished: `held` (#38), `budget_stop`, `deadline`. Carried papers keep
+     their paid answers, for up to `carry_max_nights`.
+- **#38 hook:** `pipeline.ClaimsCheck`, run on a card that passed the gate. It returns keep /
+  downgrade / drop / retry / held, or `None` while it waits on its own call. A check still
+  unanswered at publish is held, never shipped unchecked. `NoClaims` until #70 lands.
+- **State:** all in the private job bucket:
+  - `nights/<night>/cards.json`: papers, inputs, cached answers and the round, claimed before
+    sending, adopted like triage's (`night.find_batch`);
+  - `cards/carry.json`;
+  - `cards/carded.json`.
+
+  Stage counts are numbers only. Built cards and titles are registered with the run-log guard.
 
 ---
 
@@ -539,6 +617,30 @@ Kotlin, Jetpack Compose, Room, WorkManager, Coil, kotlinx.serialization (`requir
 | `:core:concepts` | Pure Kotlin: concept state machine (new → learning → familiar, resets, decay) |
 | `:ui` | Theme (design.md), the generic slide renderer, feed, Explore, Saved |
 
+**As built in #58 (first PR).** Code-level choices; the first two bullets depart from the table above:
+- The R2 client is its own pure-JVM module, `:core:r2` (a SigV4 signer on OkHttp, tested against
+  signatures botocore produces via `scripts/sigv4_vectors.py`), not part of `:core:data`.
+- Modules are added when their issue starts (`:ui` and `:core:ranking` in #59), never as empty
+  shells.
+- `:core:model` is pure JVM too: card and bundle types, `CardValidator` and the set-up code
+  parser. A JVM test validates `schemas/examples/` against `schemas/card.schema.json` and checks
+  that every required key and enum in the schema exists in the Kotlin types (drift test).
+- Credentials: an AES-256-GCM key in the Android Keystore encrypts one small file; no
+  `security-crypto` (deprecated). A lost or broken key means "re-scan", never a crash.
+- DI is manual (`AppContainer` plus a `WorkerFactory`), no Hilt.
+- Toolchain (verified against Google Maven, Maven Central and services.gradle.org on
+  2026-12-17): AGP 9.5.3 with built-in Kotlin, KGP 2.4.21, KSP 2.3.16, Compose BOM 2026.12.00
+  (needs compileSdk 37.1), Room 2.8.5, WorkManager 2.12.0, OkHttp 5.5.1, JDK 17. Pinned in
+  `android/gradle/libs.versions.toml`.
+- SDK levels: **minSdk 35** (one current phone, plan review on #58), targetSdk 36,
+  compileSdk 37.1.
+- Room 2.x, not 3.x: Room 3 targets Kotlin Multiplatform and drops SupportSQLite, which this
+  one-platform app doesn't need. Moving later is mostly an import change.
+- The set-up code (QR or pasted) is compact JSON with a version field, the account ID, a
+  `[bucket, key id, secret]` triple per bucket and an expiry date. Bucket names travel in the
+  code, so the same app points at the dev buckets (`ff-cards-dev`, `ff-sync-dev`) or the real
+  ones. If the R2 token form has no hard expiry, the date is a rotation reminder.
+
 **Room schema (M1, grows in M2):**
 
 | Table | Columns |
@@ -773,7 +875,8 @@ A stale feed should never be the first sign of a problem.
    switched to the night flow.
 4. Watch list collecting, signals and criticism; day-0 judge built but off.
 5. Pacer, run log, status file, alerts, watchdog.
-6. Cards end to end via the V7 code, with JATS extraction for journal papers not on arXiv.
+6. Cards end to end via the V7 code, with JATS extraction for journal papers not on arXiv. **Built in #57**
+   (section 1, "Built in #57"); the 7-night check runs once it is merged.
 
 **Done when:**
 - 7 consecutive nights publish bundles that pass the contract test;

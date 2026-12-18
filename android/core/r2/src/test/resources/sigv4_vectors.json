@@ -1,0 +1,290 @@
+{
+  "about": "SigV4 vectors from botocore for the Android R2 signer (#58). Fake credentials; regenerate with scripts/sigv4_vectors.py.",
+  "botocore": "1.45.3",
+  "account_id": "0123456789abcdef0123456789abcdef",
+  "host": "0123456789abcdef0123456789abcdef.r2.cloudflarestorage.com",
+  "region": "auto",
+  "service": "s3",
+  "access_key_id": "00000000000000000000000000000fff",
+  "secret_access_key": "ffffffff000000000000000000000000000000000000000000000000eeeeeeee",
+  "cases": [
+    {
+      "name": "get_index",
+      "input": {
+        "time": "2026-12-17T08:30:00Z",
+        "method": "GET",
+        "bucket": "ff-cards",
+        "key": "index.json",
+        "query": [],
+        "headers": {},
+        "body": ""
+      },
+      "expected": {
+        "canonical_uri": "/ff-cards/index.json",
+        "canonical_query": "",
+        "canonical_request": "GET\n/ff-cards/index.json\n\nhost:0123456789abcdef0123456789abcdef.r2.cloudflarestorage.com\nx-amz-content-sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\nx-amz-date:20261217T083000Z\n\nhost;x-amz-content-sha256;x-amz-date\ne3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "string_to_sign": "AWS4-HMAC-SHA256\n20261217T083000Z\n20261217/auto/s3/aws4_request\n70a3dd247f29cad348cfe7c9224c128387919069db2f511aa4d57a3911f37aa7",
+        "signature": "acea0cdd104b4e2fb7dc4eb9873b808f83515a9104008cc9de4ddd80b3621802",
+        "authorization": "AWS4-HMAC-SHA256 Credential=00000000000000000000000000000fff/20261217/auto/s3/aws4_request, SignedHeaders=host;x-amz-content-sha256;x-amz-date, Signature=acea0cdd104b4e2fb7dc4eb9873b808f83515a9104008cc9de4ddd80b3621802",
+        "x_amz_date": "20261217T083000Z",
+        "x_amz_content_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      }
+    },
+    {
+      "name": "get_index_if_none_match",
+      "input": {
+        "time": "2026-12-17T08:30:00Z",
+        "method": "GET",
+        "bucket": "ff-cards",
+        "key": "index.json",
+        "query": [],
+        "headers": {
+          "If-None-Match": "\"0123456789abcdef0123456789abcdef\""
+        },
+        "body": ""
+      },
+      "expected": {
+        "canonical_uri": "/ff-cards/index.json",
+        "canonical_query": "",
+        "canonical_request": "GET\n/ff-cards/index.json\n\nhost:0123456789abcdef0123456789abcdef.r2.cloudflarestorage.com\nif-none-match:\"0123456789abcdef0123456789abcdef\"\nx-amz-content-sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\nx-amz-date:20261217T083000Z\n\nhost;if-none-match;x-amz-content-sha256;x-amz-date\ne3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "string_to_sign": "AWS4-HMAC-SHA256\n20261217T083000Z\n20261217/auto/s3/aws4_request\n74684346e4b2a7770b9e928192c57a2ecb65ae16e968918a5123c85713b70877",
+        "signature": "66e7c09535fff524d42e6cbdc5bfe0cdda5db6bd1eef72af08aa3762af4532a1",
+        "authorization": "AWS4-HMAC-SHA256 Credential=00000000000000000000000000000fff/20261217/auto/s3/aws4_request, SignedHeaders=host;if-none-match;x-amz-content-sha256;x-amz-date, Signature=66e7c09535fff524d42e6cbdc5bfe0cdda5db6bd1eef72af08aa3762af4532a1",
+        "x_amz_date": "20261217T083000Z",
+        "x_amz_content_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      }
+    },
+    {
+      "name": "get_bundle",
+      "input": {
+        "time": "2026-12-17T08:30:05Z",
+        "method": "GET",
+        "bucket": "ff-cards",
+        "key": "bundles/2026-12-07.json",
+        "query": [],
+        "headers": {},
+        "body": ""
+      },
+      "expected": {
+        "canonical_uri": "/ff-cards/bundles/2026-12-07.json",
+        "canonical_query": "",
+        "canonical_request": "GET\n/ff-cards/bundles/2026-12-07.json\n\nhost:0123456789abcdef0123456789abcdef.r2.cloudflarestorage.com\nx-amz-content-sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\nx-amz-date:20261217T083005Z\n\nhost;x-amz-content-sha256;x-amz-date\ne3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "string_to_sign": "AWS4-HMAC-SHA256\n20261217T083005Z\n20261217/auto/s3/aws4_request\nb7d2374b5f10c97175db119a06599f5074d6e5309718bead08d5f6d0c89c408b",
+        "signature": "a1f35c7f090f1e24f86ef3388efbf8886b2fd2b7dccc4641e159d9345e88c38b",
+        "authorization": "AWS4-HMAC-SHA256 Credential=00000000000000000000000000000fff/20261217/auto/s3/aws4_request, SignedHeaders=host;x-amz-content-sha256;x-amz-date, Signature=a1f35c7f090f1e24f86ef3388efbf8886b2fd2b7dccc4641e159d9345e88c38b",
+        "x_amz_date": "20261217T083005Z",
+        "x_amz_content_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      }
+    },
+    {
+      "name": "put_probe",
+      "input": {
+        "time": "2026-12-17T08:31:00Z",
+        "method": "PUT",
+        "bucket": "ff-sync",
+        "key": "setup-probe/6f1c2a3b-0000-4000-8000-000000000001.json",
+        "query": [],
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": "{\"probe\":true,\"at\":\"2026-12-17T08:31:00Z\"}"
+      },
+      "expected": {
+        "canonical_uri": "/ff-sync/setup-probe/6f1c2a3b-0000-4000-8000-000000000001.json",
+        "canonical_query": "",
+        "canonical_request": "PUT\n/ff-sync/setup-probe/6f1c2a3b-0000-4000-8000-000000000001.json\n\ncontent-type:application/json\nhost:0123456789abcdef0123456789abcdef.r2.cloudflarestorage.com\nx-amz-content-sha256:0af0b5ccecae9812adf10dcef9803ccf4c3976f6d2f42c3467c119b23c5dd0b4\nx-amz-date:20261217T083100Z\n\ncontent-type;host;x-amz-content-sha256;x-amz-date\n0af0b5ccecae9812adf10dcef9803ccf4c3976f6d2f42c3467c119b23c5dd0b4",
+        "string_to_sign": "AWS4-HMAC-SHA256\n20261217T083100Z\n20261217/auto/s3/aws4_request\ncadb20f1fdfe957c65d27dd538b043c6f9458890b955925d81aff5e726c92c1c",
+        "signature": "dcc6e7f921a6a2bed6c492add4a184a918d887147a50cbc87de7c4d522971545",
+        "authorization": "AWS4-HMAC-SHA256 Credential=00000000000000000000000000000fff/20261217/auto/s3/aws4_request, SignedHeaders=content-type;host;x-amz-content-sha256;x-amz-date, Signature=dcc6e7f921a6a2bed6c492add4a184a918d887147a50cbc87de7c4d522971545",
+        "x_amz_date": "20261217T083100Z",
+        "x_amz_content_sha256": "0af0b5ccecae9812adf10dcef9803ccf4c3976f6d2f42c3467c119b23c5dd0b4"
+      }
+    },
+    {
+      "name": "delete_probe",
+      "input": {
+        "time": "2026-12-17T08:31:01Z",
+        "method": "DELETE",
+        "bucket": "ff-sync",
+        "key": "setup-probe/6f1c2a3b-0000-4000-8000-000000000001.json",
+        "query": [],
+        "headers": {},
+        "body": ""
+      },
+      "expected": {
+        "canonical_uri": "/ff-sync/setup-probe/6f1c2a3b-0000-4000-8000-000000000001.json",
+        "canonical_query": "",
+        "canonical_request": "DELETE\n/ff-sync/setup-probe/6f1c2a3b-0000-4000-8000-000000000001.json\n\nhost:0123456789abcdef0123456789abcdef.r2.cloudflarestorage.com\nx-amz-content-sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\nx-amz-date:20261217T083101Z\n\nhost;x-amz-content-sha256;x-amz-date\ne3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "string_to_sign": "AWS4-HMAC-SHA256\n20261217T083101Z\n20261217/auto/s3/aws4_request\n22425f5b1f49681bfc6601e678e3e876ec7f78addbc261ca2b333e68e9c4363d",
+        "signature": "a412b1b1c28034a59fbd0d9de29491c5b6c267dcf789cc19db2f72d2c76d06ce",
+        "authorization": "AWS4-HMAC-SHA256 Credential=00000000000000000000000000000fff/20261217/auto/s3/aws4_request, SignedHeaders=host;x-amz-content-sha256;x-amz-date, Signature=a412b1b1c28034a59fbd0d9de29491c5b6c267dcf789cc19db2f72d2c76d06ce",
+        "x_amz_date": "20261217T083101Z",
+        "x_amz_content_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      }
+    },
+    {
+      "name": "put_empty_body",
+      "input": {
+        "time": "2026-12-31T23:59:59Z",
+        "method": "PUT",
+        "bucket": "ff-sync-dev",
+        "key": "empty.txt",
+        "query": [],
+        "headers": {
+          "Content-Type": "text/plain"
+        },
+        "body": ""
+      },
+      "expected": {
+        "canonical_uri": "/ff-sync-dev/empty.txt",
+        "canonical_query": "",
+        "canonical_request": "PUT\n/ff-sync-dev/empty.txt\n\ncontent-type:text/plain\nhost:0123456789abcdef0123456789abcdef.r2.cloudflarestorage.com\nx-amz-content-sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\nx-amz-date:20261231T235959Z\n\ncontent-type;host;x-amz-content-sha256;x-amz-date\ne3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "string_to_sign": "AWS4-HMAC-SHA256\n20261231T235959Z\n20261231/auto/s3/aws4_request\n6738dc7b1f10e28d67410b3792873468b9b500279a78ae77e99ff9cf823db9f2",
+        "signature": "55e7b935f92f86f1ba5c09ae72083188400431e07f0f181412a829b9e70b4c67",
+        "authorization": "AWS4-HMAC-SHA256 Credential=00000000000000000000000000000fff/20261231/auto/s3/aws4_request, SignedHeaders=content-type;host;x-amz-content-sha256;x-amz-date, Signature=55e7b935f92f86f1ba5c09ae72083188400431e07f0f181412a829b9e70b4c67",
+        "x_amz_date": "20261231T235959Z",
+        "x_amz_content_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      }
+    },
+    {
+      "name": "list_v2",
+      "input": {
+        "time": "2027-01-01T00:00:00Z",
+        "method": "GET",
+        "bucket": "ff-sync",
+        "key": "",
+        "query": [
+          [
+            "list-type",
+            "2"
+          ],
+          [
+            "prefix",
+            "state/dev-1/"
+          ]
+        ],
+        "headers": {},
+        "body": ""
+      },
+      "expected": {
+        "canonical_uri": "/ff-sync",
+        "canonical_query": "list-type=2&prefix=state%2Fdev-1%2F",
+        "canonical_request": "GET\n/ff-sync\nlist-type=2&prefix=state%2Fdev-1%2F\nhost:0123456789abcdef0123456789abcdef.r2.cloudflarestorage.com\nx-amz-content-sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\nx-amz-date:20270101T000000Z\n\nhost;x-amz-content-sha256;x-amz-date\ne3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "string_to_sign": "AWS4-HMAC-SHA256\n20270101T000000Z\n20270101/auto/s3/aws4_request\n5f8addb34ea1be35a5ebddb2eeda137d6dc70e33ae73867729d1876afd9c7d9c",
+        "signature": "87212858b20dbc2ae8f08c79f448e3cdd4b0ec8123077f6d82654ba614efecec",
+        "authorization": "AWS4-HMAC-SHA256 Credential=00000000000000000000000000000fff/20270101/auto/s3/aws4_request, SignedHeaders=host;x-amz-content-sha256;x-amz-date, Signature=87212858b20dbc2ae8f08c79f448e3cdd4b0ec8123077f6d82654ba614efecec",
+        "x_amz_date": "20270101T000000Z",
+        "x_amz_content_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      }
+    },
+    {
+      "name": "list_v2_continuation",
+      "input": {
+        "time": "2027-01-01T00:00:01Z",
+        "method": "GET",
+        "bucket": "ff-sync",
+        "key": "",
+        "query": [
+          [
+            "prefix",
+            "state/dev 1/~x"
+          ],
+          [
+            "list-type",
+            "2"
+          ],
+          [
+            "continuation-token",
+            "1a+b/c=="
+          ],
+          [
+            "max-keys",
+            "1000"
+          ]
+        ],
+        "headers": {},
+        "body": ""
+      },
+      "expected": {
+        "canonical_uri": "/ff-sync",
+        "canonical_query": "continuation-token=1a%2Bb%2Fc%3D%3D&list-type=2&max-keys=1000&prefix=state%2Fdev%201%2F~x",
+        "canonical_request": "GET\n/ff-sync\ncontinuation-token=1a%2Bb%2Fc%3D%3D&list-type=2&max-keys=1000&prefix=state%2Fdev%201%2F~x\nhost:0123456789abcdef0123456789abcdef.r2.cloudflarestorage.com\nx-amz-content-sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\nx-amz-date:20270101T000001Z\n\nhost;x-amz-content-sha256;x-amz-date\ne3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "string_to_sign": "AWS4-HMAC-SHA256\n20270101T000001Z\n20270101/auto/s3/aws4_request\nde756e16c5932f8fb896f344e251ad79890dbfb0ed59497e97aa0238bb22a5a8",
+        "signature": "55eee0edb477b63488bfbcb77463098a77d19149678fe8240d8a09e65e5e7490",
+        "authorization": "AWS4-HMAC-SHA256 Credential=00000000000000000000000000000fff/20270101/auto/s3/aws4_request, SignedHeaders=host;x-amz-content-sha256;x-amz-date, Signature=55eee0edb477b63488bfbcb77463098a77d19149678fe8240d8a09e65e5e7490",
+        "x_amz_date": "20270101T000001Z",
+        "x_amz_content_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      }
+    },
+    {
+      "name": "key_space_unicode_tilde",
+      "input": {
+        "time": "2026-12-17T12:00:00Z",
+        "method": "GET",
+        "bucket": "ff-cards-dev",
+        "key": "gestures/dev 1/naïve~file(1).jsonl",
+        "query": [],
+        "headers": {},
+        "body": ""
+      },
+      "expected": {
+        "canonical_uri": "/ff-cards-dev/gestures/dev%201/na%C3%AFve~file%281%29.jsonl",
+        "canonical_query": "",
+        "canonical_request": "GET\n/ff-cards-dev/gestures/dev%201/na%C3%AFve~file%281%29.jsonl\n\nhost:0123456789abcdef0123456789abcdef.r2.cloudflarestorage.com\nx-amz-content-sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\nx-amz-date:20261217T120000Z\n\nhost;x-amz-content-sha256;x-amz-date\ne3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "string_to_sign": "AWS4-HMAC-SHA256\n20261217T120000Z\n20261217/auto/s3/aws4_request\n9539e72eeaa111ae577903850284e4caa9fb2c3af105babc76845ef65a79f549",
+        "signature": "afe8f7704721c91b5043b8706b15add8cfb4724b053564fff6372e14b9c32720",
+        "authorization": "AWS4-HMAC-SHA256 Credential=00000000000000000000000000000fff/20261217/auto/s3/aws4_request, SignedHeaders=host;x-amz-content-sha256;x-amz-date, Signature=afe8f7704721c91b5043b8706b15add8cfb4724b053564fff6372e14b9c32720",
+        "x_amz_date": "20261217T120000Z",
+        "x_amz_content_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      }
+    },
+    {
+      "name": "key_reserved_chars",
+      "input": {
+        "time": "2026-12-17T12:00:00Z",
+        "method": "PUT",
+        "bucket": "ff-sync",
+        "key": "a+b=c&d;e,f!g'h*.json",
+        "query": [],
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": "{\"é\":\"café ☕\"}"
+      },
+      "expected": {
+        "canonical_uri": "/ff-sync/a%2Bb%3Dc%26d%3Be%2Cf%21g%27h%2A.json",
+        "canonical_query": "",
+        "canonical_request": "PUT\n/ff-sync/a%2Bb%3Dc%26d%3Be%2Cf%21g%27h%2A.json\n\ncontent-type:application/json\nhost:0123456789abcdef0123456789abcdef.r2.cloudflarestorage.com\nx-amz-content-sha256:23c46b832ce58561566a22844648d4218110451a09c46b13657b52c72f203e72\nx-amz-date:20261217T120000Z\n\ncontent-type;host;x-amz-content-sha256;x-amz-date\n23c46b832ce58561566a22844648d4218110451a09c46b13657b52c72f203e72",
+        "string_to_sign": "AWS4-HMAC-SHA256\n20261217T120000Z\n20261217/auto/s3/aws4_request\nd22fd55ffcc03b68396571e41969302e3357e266436a9bff72e8e2b88176f43c",
+        "signature": "1da585955bc9038cd2fe6de1efb25835ee99094bd3a35a15f157460fe2f5f2fe",
+        "authorization": "AWS4-HMAC-SHA256 Credential=00000000000000000000000000000fff/20261217/auto/s3/aws4_request, SignedHeaders=content-type;host;x-amz-content-sha256;x-amz-date, Signature=1da585955bc9038cd2fe6de1efb25835ee99094bd3a35a15f157460fe2f5f2fe",
+        "x_amz_date": "20261217T120000Z",
+        "x_amz_content_sha256": "23c46b832ce58561566a22844648d4218110451a09c46b13657b52c72f203e72"
+      }
+    },
+    {
+      "name": "header_whitespace",
+      "input": {
+        "time": "2026-12-17T12:00:00Z",
+        "method": "GET",
+        "bucket": "ff-cards",
+        "key": "index.json",
+        "query": [],
+        "headers": {
+          "If-None-Match": "  \"a   b\"  "
+        },
+        "body": ""
+      },
+      "expected": {
+        "canonical_uri": "/ff-cards/index.json",
+        "canonical_query": "",
+        "canonical_request": "GET\n/ff-cards/index.json\n\nhost:0123456789abcdef0123456789abcdef.r2.cloudflarestorage.com\nif-none-match:\"a b\"\nx-amz-content-sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\nx-amz-date:20261217T120000Z\n\nhost;if-none-match;x-amz-content-sha256;x-amz-date\ne3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "string_to_sign": "AWS4-HMAC-SHA256\n20261217T120000Z\n20261217/auto/s3/aws4_request\n594c09a0582daff887aff10e04886dc903f1cde80836e46d4797ec5abf83c100",
+        "signature": "4318251581c909cbe46a4790f455d62b6685dd02de78b8a5dfcec1026fae5284",
+        "authorization": "AWS4-HMAC-SHA256 Credential=00000000000000000000000000000fff/20261217/auto/s3/aws4_request, SignedHeaders=host;if-none-match;x-amz-content-sha256;x-amz-date, Signature=4318251581c909cbe46a4790f455d62b6685dd02de78b8a5dfcec1026fae5284",
+        "x_amz_date": "20261217T120000Z",
+        "x_amz_content_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      }
+    }
+  ]
+}
