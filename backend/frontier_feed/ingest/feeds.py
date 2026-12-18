@@ -164,7 +164,7 @@ def _own_doi(url: str) -> str | None:
     return refs[0][1] if refs and refs[0][0] == "doi" else None
 
 
-DOI_HOSTS = ("doi.org", "dx.doi.org")
+DOI_HOSTS = ("doi.org", "dx.doi.org", "www.doi.org")
 
 
 def no_fetch(defaults: dict | None):

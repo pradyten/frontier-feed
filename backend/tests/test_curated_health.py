@@ -190,6 +190,8 @@ def test_nature_doi_links_are_never_loaded():
     refuse = feeds.no_fetch(CFG["curated"])
     assert refuse("https://doi.org/10.1038/d41586-026-00001-1")
     assert refuse("https://dx.doi.org/10.1038/s41591-026-1")
+    assert refuse("https://www.doi.org/10.1038/s41591-026-1")
+    assert refuse("https://DOI.org/10.1038/S41591-026-1")
     assert refuse("https://doi.org/10.1038%2Fs41591-026-1")
     assert refuse("https://feeds.nature.com/nm/rss/current")
     assert not refuse("https://doi.org/10.1103/physrevlett.1")
