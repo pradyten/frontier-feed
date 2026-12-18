@@ -11,7 +11,12 @@ uploaded, then failed to mark them sent), so gestures are deduplicated by their 
   Shards are written before the index, so a run that dies in between re-reads a few segments and
   adds nothing twice.
 
-Everything is written with conditional puts, so two runs can't overwrite each other.
+Everything is written with conditional puts, so two runs can't overwrite each other: the loser
+raises `PreconditionFailed` before the index is written, so the next run reads its segments again.
+
+The nightly job runs `ingest` in its submit run when `job.ingest_gestures` is true in
+config/pipeline.yaml (off by default until it's confirmed that the job's storage token can read the
+`sync` bucket).
 
 Minimal on purpose: the ranker that reads these comes in M3. This module never logs or prints a
 gesture, only counts (CLAUDE.md: never print gestures, even in the private job's logs).
@@ -38,6 +43,7 @@ SEGMENT_KEY_RE = re.compile(
     r"^gestures/(?P<device>[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/"
     r"(?P<date>\d{4}-\d{2}-\d{2})-(?P<segment>[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl$")
 MAX_SEGMENT_BYTES = 4 * 1024 * 1024   # a real segment is a few KB (estimated); refuse anything far bigger
+MAX_AT_MS = 4_102_444_800_000         # 2100-01-01 UTC, the schema's maximum for `at` and `created_at`
 
 
 def shard_key(month: str) -> str:
@@ -92,6 +98,8 @@ def parse_segment(key: str, data: bytes) -> Segment:
             rec = None
         if rec is None or not _validator().is_valid(rec):
             records.append(None)
+        elif rec.get("type") == "gesture" and _month(rec["at"]) is None:
+            records.append(None)      # a time the job can't place in a month (the schema should stop it)
         else:
             records.append(rec)
     header = records[0] if records else None
@@ -110,8 +118,15 @@ def parse_segment(key: str, data: bytes) -> Segment:
     return seg
 
 
-def _month(at_ms: int) -> str:
-    return datetime.fromtimestamp(at_ms / 1000, tz=timezone.utc).strftime("%Y-%m")
+def _month(at_ms: int) -> str | None:
+    """The gesture's UTC month, or None for a time outside 1970..2100 (never raises: one bad
+    gesture must not crash every night's ingest)."""
+    if not isinstance(at_ms, int) or isinstance(at_ms, bool) or not 0 <= at_ms <= MAX_AT_MS:
+        return None
+    try:
+        return datetime.fromtimestamp(at_ms / 1000, tz=timezone.utc).strftime("%Y-%m")
+    except (OverflowError, OSError, ValueError):
+        return None
 
 
 def ingest(storage: Storage, now: datetime | None = None) -> dict:
@@ -121,11 +136,16 @@ def ingest(storage: Storage, now: datetime | None = None) -> dict:
     index = index or {"segments": {}}
     seen = index["segments"]
 
-    new_keys = [k for k, _ in storage.list("sync", PREFIX) if k not in seen]
+    new = {k: size for k, size in storage.list("sync", PREFIX) if k not in seen}
     counts = {"segments": 0, "bad_segments": 0, "unknown_format": 0, "bad_lines": 0, "gestures": 0, "duplicates": 0}
     by_month: dict[str, dict[str, dict]] = {}
     read: dict[str, dict] = {}
-    for key in sorted(new_keys):
+    for key in sorted(new):
+        if new[key] > MAX_SEGMENT_BYTES:      # from the listing: never download it
+            counts["segments"] += 1
+            counts["bad_segments"] += 1
+            read[key] = {"problem": "too-large"}
+            continue
         obj = storage.get("sync", key)
         if obj is None:   # deleted since the list
             continue

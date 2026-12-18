@@ -43,6 +43,11 @@ sealed interface UploadOutcome {
     }
     /** R2 refused the sync token (401/403). Gestures stay queued until the reader re-scans. */
     data object Rejected : UploadOutcome { override val code = "rejected" }
+    /**
+     * R2 refused the request itself with another 4xx (e.g. 400, 413): retrying the same request
+     * won't help, so no backoff loop. Gestures stay queued; the next scheduled run tries again.
+     */
+    data class Refused(val status: Int) : UploadOutcome { override val code = "refused" }
     data class RetryLater(val reason: String) : UploadOutcome { override val code = "retry" }
 }
 
@@ -67,10 +72,14 @@ class GestureUploader(
     private val batchSize: Int = 500,
     private val maxSegments: Int = 20,
 ) {
-    fun run(): UploadOutcome {
+    /**
+     * One pass. Passes never overlap in this process (the periodic and the "now" work can be due
+     * together): a second one waits, then usually finds nothing left to send.
+     */
+    fun run(): UploadOutcome = synchronized(LOCK) {
         val outcome = upload()
         if (outcome != UploadOutcome.NotSetUp) outbox.recordOutcome(outcome.code, nowMillis())
-        return outcome
+        outcome
     }
 
     private fun upload(): UploadOutcome {
@@ -102,11 +111,22 @@ class GestureUploader(
                 skipped += batch.size - ok.size
             }
         } catch (e: R2Exception) {
-            return if (e.isAuth) UploadOutcome.Rejected else UploadOutcome.RetryLater("http-${e.status}")
+            return when {
+                e.isAuth -> UploadOutcome.Rejected
+                e.status in 400..499 && e.status !in TRANSIENT_4XX -> UploadOutcome.Refused(e.status)
+                else -> UploadOutcome.RetryLater("http-${e.status}")
+            }
         } catch (_: IOException) {
             return UploadOutcome.RetryLater("network")
         }
         return UploadOutcome.Uploaded(segments, sent, skipped)
+    }
+
+    private companion object {
+        val LOCK = Any()
+
+        /** 408 Request Timeout and 429 Too Many Requests: worth retrying with backoff. */
+        val TRANSIENT_4XX = setOf(408, 429)
     }
 
     private fun month(millis: Long) = YearMonth.from(Instant.ofEpochMilli(millis).atZone(ZoneOffset.UTC)).toString()

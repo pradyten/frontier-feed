@@ -23,7 +23,7 @@
         "format": { "const": 1, "description": "This file's format. A reader skips segments whose format it doesn't know." },
         "segment_id": { "$ref": "#/$defs/uuid", "description": "Also in the object key. The same set of gestures always gets the same id, so a retried upload on the same UTC day overwrites itself; otherwise the job deduplicates by gesture id." },
         "device": { "$ref": "#/$defs/uuid", "description": "The install's random id; must match the key's <device> folder." },
-        "created_at": { "type": "integer", "minimum": 0, "description": "Epoch milliseconds (UTC) when the phone wrote the segment." },
+        "created_at": { "type": "integer", "minimum": 0, "maximum": 4102444800000, "description": "Epoch milliseconds (UTC) when the phone wrote the segment. At most 2100-01-01, so a broken clock can't produce a time the job can't read." },
         "events": { "type": "integer", "minimum": 1, "description": "How many gesture lines follow." }
       }
     },
@@ -41,7 +41,7 @@
           "description": "shown: the card's first slide settled on screen (a visit starts; the card counts as seen). slide_reached: a slide further than before. left: the visit ended. finished: the last slide was reached. long_press: a choice in the long-press sheet (in detail). Double-tap was dropped (#59 plan review)."
         },
         "slide": { "type": "integer", "minimum": 1, "maximum": 5, "description": "The slide the card was on (1 = hook)." },
-        "at": { "type": "integer", "minimum": 0, "description": "Wall-clock epoch milliseconds (UTC)." },
+        "at": { "type": "integer", "minimum": 0, "maximum": 4102444800000, "description": "Wall-clock epoch milliseconds (UTC), at most 2100-01-01." },
         "tz_offset_min": { "type": "integer", "minimum": -840, "maximum": 840, "description": "The phone's UTC offset then, in minutes." },
         "duration_ms": { "type": "integer", "minimum": 0, "description": "left only: how long the visit lasted (monotonic clock)." },
         "quick": { "type": "boolean", "description": "left only, after a swipe: left the hook faster than the quick swipe-away threshold." },

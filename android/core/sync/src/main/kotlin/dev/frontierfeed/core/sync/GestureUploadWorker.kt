@@ -17,7 +17,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.util.concurrent.TimeUnit
 
-/** Runs one [GestureUploader] pass in the background. Retries (with backoff) only on network/server errors. */
+/**
+ * Runs one [GestureUploader] pass in the background. Retries (with backoff) only on network/server
+ * errors, 408 and 429; a refused token or another 4xx ends the run (recorded for the status screen).
+ */
 class GestureUploadWorker(
     context: Context,
     params: WorkerParameters,

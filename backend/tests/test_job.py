@@ -289,3 +289,55 @@ def test_alerts_dedupe_by_title(monkeypatch):
     assert alerts.open_issue("Same title", "b") == "exists"
     assert alerts.open_issue("New title", "b") == "opened"
     assert sum(a[1] == "create" for a in calls) == 1
+
+
+# ---- gesture ingest in the submit run (#59) -----------------------------------------------------
+def _gesture_segment(s):
+    import uuid
+    dev, seg = "8d0b6f3e-2a4c-4e1b-9f7a-0c5d3e2b1a90", str(uuid.uuid4())
+    header = {"type": "segment", "format": 1, "segment_id": seg, "device": dev, "created_at": 1797508800000, "events": 1}
+    g = {"type": "gesture", "id": "00000000-0000-4000-8000-000000000001", "card_id": "c1-c57226d1c69854ac",
+         "kind": "save", "slide": 1, "at": 1797505200000, "tz_offset_min": 0}
+    s.put("sync", f"gestures/{dev}/2026-12-17-{seg}.jsonl", (json.dumps(header) + "\n" + json.dumps(g) + "\n").encode())
+
+
+def test_gesture_ingest_is_off_by_default():
+    assert CFG["job"]["ingest_gestures"] is False
+    s = MemoryStorage()
+    _gesture_segment(s)
+    assert job.ingest_gestures(s, CFG, T0) == ([], [])
+    assert s.get_json("job", "gestures/ingested.json") == (None, None)
+
+
+def test_gesture_ingest_when_on_logs_counts_only(monkeypatch):
+    closed = []
+    monkeypatch.setattr(alerts, "close_issues", lambda p, c: closed.append(p) or 0)
+    s = MemoryStorage()
+    _gesture_segment(s)
+    cfg = {**CFG, "job": {**CFG["job"], "ingest_gestures": True}}
+    events, active = job.ingest_gestures(s, cfg, T0)
+    assert active == [] and events[0].startswith("gestures: 1 segments, 1 new, 0 repeats")
+    assert "c1-" not in events[0] and "save" not in events[0]
+    assert closed == [job.GESTURE_ALERT]
+
+
+def test_a_gesture_ingest_failure_alerts_but_never_fails_the_run(monkeypatch):
+    opened = []
+    monkeypatch.setattr(alerts, "open_issue", lambda t, b, labels=(): opened.append((t, b)))
+    monkeypatch.setattr(job.gestures, "ingest", lambda s, now: (_ for _ in ()).throw(PermissionError("AccessDenied ff-sync")))
+    cfg = {**CFG, "job": {**CFG["job"], "ingest_gestures": True}}
+    events, active = job.ingest_gestures(MemoryStorage(), cfg, T0)
+    assert events == ["gesture ingest failed: PermissionError"] and active == [job.GESTURE_ALERT]
+    assert opened[0][0] == job.GESTURE_ALERT and "ff-sync" not in opened[0][1]
+
+
+def test_main_submit_runs_gesture_ingest_when_on(monkeypatch, capsys):
+    s = MemoryStorage()
+    _gesture_segment(s)
+    monkeypatch.setattr(job, "from_env", lambda: s)
+    monkeypatch.setattr(job, "utcnow", lambda: T0)
+    monkeypatch.setattr(alerts, "in_actions", lambda: False)
+    monkeypatch.setattr(job.config, "load", lambda: {**CFG, "job": {**CFG["job"], "ingest_gestures": True}})
+    assert job.main(["submit", "--dry-run", "--night", "2026-12-07"]) == 0
+    assert "gestures: 1 segments, 1 new" in capsys.readouterr().out
+    assert len(job.gestures.load_events(s, "2026-12")) == 1

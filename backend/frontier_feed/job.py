@@ -23,7 +23,7 @@ import sys
 import traceback
 from datetime import datetime, timedelta, timezone
 
-from . import alerts, app_config, bundle, config, runlog
+from . import alerts, app_config, bundle, config, gestures, runlog
 from .http import describe
 from .jobstate import (JobState, add_run, advance, apply_adjustments, console_check, iso, max_failures_for,
                        meters, new_night, parse_iso, record_failure, utcnow)
@@ -317,6 +317,26 @@ def feed_notices(cfg: dict, now: datetime, last_publish: dict | None, last_night
     return out
 
 
+GESTURE_ALERT = "Gesture ingest failed"
+
+
+def ingest_gestures(s: Storage, cfg: dict, now: datetime) -> tuple[list[str], list[str]]:
+    """Reads the phone's new gesture segments (#59) when `job.ingest_gestures` is on. Returns
+    (events, active alerts). Never fails the run: nothing reads gestures yet (ranking is M3), so a
+    failure is an alert, and the next submit run retries. Counts and the error class only."""
+    if not cfg["job"].get("ingest_gestures"):
+        return [], []
+    try:
+        c = gestures.ingest(s, now)
+    except Exception as e:                      # noqa: BLE001 - alert, don't fail the night
+        alerts.open_issue(GESTURE_ALERT, f"Reading the phone's gesture segments failed ({type(e).__name__}). "
+                                         "Nothing was marked read, so the next submit run tries again.")
+        return [f"gesture ingest failed: {type(e).__name__}"], [GESTURE_ALERT]
+    alerts.close_issues(GESTURE_ALERT, "A later submit run read the gesture segments.")
+    return [f"gestures: {c['segments']} segments, {c['gestures']} new, {c['duplicates']} repeats, "
+            f"{c['bad_segments']} bad segments, {c['bad_lines']} bad lines, {c['unknown_format']} newer format"], []
+
+
 def write_status(s: Storage, js: JobState, now: datetime, kind: str, ledger: dict, active: list[str],
                  cfg: dict | None = None, failed: str | None = None) -> None:
     """cards/status.json for the phone's status screen (plan section 9)."""
@@ -439,6 +459,10 @@ def _run(a, now: datetime) -> int:
     if not failed:
         alerts.close_issues(f"Nightly {a.kind} run failed", "The next run of this kind succeeded.")
     active = [f"{a.kind} run failed: {failed}"] if failed else []
+    if a.kind == "submit":
+        g_events, g_active = ingest_gestures(s, cfg, now)
+        events += g_events
+        active += g_active
     # The cron string doesn't say which hour of a range fired, and a run over a day late wraps, so
     # the delay is a lower bound: "at least N min" (measured against the latest listed time).
     late = late_minutes(run_started())

@@ -97,6 +97,22 @@ class GestureSegmentTest {
         assertNull(GestureSegment.sanitize(g(5, slide = 0)))
         assertNull(GestureSegment.sanitize(g(6, cardId = "A paper title")))
         assertNull(GestureSegment.sanitize(g(7).copy(id = "not-a-uuid")))
+        // A time the job couldn't place (past 2100, or before 1970) is never sent.
+        assertNull(GestureSegment.sanitize(g(8).copy(at = 1_000_000_000_000_000_000)))
+        assertNull(GestureSegment.sanitize(g(9).copy(at = GestureSegment.MAX_AT_MS + 1)))
+        assertNull(GestureSegment.sanitize(g(10).copy(at = -1)))
+        assertTrue(GestureSegment.sanitize(g(11).copy(at = GestureSegment.MAX_AT_MS)) != null)
+    }
+
+    @Test fun theTimeBoundMatchesTheSchema() {
+        val props = gestureDef().getValue("properties").jsonObject
+        val max = props.getValue("at").jsonObject.getValue("maximum").jsonPrimitive.content.toLong()
+        assertEquals(GestureSegment.MAX_AT_MS, max)
+        val header = schema.getValue("\$defs").jsonObject.getValue("segment").jsonObject.getValue("properties").jsonObject
+        assertEquals(GestureSegment.MAX_AT_MS, header.getValue("created_at").jsonObject.getValue("maximum").jsonPrimitive.content.toLong())
+        // A phone clock past 2100 still writes a header the schema accepts.
+        val line = String(GestureSegment.encode(device, GestureSegment.segmentId(listOf("x")), Long.MAX_VALUE, listOf(g(1)), null)).lines()[0]
+        assertTrue("$line: ${errors(line)}", errors(line).isEmpty())
     }
 
     @Test fun segmentIdIsStableForTheSameBatch() {

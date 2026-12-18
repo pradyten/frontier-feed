@@ -700,12 +700,23 @@ Kotlin, Jetpack Compose, Room, WorkManager, Coil, kotlinx.serialization (`requir
 - Each segment ends with a `meters` line: the phone's R2 operations this UTC month.
 - WorkManager runs it every 6 hours (`gesture-upload`) and once when the whole app goes to the
   background (`gesture-upload-now`, through `ProcessLifecycleOwner`), both needing a network.
-- A 401/403 on the sync token is recorded (`sync_state.gesture_upload_outcome`) and the gestures
-  wait; it does not mark the set-up code rejected, which would also stop card syncing.
+- A 401/403 on the sync token is recorded (`sync_state.gesture_upload_outcome = rejected`) and the
+  gestures wait; it does not mark the set-up code rejected, which would also stop card syncing. The
+  status screen (#60) must show `rejected`, or gestures could pile up unseen. Another 4xx (400, 413
+  ...) is recorded as `refused`, also without a backoff loop; 408, 429, 5xx and network errors retry
+  with backoff. Passes never overlap in the process (a lock), so the periodic and the background
+  upload can't send the same batch at once.
+- Times (`at`, `created_at`) are bounded to 1970..2100 in the schema, the phone's filter and the job
+  reader, so one gesture from a broken clock can't crash the nightly ingest.
 - The job side, `backend/frontier_feed/gestures.py`, reads new segments into monthly shards in the
   job bucket (`gestures/events/YYYY-MM.json`, id → gesture) and lists the segments read in
   `gestures/ingested.json`. Re-running it adds nothing. Segments with a newer `format` are left
-  for a newer job. Ranking from them is M3.
+  for a newer job, and a segment over 4 MB in the listing is never downloaded. Ranking from them is
+  M3.
+- The submit run calls it when `job.ingest_gestures` is true (config/pipeline.yaml). **Off by
+  default** until it's confirmed that the job's R2 token can read `ff-sync`; until then segments
+  wait in the sync bucket and nothing is lost. A failure opens a "Gesture ingest failed" alert and
+  never fails the night; the run log gets counts only.
 
 **Generic slide renderer:**
 - Renders any `slides[]` from the schema with no per-content code, so card changes never need an

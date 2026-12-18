@@ -130,6 +130,37 @@ class GestureUploaderTest {
         assertEquals("rejected", outbox.outcome)
     }
 
+    @Test fun anotherClientErrorIsRefusedWithoutRetryingOrMarking() {
+        for ((i, code) in listOf(400, 413).withIndex()) {
+            putCodes += code
+            outbox.add(g(i + 1))
+            assertEquals(UploadOutcome.Refused(code), uploader().run())
+            assertEquals("refused", outbox.outcome)
+        }
+        assertEquals(2, outbox.unsynced())
+    }
+
+    @Test fun tooManyRequestsAndTimeoutsRetry() {
+        putCodes += 429
+        putCodes += 408
+        outbox.add(g(1))
+        assertEquals(UploadOutcome.RetryLater("http-429"), uploader().run())
+        assertEquals(UploadOutcome.RetryLater("http-408"), uploader().run())
+        assertEquals(1, outbox.unsynced())
+    }
+
+    @Test fun twoPassesAtOnceDontOverlap() {
+        outbox.add(*(1..50).map { g(it) }.toTypedArray())
+        val results = java.util.Collections.synchronizedList(mutableListOf<UploadOutcome>())
+        val threads = (1..2).map { Thread { results += uploader(batch = 10).run() } }
+        threads.forEach { it.start() }
+        threads.forEach { it.join() }
+        // One pass sends everything; the other then finds the queue empty. No gesture is sent twice.
+        assertEquals(setOf(UploadOutcome.Uploaded(5, 50, 0), UploadOutcome.NothingToSend), results.toSet())
+        assertEquals(5, puts.size)
+        assertEquals(0, outbox.unsynced())
+    }
+
     @Test fun aNetworkFailureRetries() {
         outbox.add(g(1))
         server.close()

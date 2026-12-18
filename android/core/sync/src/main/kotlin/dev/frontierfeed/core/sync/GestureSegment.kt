@@ -35,6 +35,9 @@ object GestureSegment {
     private val CARD_ID = Regex("^c1-[0-9a-f]{16}$")
     private val PROMPT_VERSION = Regex("^[A-Za-z0-9._-]{1,40}$")
 
+    /** 2100-01-01 UTC in epoch ms: the schema's maximum for `at` and `created_at`. */
+    const val MAX_AT_MS = 4_102_444_800_000L
+
     val KINDS: Set<String> = GestureKind.entries.map { it.wire }.toSet()
     val LONG_PRESS_DETAILS: Set<String> = LongPressChoice.entries.map { it.wire }.toSet()
     val LEFT_DETAILS: Set<String> = setOf(LeftDetail.BACKGROUND, LeftDetail.DISMISSED, LeftDetail.END)
@@ -62,7 +65,7 @@ object GestureSegment {
      */
     fun sanitize(g: GestureEntity): GestureEntity? {
         if (!UUID_RE.matches(g.id) || !CARD_ID.matches(g.cardId) || g.kind !in KINDS) return null
-        if (g.slide !in 1..5 || g.at < 0 || g.tzOffsetMin !in -840..840) return null
+        if (g.slide !in 1..5 || g.at !in 0..MAX_AT_MS || g.tzOffsetMin !in -840..840) return null
         val pv = g.promptVersion?.takeIf { PROMPT_VERSION.matches(it) }
         val base = g.copy(durationMs = null, quick = null, detail = null, sentence = null, promptVersion = pv)
         return when (g.kind) {
@@ -90,7 +93,7 @@ object GestureSegment {
                 put("format", FORMAT)
                 put("segment_id", segmentId)
                 put("device", deviceId)
-                put("created_at", createdAtMillis)
+                put("created_at", createdAtMillis.coerceIn(0, MAX_AT_MS))   // a broken clock can't break the schema
                 put("events", gestures.size)
             },
         ).append('\n')
