@@ -51,8 +51,10 @@ sealed interface UploadOutcome {
  *
  * Each pass takes up to [batchSize] of the oldest unsent gestures, PUTs them as one segment, then
  * marks them sent. If the PUT succeeds and the marking doesn't (the app is killed in between), the
- * next pass sends them again: the same batch gets the same segment key and overwrites itself, and
- * the job deduplicates gestures by id anyway. Repeats until the queue is empty or [maxSegments].
+ * next pass sends them again: the same batch on the same UTC day gets the same segment key and
+ * overwrites itself. A retry on a later day, or with more gestures added to the batch, writes a
+ * new object; the job deduplicates gestures by id, which is the real guarantee. Repeats until the
+ * queue is empty or [maxSegments].
  *
  * A 401/403 does not mark the whole set-up code rejected (that would stop card syncing too); it is
  * recorded and the gestures wait. Plain Kotlin, tested against a fake R2. Logs nothing.

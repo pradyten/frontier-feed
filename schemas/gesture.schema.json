@@ -21,7 +21,7 @@
       "properties": {
         "type": { "const": "segment" },
         "format": { "const": 1, "description": "This file's format. A reader skips segments whose format it doesn't know." },
-        "segment_id": { "$ref": "#/$defs/uuid", "description": "Also in the object key. The same set of gestures always gets the same id, so a retried upload overwrites itself." },
+        "segment_id": { "$ref": "#/$defs/uuid", "description": "Also in the object key. The same set of gestures always gets the same id, so a retried upload on the same UTC day overwrites itself; otherwise the job deduplicates by gesture id." },
         "device": { "$ref": "#/$defs/uuid", "description": "The install's random id; must match the key's <device> folder." },
         "created_at": { "type": "integer", "minimum": 0, "description": "Epoch milliseconds (UTC) when the phone wrote the segment." },
         "events": { "type": "integer", "minimum": 1, "description": "How many gesture lines follow." }

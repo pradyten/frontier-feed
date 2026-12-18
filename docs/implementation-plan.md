@@ -690,9 +690,10 @@ Kotlin, Jetpack Compose, Room, WorkManager, Coil, kotlinx.serialization (`requir
 - `GestureUploader` (`:core:sync`) takes up to 500 unsent gestures, oldest first, and PUTs them as
   one JSONL segment to the sync bucket at `gestures/<device>/YYYY-MM-DD-<id>.jsonl` (UTC date), then
   marks them sent. It repeats until the queue is empty (at most 20 segments a run).
-- The segment id is a name-based UUID of the gesture ids in it, so a retry of the same batch
-  overwrites its own object. If the app dies between the PUT and the marking, the next segment
-  repeats those gestures; the job deduplicates by gesture id.
+- The segment id is a name-based UUID of the gesture ids in it, so a retry of the same batch on
+  the same UTC day overwrites its own object. If the app dies between the PUT and the marking, the
+  next upload repeats those gestures (in a new object if the day or the batch changed); the job
+  deduplicates by gesture id, which is the real guarantee.
 - Before encoding, each gesture is filtered against the schema: fields that don't belong to its
   kind and unknown `detail` values are dropped, and gestures that can't be sent (an unknown kind,
   a malformed id) are marked done and counted, so they never block the queue. No text can leave.

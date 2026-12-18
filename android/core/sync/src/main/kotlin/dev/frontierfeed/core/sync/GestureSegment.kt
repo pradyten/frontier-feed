@@ -44,7 +44,8 @@ object GestureSegment {
 
     /**
      * The same gestures always get the same segment id (a name-based UUID of their ids), so if an
-     * upload is retried with the same batch it overwrites its own object instead of adding one.
+     * upload is retried with the same batch on the same UTC day (the key's date) it overwrites its
+     * own object instead of adding one. Otherwise the job's dedup by gesture id covers the repeat.
      */
     fun segmentId(gestureIds: List<String>): String =
         UUID.nameUUIDFromBytes(gestureIds.joinToString("\n").toByteArray()).toString()
