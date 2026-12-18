@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/pradyten/frontier-feed/schemas/app-config.schema.json",
   "title": "frontier-feed phone settings (app-config.json), schema version 1",
-  "description": "Written by the nightly job at publish from config/pipeline.yaml (backend/frontier_feed/app_config.py) and read by the phone, which keeps built-in defaults for when the file is missing or invalid (#59). The phone ignores keys it doesn't know, so additions are safe. Additive changes keep schema_version; anything else bumps it. Shares summing to about 1 and unique group keys and names can't be expressed here: app_config.check() checks them.",
+  "description": "Written by the nightly job at publish from config/pipeline.yaml (backend/frontier_feed/app_config.py) and read by the phone, which keeps built-in defaults for when the file is missing or invalid (#59). The phone ignores keys it doesn't know, so an older app reads a newer file; this schema stays strict (no extra keys) so the job's output matches it exactly. Additive changes keep schema_version; anything else bumps it. Shares summing to about 1 and unique group keys and names can't be expressed here: app_config.check() checks them.",
   "type": "object",
   "additionalProperties": false,
   "required": ["schema_version", "groups", "gestures", "retention", "figures"],

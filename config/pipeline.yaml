@@ -402,7 +402,7 @@ cards:
 # Group names, shares and colours come from fields.active above; the values below are the rest.
 # Change them here, not in the app: the next published night carries them to the phone.
 # The file goes next to the night's bundle, so it follows the same switch: cards.night.publish_prefix
-# ("review/" until #38 ships; the top level before that key exists and for dry runs).
+# ("review/" until #38 ships; the top level for dry runs).
 app:
   gestures:
     # A swipe away from the hook faster than this counts as "quick" (requirements §6). Reason: a

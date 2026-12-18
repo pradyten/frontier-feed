@@ -133,11 +133,13 @@ def test_written_next_to_the_bundle(cfg, dry, expected):
     assert got == app_config.build(cfg)
 
 
-def test_without_the_prefix_key_it_goes_to_the_top_level():
-    """With no cards.night.publish_prefix, real bundles are published at the top level, so is this."""
+def test_real_night_without_the_prefix_key_raises():
+    """No silent fallback to the top level, where the phone reads: real cards stay in review/ (#81)."""
     c = copy.deepcopy(CFG)
     (c["cards"].get("night") or {}).pop("publish_prefix", None)
-    assert app_config.prefix(c, {"dry_run": False}) == ""
+    with pytest.raises(KeyError):
+        app_config.prefix(c, {"dry_run": False})
+    assert app_config.prefix(c, {"dry_run": True}) == ""
 
 
 def test_invalid_config_fails_before_the_bundle_is_written():

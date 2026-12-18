@@ -5,8 +5,8 @@ Every value comes from config/pipeline.yaml: group names, shares and colours fro
 also checks what JSON Schema can't (shares sum to about 1, unique keys and names).
 
 It goes next to the night's bundle: under `cards.night.publish_prefix` ("review/" until #38
-ships) for real nights and at the top level for dry runs. `job.Publish` uses `prefix` for both
-files, so they can't drift. The file holds no personal data.
+ships) for real nights and at the top level for dry runs. `job.Publish` uses `prefix` for the
+bundle, the index and this file, so they can't drift. The file holds no personal data.
 """
 
 from __future__ import annotations
@@ -63,10 +63,13 @@ def check(app: dict) -> list[str]:
 
 
 def prefix(cfg: dict, night: dict) -> str:
-    """Where tonight's files go in the cards bucket: the same place as the night's bundle."""
+    """Where tonight's files go in the cards bucket: the bundle, the index and app-config.json all
+    use this one value. Dry runs write at the top level. A real night needs
+    `cards.night.publish_prefix` and raises KeyError without it, so a missing key can't put
+    unchecked cards where the phone reads them (#81)."""
     if night.get("dry_run"):
         return ""
-    return ((cfg.get("cards") or {}).get("night") or {}).get("publish_prefix", "")
+    return cfg["cards"]["night"]["publish_prefix"]
 
 
 def checked(cfg: dict) -> dict:
