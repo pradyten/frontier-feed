@@ -56,7 +56,7 @@ jobs:
 
       - name: Build, unit tests, lint
         working-directory: android
-        run: ./gradlew --continue :core:model:test :core:r2:test testDebugUnitTest assembleDebug lintDebug
+        run: ./gradlew --continue :core:model:test :core:r2:test :core:ranking:test testDebugUnitTest assembleDebug lintDebug
 
       - name: Room schema is committed
         run: |

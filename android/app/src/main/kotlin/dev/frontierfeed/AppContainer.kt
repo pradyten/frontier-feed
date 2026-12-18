@@ -5,14 +5,18 @@ import dev.frontierfeed.core.data.CredentialStore
 import dev.frontierfeed.core.data.DeviceId
 import dev.frontierfeed.core.data.FeedDatabase
 import dev.frontierfeed.core.data.KeystoreKeyProvider
+import dev.frontierfeed.core.model.AppConfig
 import dev.frontierfeed.core.r2.R2Client
 import dev.frontierfeed.core.sync.CredentialUnavailableException
 import dev.frontierfeed.core.sync.RoomOpsMeter
 import dev.frontierfeed.core.sync.RoomSyncStore
 import dev.frontierfeed.core.sync.SyncCredentials
 import dev.frontierfeed.core.sync.SyncEngine
+import dev.frontierfeed.feed.FeedRepository
 import okhttp3.OkHttpClient
 import java.io.File
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 /**
@@ -41,6 +45,13 @@ class AppContainer(context: Context) {
 
         override fun markRejected() = credentials.markRejected()
     }
+
+    /** Built-in defaults until cards/app-config.json is read (a later #59 PR). */
+    val appConfig: AppConfig = AppConfig.DEFAULT
+    val feedRepository by lazy { FeedRepository(database.readingDao(), appConfig) }
+
+    /** One background thread for reading-state writes, so gestures land in the order they happened. */
+    val readingWrites: ExecutorService = Executors.newSingleThreadExecutor()
 
     fun syncEngine() = SyncEngine(RoomSyncStore(database.feedDao()), syncCredentials)
 }

@@ -613,13 +613,36 @@ Kotlin, Jetpack Compose, Room, WorkManager, Coil, kotlinx.serialization (`requir
   code, so the same app points at the dev buckets (`ff-cards-dev`, `ff-sync-dev`) or the real
   ones. If the R2 token form has no hard expiry, the date is a rotation reminder.
 
+**As built in #59 (first PR, feed part 1).** Code-level choices:
+- `:core:ranking` (pure JVM) holds `FeedRanker`: smooth weighted round-robin over the groups by
+  their shares, with running credits kept in `sync_state` (`rotation_credits`) so shares hold
+  across days; newest bundle, then the bundle's own order (`card.position`), then prior score
+  within a group. A group with no cards skips its turn; a group missing from the config gets the
+  smallest share.
+- Seen cards (owner's decision 3 on #59): a card is seen once its hook settles on screen; it
+  stays reachable, before the opening page, until a newer bundle with cards arrives
+  (`card_state.seen_bundle`), then leaves the feed. "Not interesting" and "Junk" remove it at
+  once. Saved cards stay on the phone for Saved (M2) but leave the feed like any other.
+- `GestureTracker` (pure, in `:core:model`) turns pager settles into events; `left` has a
+  `detail` (`background`, `dismissed`, `end`) when it isn't a swipe, and only swipes get `quick`.
+  Going to the background closes the visit, so a killed app loses nothing.
+- Room version 2 (auto-migration, no spec): `card.position`, `card_state`, `gesture`. Each
+  gesture is written at once, on one background thread so writes keep their order.
+- `:ui`: one generic renderer; each slide body is one `BasicText` with
+  `TextAutoSize.StepBased` set to exactly two sizes. Maths goes through a `MathRenderer`
+  interface (spike S3 on #4); M1's `MonospaceLatex` draws `$...$` as raw LaTeX in an
+  `InlineTextContent` so each sentence stays one tap target. Only extractor-shaped `$` pairs
+  count as maths, so prices stay text. Fonts are bundled (OFL), not downloadable.
+- Still to come in #59: the gesture schema and upload to `ff-sync`, `app-config.json` (job side
+  and phone side), figure download, expiry clean-up in the sync worker.
+
 **Room schema (M1, grows in M2):**
 
 | Table | Columns |
 |---|---|
 | `card` | id PK, json (the card), group, lane, prior, created, expires, bundle_date, abstract_only |
-| `card_state` | card_id, first_seen, last_slide_reached, finished, saved, dismissed |
-| `gesture` | id, card_id, kind, slide, at, duration_ms, synced |
+| `card_state` | card_id, first_seen, seen_bundle, last_slide_reached, finished, saved, dismissed |
+| `gesture` | id, card_id, kind, slide, at, tz_offset_min, duration_ms, quick, detail, sentence, prompt_version, synced |
 | `concept` | id, name, status, full_count, reminder_count, last_seen, resets (M2) |
 | `collection`, `saved_item` | Saved and collections (M2) |
 | `ranker_state` | key, json (M3: affinities, rotation position) |
