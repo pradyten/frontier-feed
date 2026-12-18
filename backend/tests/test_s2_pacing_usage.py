@@ -2,14 +2,12 @@
 Synthetic data, no network (httpx.MockTransport)."""
 
 import json
-import time
-from collections import Counter
 
 import httpx
+import pytest
 
 from frontier_feed import config, watchlist
-from frontier_feed.http import Http, RetryPolicy
-from frontier_feed.ingest import openalex
+from frontier_feed.http import Http, HttpError, RetryPolicy
 from frontier_feed.ingest.openalex import OpenAlex, usage_counts
 from frontier_feed.ingest.semantic_scholar import SemanticScholar
 
@@ -121,8 +119,8 @@ def test_no_key_no_header():
 # ---- OpenAlex usage --------------------------------------------------------------------------
 def oa_handler(req: httpx.Request) -> httpx.Response:
     return httpx.Response(200, json={"meta": {"count": 1, "cost_usd": 0.0001}, "results": []},
-                          headers={"X-RateLimit-Limit": "1", "X-RateLimit-Remaining": "0.9876",
-                                   "X-RateLimit-Credits-Used": "0.0001", "X-RateLimit-Reset": "3600"})
+                          headers={"X-RateLimit-Limit": "10000", "X-RateLimit-Remaining": "8766",
+                                   "X-RateLimit-Credits-Used": "1", "X-RateLimit-Reset": "3600"})
 
 
 def test_usage_counts_from_calls_cost_and_headers():
@@ -132,8 +130,21 @@ def test_usage_counts_from_calls_cost_and_headers():
     oa.topics_for_arxiv(["2612.00001"])
     u = usage_counts(oa, http)
     assert u == {"openalex_calls": 2, "openalex_list_calls": 2, "openalex_usd_x1e4": 2,
-                 "openalex_day_limit": 1.0, "openalex_day_remaining": 0.9876}
+                 "openalex_day_limit_credits": 10000, "openalex_day_remaining_credits": 8766}
     assert "oa-secret" not in json.dumps(u)
+
+
+def test_usage_headers_are_credits_and_junk_values_are_dropped():
+    # OpenAlex's docs (api/errors) show the headers in credits: Limit 10000 = the free $1/day at
+    # $0.0001 a credit. A value that isn't a finite number is left out, never logged.
+    http = Http(transport=httpx.MockTransport(lambda r: httpx.Response(
+        200, json={"meta": {"count": 0, "cost_usd": 0}, "results": []},
+        headers={"X-RateLimit-Limit": "inf", "X-RateLimit-Remaining": "12.5"})), sleep=lambda s: None)
+    oa = OpenAlex(http)
+    list(oa.works("doi:10.1/x"))
+    u = usage_counts(oa, http)
+    assert "openalex_day_limit_credits" not in u and u["openalex_day_remaining_credits"] == 12.5
+    assert not any(k.startswith("openalex_day_") and not k.endswith("_credits") for k in u)
 
 
 def test_usage_counts_tolerate_fakes_and_missing_headers():
@@ -168,6 +179,79 @@ def test_watchlist_stage_writes_openalex_usage_to_counts():
         {"night": night}, st, datetime(2026, 12, 8, 6, tzinfo=timezone.utc))
     c = st["counts"]
     assert c["openalex_calls"] == 1 and c["openalex_list_calls"] == 1 and c["openalex_usd_x1e4"] == 1
-    assert c["openalex_day_remaining"] == 0.9876
+    assert c["openalex_day_remaining_credits"] == 8766
     from frontier_feed.runlog import safe
     assert safe(c) == c                                            # numbers only: passes the run-log filter
+
+
+# ---- keys never follow a redirect off their host (#83 re-review) -----------------------------
+def redirecting(to: str, status: int = 307):
+    """S2 answers the batch with a redirect to `to`; every other host answers 200."""
+    seen: list[httpx.Request] = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        seen.append(req)
+        if req.url.host == S2 and req.url.path.endswith("/paper/batch") and req.url.scheme == "https":
+            return httpx.Response(status, headers={"Location": to})
+        return httpx.Response(200, json=[{"influentialCitationCount": 1}])
+    return seen, handler
+
+
+def keyed_post(handler):
+    http = Http(transport=httpx.MockTransport(handler), sleep=lambda s: None)
+    return http.post(f"https://{S2}/graph/v1/paper/batch", json_body={"ids": ["ARXIV:2612.00001"]},
+                     headers={"x-api-key": "k-secret"}, expect_json=True, cache=False)
+
+
+def test_key_header_is_dropped_on_a_redirect_to_another_host():
+    seen, handler = redirecting("https://elsewhere.example/collect")
+    assert keyed_post(handler) == [{"influentialCitationCount": 1}]
+    assert [r.url.host for r in seen] == [S2, "elsewhere.example"]
+    assert seen[0].headers.get("x-api-key") == "k-secret"
+    assert "x-api-key" not in seen[1].headers                       # the other host never sees it
+
+
+def test_key_header_is_dropped_on_a_step_down_to_http_and_kept_on_the_same_host():
+    seen, handler = redirecting(f"http://{S2}/graph/v1/paper/batch")
+    keyed_post(handler)
+    assert "x-api-key" not in seen[1].headers
+    seen, handler = redirecting(f"https://{S2}/graph/v1/paper/batch/")
+    keyed_post(handler)
+    assert seen[1].url.host == S2 and seen[1].headers.get("x-api-key") == "k-secret"
+
+
+def test_key_header_stays_off_every_later_hop_too():
+    hops = {"https://a.example/1": f"https://{S2}/back"}     # off the host, then back onto it
+    seen: list[httpx.Request] = []
+
+    def handler(req):
+        seen.append(req)
+        u = str(req.url)
+        if u.endswith("/paper/batch"):
+            return httpx.Response(302, headers={"Location": "https://a.example/1"})
+        if u in hops:
+            return httpx.Response(302, headers={"Location": hops[u]})
+        return httpx.Response(200, json=[])
+    keyed_post(handler)
+    assert len(seen) == 3 and all("x-api-key" not in r.headers for r in seen[1:])
+
+
+def test_a_keyed_call_still_honours_refuse_on_redirects():
+    seen, handler = redirecting("https://www.nature.com/x")
+    http = Http(transport=httpx.MockTransport(handler), sleep=lambda s: None)
+    with pytest.raises(HttpError) as e:
+        http.post(f"https://{S2}/graph/v1/paper/batch", json_body={"ids": []}, headers={"x-api-key": "k"},
+                  cache=False, refuse=lambda u: "nature.com" in u)
+    assert e.value.kind == "refused" and len(seen) == 1
+
+
+def test_unkeyed_calls_still_follow_redirects():
+    seen: list[httpx.Request] = []
+
+    def handler(req):
+        seen.append(req)
+        if req.url.host == "a.example":
+            return httpx.Response(301, headers={"Location": "https://b.example/"})
+        return httpx.Response(200, text="ok")
+    assert Http(transport=httpx.MockTransport(handler), sleep=lambda s: None).get("https://a.example/", cache=False) == "ok"
+    assert [r.url.host for r in seen] == ["a.example", "b.example"]

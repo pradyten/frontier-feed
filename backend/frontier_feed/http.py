@@ -8,7 +8,8 @@
   time budget holds even through a storm of 503s.
 - An optional disk cache (data/cache, gitignored) so a second run doesn't re-fetch.
 - Secrets (API keys) are never part of a cache key, a log line or an error message; error
-  messages and retry log lines name the host (and path) only, never params.
+  messages and retry log lines name the host (and path) only, never params. A key sent in a
+  header (`x-api-key`, Authorization) is never forwarded on a redirect to another host or to http.
 - Per-host counters, so the run log can report calls and (for OpenAlex) usage per day
   (`ingest.openalex.usage_counts` reads `calls` and `headers_seen`).
 """
@@ -103,6 +104,13 @@ def redact(url: str, params: dict | None = None) -> str:
     """The URL as it may appear in logs and cache keys: secret params dropped."""
     safe = {k: v for k, v in (params or {}).items() if k.lower() not in SECRET_PARAMS}
     return url + ("?" + urlencode(sorted(safe.items()), doseq=True) if safe else "")
+
+
+def _same_host(a: httpx.URL, b: httpx.URL) -> bool:
+    """True when a secret header may go on from a to b: same host and port, and no step down
+    from https to http."""
+    return (a.host.lower() == b.host.lower() and a.port == b.port
+            and not (a.scheme == "https" and b.scheme != "https"))
 
 
 class Http:
@@ -200,9 +208,14 @@ class Http:
 
     def _send(self, method, url, params, json_body, headers, refuse, stream=False):
         req = self._client.build_request(method, url, params=params, json=json_body, headers=headers)
-        if not refuse:
+        keyed = any(k.lower() in SECRET_HEADERS for k in (headers or {}))
+        if not refuse and not keyed:
             return self._client.send(req, stream=stream)
-        # follow redirects by hand, checking each target before it's requested
+        # Follow redirects by hand: check each target before it's requested (refuse), and keep a
+        # key header on the host it was meant for. httpx's own redirect handling strips only
+        # Authorization off-origin; an `x-api-key` (Semantic Scholar) would follow a redirect to
+        # any host (#83 re-review). So a secret header is dropped from any hop whose host differs
+        # from the original request's, or that leaves https.
         r = self._client.send(req, stream=stream, follow_redirects=False)
         hops = 0
         while r.is_redirect and r.next_request is not None:
@@ -211,8 +224,12 @@ class Http:
             if hops >= self.MAX_REDIRECTS:
                 raise httpx.TooManyRedirects("too many redirects", request=nreq)
             nxt = str(nreq.url)
-            if refuse(nxt):
+            if refuse and refuse(nxt):
                 raise HttpError(f"refused redirect: {where(nxt)}", host=urlsplit(nxt).netloc, kind="refused")
+            if keyed and not _same_host(req.url, nreq.url):
+                for k in [k for k in nreq.headers if k.lower() in SECRET_HEADERS]:
+                    del nreq.headers[k]
+                log.info("redirect off %s: key header dropped", req.url.host)
             r = self._client.send(nreq, stream=stream, follow_redirects=False)
             hops += 1
         return r

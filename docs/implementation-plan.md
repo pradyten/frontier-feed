@@ -756,6 +756,7 @@ holds no secret.
 | arXiv categories per active field | `fields.active.<group>.arxiv` | job |
 | Watch-list window, proven bar, per group | `watchlist.groups.<group>.{window_days, bar}` (default `watchlist.default_window_days`, `watchlist.bar`) | job (S5) |
 | Watch-list refresh cadence, HF cap | `watchlist.{young_days, refresh_every_days, crossref_every_days, hf_every_days, hf_max_per_night}` | job (#55) |
+| Semantic Scholar pacing, retries, nightly time budget | `watchlist.s2.{min_interval_s, retry, time_budget_s}` | job (#55, PR #99) |
 | Day-0 judge on/off, bar, k, short-list size | `judge_day0.{enabled, bar, k, shortlist, pairwise_top}` | job (S5) |
 
 ---

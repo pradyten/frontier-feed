@@ -7,7 +7,11 @@ Verified against help.openalex.org (2026-12-05):
   Re-checked 2026-12-17 (help.openalex.org/api/authentication): every response carries
   X-RateLimit-Limit ("your total daily budget"), X-RateLimit-Remaining ("remaining for today"),
   X-RateLimit-Credits-Used ("cost of this request") and X-RateLimit-Reset (seconds to midnight UTC).
-  `usage_counts` puts the night's calls, cost and the last Limit/Remaining seen into the run log.
+  Units: credits, not USD. help.openalex.org/api/errors shows `X-RateLimit-Limit: 10000` with
+  `X-RateLimit-Credits-Used: 1` and says error responses cost "0 credits"; access/example-costs
+  prices a list call at 1 credit = $0.0001 (so the free $1/day is 10,000 credits). `meta.cost_usd`
+  is in USD. `usage_counts` puts the night's calls, cost and the last Limit/Remaining seen into the
+  run log, the headers under *_credits keys (credits / 1e4 = USD, the scale of openalex_usd_x1e4).
 - `is_retracted` is on every work. Measured 2026-12-07: a list call filtered by DOI returns a
   retracted work with is_retracted true (an earlier note here said lists drop them; not so).
 - abstracts only as `abstract_inverted_index`.
@@ -16,6 +20,7 @@ Verified against help.openalex.org (2026-12-05):
 from __future__ import annotations
 
 import logging
+import math
 import os
 import re
 from datetime import date, timedelta
@@ -34,24 +39,28 @@ MAX_OR = 100        # values in one OR filter (measured 2026-12-07: 100 arXiv DO
 DEFAULT_FIELDS = ["17", "31", "26", "22", "21", "25"]
 
 HOST = urlsplit(BASE).netloc
-# usage headers read into the run log (the last response's values: today's budget as of the run's end)
-USAGE_HEADERS = {"x-ratelimit-limit": "openalex_day_limit", "x-ratelimit-remaining": "openalex_day_remaining"}
+# usage headers read into the run log (the last response's values: today's budget as of the run's
+# end). OpenAlex reports them in credits (1 credit = $0.0001; see the module docstring).
+USAGE_HEADERS = {"x-ratelimit-limit": "openalex_day_limit_credits",
+                 "x-ratelimit-remaining": "openalex_day_remaining_credits"}
 
 
 def usage_counts(oa, http) -> dict:
     """OpenAlex usage for the run log's counts: network calls (retries included), list calls,
     cost from meta.cost_usd (x1e4, an int like the collect stage's other money counts) and the
-    daily budget headers as OpenAlex reports them. Numbers only: never a URL, a key or a header
-    other than the two named above. Tolerates test fakes without counters."""
+    daily budget headers in credits, as OpenAlex reports them. Numbers only: never a URL, a key or
+    a header other than the two named above. Tolerates test fakes without counters."""
     out = {"openalex_calls": int((getattr(http, "calls", None) or {}).get(HOST, 0)),
            "openalex_list_calls": int(getattr(oa, "list_calls", 0) or 0),
            "openalex_usd_x1e4": round(float(getattr(oa, "cost_usd", 0.0) or 0.0) * 1e4)}
     seen = (getattr(http, "headers_seen", None) or {}).get(HOST) or {}
     for header, key in USAGE_HEADERS.items():
         try:
-            out[key] = round(float(seen[header]), 4)
+            v = round(float(seen[header]), 4)
         except (KeyError, TypeError, ValueError):
             continue
+        if math.isfinite(v):                         # "inf"/"nan" would not survive JSON
+            out[key] = int(v) if v.is_integer() else v
     return out
 
 
