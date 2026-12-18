@@ -173,8 +173,7 @@ day one; slow backfill rather than bursts).
 
 | Gesture | Meaning | Signal |
 |---|---|---|
-| Share to Claude | Wanted to go deeper | Strongest positive |
-| Double-tap | Fascinating | Strong positive |
+| Share to Claude (shares only the paper's title and link) | Wanted to go deeper | Strongest positive |
 | Save | Keep it | Strong positive |
 | Open the paper | Wanted the source | Strong positive |
 | Reach the last slide | Fully engaged | Strong positive; also a card-quality signal |

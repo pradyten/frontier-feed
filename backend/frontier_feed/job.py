@@ -23,7 +23,7 @@ import sys
 import traceback
 from datetime import datetime, timedelta, timezone
 
-from . import alerts, bundle, config, runlog
+from . import alerts, app_config, bundle, config, runlog
 from .http import describe
 from .jobstate import (JobState, add_run, advance, apply_adjustments, console_check, iso, max_failures_for,
                        meters, new_night, parse_iso, record_failure, utcnow)
@@ -53,7 +53,8 @@ class DryBatch:
 
 
 class Publish:
-    """Writes the night's bundle (validated by check_bundle) and adds it to cards/index.json."""
+    """Writes the night's bundle (validated by check_bundle), adds it to cards/index.json and writes
+    the phone's settings next to them (app-config.json, #59)."""
     name, final = "publish", True
 
     def __init__(self, storage: Storage, cfg: dict, cards_stage=None):
@@ -61,17 +62,17 @@ class Publish:
         self.cards_stage = cards_stage          # the night's Cards stage (shares its client and clock)
 
     def start(self, night, stage, now):
+        app = app_config.checked(self.cfg)      # an invalid app config fails before anything is written
         counts: dict = {}
+        prefix = app_config.prefix(self.cfg, night)
         if night.get("dry_run"):
             cards: list[dict] = []              # dry run: no cards
-            prefix = ""
         else:
             # the cards stage's passed cards; unfinished ones are carried to the next night (#57)
             from .cards.stage import Cards, finalize
             cards_stage = self.cards_stage or Cards(self.s, self.cfg)
             cards, counts = finalize(cards_stage, night, now)
-            # real cards go to the review folder until #38 ships (M1c); the phone reads bundles/
-            prefix = self.cfg["cards"]["night"]["publish_prefix"]
+            # real cards go to the review folder (app_config.prefix) until #38 ships (M1c)
         b = bundle.make_bundle(cards, datetime.fromisoformat(night["night"]).date())
         problems = bundle.check_bundle(b, self.cfg["cards"]["word_caps"], self.cfg["cards"]["cap_tolerance"])
         if problems:
@@ -85,6 +86,7 @@ class Publish:
         index["bundles"].append({"date": night["night"], "key": key, "cards": len(cards)})
         index["bundles"].sort(key=lambda x: x["date"])
         self.s.put_json("cards", index_key, index)
+        app_config.publish(self.s, app, prefix)          # next to the bundle, same prefix
         if not night.get("dry_run"):
             from .cards.stage import mark_published
             mark_published(cards_stage, night, cards)    # only once the bundle is written

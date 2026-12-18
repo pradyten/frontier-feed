@@ -513,7 +513,8 @@ cards/                       written by the job, read by the phone
   index.json                 list of bundles with dates and sizes
   bundles/YYYY-MM-DD.json    the night's cards
   figures/<card-id>.<ext>
-  app-config.json            phone-side tunables (section 6)
+  app-config.json            phone-side tunables (section 6; schemas/app-config.schema.json).
+                             Written at publish next to the bundle, so under review/ until #38 ships
   status.json                last run: time, cards published, failures, cap notice
   concept-index.jsonl        card id → concept ids and the slide explaining each (kept forever)
 sync/                        written by the phone, read by the job
@@ -661,10 +662,11 @@ Kotlin, Jetpack Compose, Room, WorkManager, Coil, kotlinx.serialization (`requir
 - Nothing scrolls inside a slide: text size steps down once if needed, and the tolerance in the
   schema keeps that rare. M1 measures on-phone fit and logs slides that needed the step-down.
 - LaTeX is shown as plain text in M1 (S3 in M4).
-- Tapping a sentence opens a bottom sheet with its `cited_text` and the source.
+- Tapping a sentence opens a bottom sheet with its `cited_text` and the source at once (no
+  double-tap gesture, so no double-tap delay; #59).
 
 **Gesture capture:** from page changes of `VerticalPager` and the per-card `HorizontalPager`, with
-timestamps; double-tap; the long-press sheet; save; open paper; share to Claude.
+timestamps; the long-press sheet; save; open paper; share to Claude (title and link only, #59).
 - Quick swipe-away is "left the hook within `quick_swipe_s` (2 s)".
 - Dwell time is recorded only to apply that threshold. It is never a ranking or quality target
   (§6).
@@ -696,6 +698,11 @@ holds no secret.
   repo. Read by `config.py` (built in S4); every value has its reason and what tunes it.
 - **Phone side:** an `app:` section of `pipeline.yaml`, written by the job to `cards/app-config.json`
   each night, so phone tunables change without a new APK. The phone falls back to built-in defaults.
+  Built (#59, `backend/frontier_feed/app_config.py`): the file holds the active groups (key, name,
+  share, colour, text colour from `fields.active`) and the `app` sections below; its contract is
+  `schemas/app-config.schema.json` with the example `schemas/examples/app-config.example.json`
+  (regenerate with `python -m frontier_feed.app_config`). It's written at publish next to the
+  night's bundle (`cards.night.publish_prefix`). The `app.concepts` and `app.ranking` keys come in M2/M3.
 
 | Tunable (architecture brief) | Key | Read by |
 |---|---|---|
@@ -710,6 +717,9 @@ holds no secret.
 | Interest half-life | `app.ranking.half_life_days` | phone |
 | Quick swipe-away (~2 s) | `app.gestures.quick_swipe_s` | phone |
 | Unseen item expiry (~90 days) | `app.retention.unseen_days` (+ job deletion) | both |
+| How long a seen card stays in the feed (until the next bundle) | `app.retention.seen_until` | phone |
+| Largest figure downloaded per card (2 MB) | `app.figures.max_bytes` | phone |
+| Field colour and text shade per active group | `fields.active.<group>.{color, text_color}` | phone |
 | Card margin over recent reading (1.5×) | `cards.margin` | job |
 | Word-cap tolerance (+15%) | `cards.cap_tolerance` | job (exists) |
 | Per-night spend ceiling (3×) | `budget.night_ceiling` | job |
