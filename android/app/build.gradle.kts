@@ -34,6 +34,8 @@ android {
 
 dependencies {
     implementation(project(":core:sync"))
+    implementation(project(":core:ranking"))
+    implementation(project(":ui"))
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.lifecycle.runtime.ktx)

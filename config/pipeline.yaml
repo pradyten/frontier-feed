@@ -20,6 +20,8 @@ fields:
     ai_ml:
       name: AI and ML
       share: 0.283
+      color: "#0C8DA0"        # design.md; the phone tints the hook and Explore band with it
+      text_color: "#0A7686"   # darker shade for coloured text, >= 4.5:1 on the grounds (test_app_config)
       arxiv: [cs.LG, cs.AI, cs.CL, cs.CV, stat.ML, cs.NE, cs.MA, cs.IR]
       primary_subfields: &ai_subfields ["1702", "1707"]   # Artificial Intelligence; Computer Vision and Pattern Recognition
       # No journal lane (product decision on PR #66, owner agreed): S4's CS journals qualified at 5%,
@@ -32,6 +34,8 @@ fields:
     robotics:
       name: Robotics and self-driving
       share: 0.283
+      color: "#F0601E"        # design.md; the phone tints the hook and Explore band with it
+      text_color: "#B64917"   # darker shade for coloured text, >= 4.5:1 on the grounds (test_app_config)
       arxiv: [cs.RO]
       primary_topics:
         - T10653   # Robot Manipulation and Learning
@@ -47,6 +51,9 @@ fields:
     pharma_health:
       name: AI in pharma and health
       share: 0.283
+      color: "#B5179E"        # design.md; the phone tints the hook and Explore band with it
+      text_color: "#B5179E"   # the base is already dark enough for text (>= 4.5:1, test_app_config)
+      # Colour: magenta, the owner's pick (#59 plan review, 2026-12-17).
       # Not eess.IV: general image processing would pull ordinary vision papers out of AI and ML.
       arxiv: [q-bio.BM, q-bio.QM, q-bio.GN, q-bio.MN, q-bio.TO, q-bio.CB, physics.med-ph]
       any_topic_subfields: &health_subfields
@@ -78,6 +85,8 @@ fields:
       # astro-ph or gr-qc, which the categories below already catch.
       name: Space, astrophysics and cosmology
       share: 0.075
+      color: "#1A87D9"        # design.md; the phone tints the hook and Explore band with it
+      text_color: "#1670B4"   # darker shade for coloured text, >= 4.5:1 on the grounds (test_app_config)
       arxiv: [astro-ph.CO, astro-ph.HE, astro-ph.GA, astro-ph.SR, astro-ph.EP, gr-qc]
       primary_subfields: ["3103"]   # Astronomy and Astrophysics
       primary_topics:
@@ -97,6 +106,8 @@ fields:
     quantum:
       name: Quantum
       share: 0.075
+      color: "#6A4CFF"        # design.md; the phone tints the hook and Explore band with it
+      text_color: "#6A4CFF"   # the base is already dark enough for text (>= 4.5:1, test_app_config)
       arxiv: [quant-ph]
       primary_topics:
         - T10682   # Quantum Computing Algorithms and Architecture
@@ -129,26 +140,38 @@ scope:
 # ---- Curated-lane sources (requirements §4) -----------------------------------------------------
 # tier: 1 commentary, 2 editor picks, 4 expert blogs (3 awards: not a weekly source; 5 community
 # below). exclude: link patterns that are the outlet's own pages, not papers. max_refs: papers
-# taken per item (commentary sometimes links background papers too).
+# taken per item (commentary sometimes links background papers too). openalex_commentary sources
+# take 1: the companion paper is the newest reference (decision 2026-12-17).
+# enabled: false switches a source off (the reason goes in a comment). zero_alert_nights: nights in
+# a row with no usable items before the "Curated source silent" alert (default
+# curated.zero_alert_nights); set higher for sources that publish less than weekly.
 sources:
   - {name: quanta, tier: 1, kind: rss, url: "https://www.quantamagazine.org/feed/", max_pages: 4}
   # physics.aps.org pages return 403 to scripts; the covered paper comes from Crossref references.
   - {name: aps_physics, tier: 1, kind: rss, url: "https://feeds.aps.org/rss/recent/physics.xml",
      links_via: crossref_refs, max_refs: 10}
-  - {name: nature_news_views, tier: 1, kind: nature_archive,
-     url: "https://www.nature.com/nature/articles?type=news-and-views&year={year}",
-     exclude: ["d41586"], max_refs: 3}
-  - {name: nature_research_highlights, tier: 1, kind: nature_archive,
-     url: "https://www.nature.com/nature/articles?type=research-highlight&year={year}",
-     exclude: ["d41586"], max_refs: 3}
+  # Journal News & Views come from OpenAlex, never from nature.com pages: nature.com serves GitHub's
+  # runners a bot-check page (Dev run 17 Dec; owner decision 2026-12-17). openalex_source: the
+  # journal's OpenAlex id; work_type: OpenAlex `type` of its N&V; doi_prefix: keeps the journal's own
+  # pieces. The companion paper is the newest reference (see ingest/commentary.py).
+  # Nature itself: news, N&V and Research Highlights are all `type:other` d41586 works in OpenAlex,
+  # and neither OpenAlex nor Crossref tells them apart (measured 17 Dec), so this would take Nature's
+  # news stories too. Off until the owner decides (needs-decision issue).
+  - {name: nature_news_views, tier: 1, kind: openalex_commentary, openalex_source: S137773608,
+     work_type: other, doi_prefix: "10.1038/d41586", max_refs: 1, enabled: false}
   # AI in pharma and health (#51, owner decision 2026-12-16): the only health-AI commentary found
-  # with a companion-paper link. Estimated ~1 in-scope paper a week together; NMI also feeds AI/ML.
-  - {name: nm_news_views, tier: 1, kind: nature_archive,
-     url: "https://www.nature.com/nm/articles?type=news-and-views&year={year}",
-     exclude: ["d41586"], max_refs: 3}
-  - {name: natmachintell_news_views, tier: 1, kind: nature_archive,
-     url: "https://www.nature.com/natmachintell/articles?type=news-and-views&year={year}",
-     exclude: ["d41586"], max_refs: 3}
+  # with a companion-paper link. NMI also feeds AI/ML. Measured in OpenAlex (17 Dec): NMI
+  # `type:other` in 2026 = its 21 N&V exactly; NM `type:other` = 70 against 49 N&V on the journal's
+  # listing (the rest are other short pieces). Rates: NM ~1.1 N&V a week, NMI ~0.4.
+  # zero_alert_nights: each night reads curated.lookback_days (21) back plus the 2-day window, so a
+  # night is silent only when the source had no piece in the last ~23 days. A normal quiet spell
+  # is already absorbed there; 10 more nights for NM (~5 weeks with no N&V, far past its weekly
+  # rate) and 14 for NMI (~5 weeks, against ~2.5 weeks between its pieces) means a broken source
+  # alerts within about two weeks rather than five. Tuned by: false alerts (raise).
+  - {name: nm_news_views, tier: 1, kind: openalex_commentary, openalex_source: S203256638,
+     work_type: other, doi_prefix: "10.1038/s41591", max_refs: 1, zero_alert_nights: 10}
+  - {name: natmachintell_news_views, tier: 1, kind: openalex_commentary, openalex_source: S2912241403,
+     work_type: other, doi_prefix: "10.1038/s42256", max_refs: 1, zero_alert_nights: 14}
   - {name: aas_nova, tier: 1, kind: rss, url: "https://aasnova.org/feed/", max_pages: 3,
      exclude: ["aasnova\\.org"]}
   - {name: ieee_spectrum, tier: 1, kind: rss, urls: ["https://spectrum.ieee.org/feeds/feed.rss",
@@ -158,16 +181,15 @@ sources:
        "https://spectrum.ieee.org/feeds/topic/energy.rss"]}
   - {name: aps_editors_suggestions, tier: 2, kind: rss, item_is_paper: true,
      url: "https://feeds.aps.org/rss/allsuggestions.xml"}
-  - {name: blog_tao, tier: 4, kind: rss, url: "https://terrytao.wordpress.com/feed/", max_pages: 3}
-  - {name: blog_aaronson, tier: 4, kind: rss, url: "https://scottaaronson.blog/?feed=rss2", max_pages: 3}
-  - {name: blog_kalai, tier: 4, kind: rss, url: "https://gilkalai.wordpress.com/feed/", max_pages: 3}
+  # Personal blogs go quiet for weeks (holidays, teaching), so they alert later.
+  - {name: blog_tao, tier: 4, kind: rss, url: "https://terrytao.wordpress.com/feed/", max_pages: 3,
+     zero_alert_nights: 45}
+  - {name: blog_aaronson, tier: 4, kind: rss, url: "https://scottaaronson.blog/?feed=rss2", max_pages: 3,
+     zero_alert_nights: 45}
+  - {name: blog_kalai, tier: 4, kind: rss, url: "https://gilkalai.wordpress.com/feed/", max_pages: 3,
+     zero_alert_nights: 45}
   - {name: blog_complexity, tier: 4, kind: rss, paging: max-results, max_pages: 4,
-     url: "https://blog.computationalcomplexity.org/feeds/posts/default"}
-  # Weekly medical-AI paper picks (#51): every pick linked and in scope, but no posts since Jul 2026
-  # (as of 1 Nov); harmless if it stays quiet. Substack's feed carries full posts with the paper
-  # links; its own pages (subscribe, other posts) are excluded.
-  - {name: doctor_penguin, tier: 4, kind: rss, url: "https://doctorpenguin.substack.com/feed",
-     exclude: ["substack\\.com"], max_refs: 10}
+     url: "https://blog.computationalcomplexity.org/feeds/posts/default", zero_alert_nights: 45}
 
 community:
   # Hacker News stories linking to papers on these hosts; below min_points a story is noise.
@@ -262,6 +284,26 @@ curated:
   # Feed and community items dated in the last N days are read each night. Signals are
   # deduplicated on the watch list by (source, url), so the overlap between nights is harmless.
   window_days: 2
+  # A curated source that gives no usable items (none, or none linked while fetches fail) this many
+  # nights in a row opens a "Curated source silent: <name>" alert; sources can set their own
+  # zero_alert_nights. Reason: daily and several-a-week sources (Quanta, APS, Nature N&V, AAS Nova,
+  # Spectrum) never go two weeks without an item, so 14 catches a block or a markup change within
+  # two weeks without alerting on a quiet week. Tuned by: false alerts (raise) or late ones (lower).
+  zero_alert_nights: 14
+  # openalex_commentary sources: each night reads this many days back, because OpenAlex can date a
+  # piece to its issue (1 Dec for N&V that appeared on 3-10 Dec) and indexes new works a day or
+  # more late (measured 17 Dec). Signals are deduplicated by (source, url), so re-reading is
+  # harmless. Tuned by: N&V that never show up (raise).
+  lookback_days: 21
+  # The companion paper is a reference published at most this many days before the commentary.
+  # Reason: on the 4 measured November N&V the companion was 0-26 days older; background refs were
+  # years older. Commentary signals also pass signals.link_max_age_days.
+  companion_max_age_days: 120
+  # Hosts whose pages the job never loads (owner decision 2026-12-17: no nature.com pages). Checked
+  # on feed URLs, article pages and every redirect. no_fetch_doi_prefixes: doi.org links never
+  # loaded (10.1038/ is Nature's prefix and resolves to nature.com).
+  no_fetch_hosts: [nature.com]
+  no_fetch_doi_prefixes: ["10.1038/"]
 
 watchlist:
   # Until S5 (#35) sets per-group windows and bars, every survivor is kept this long and the list
@@ -327,6 +369,88 @@ cards:
   margin: 1.5
   # Days of usage averaged for "reached per day" (pacer.reached_per_day). Tuned by: how fast demand moves.
   reached_window_days: 7
+  # The nightly card stage (#57, cards/stage.py). Values are starting points with their reason and
+  # tuning signal (architecture brief, "Tunable values").
+  night:
+    # Papers started = the pacer's cards / this. Reason: V7 held-out kept 16 of 20 (measured, #45);
+    # the cost per kept card already pays for the dropped ones. Tuned by: kept / started in the run log.
+    expected_keep_rate: 0.8
+    # The pacer uses the month's measured cost per kept card once this many cards were kept this
+    # month; before that, budget.cost_per_kept_card_usd. Reason: a few cards make a noisy average.
+    running_cost_min_kept: 20
+    # Work not finished by publish (held by #38, stopped by the budget, cut by the deadline) is
+    # carried, its paid answers cached, for this many nights, then dropped (counted).
+    carry_max_nights: 3
+    # Picks not reached (the pacer's count was lower) wait this many nights before they're dropped.
+    # Reason: expert picks are rare and the watch list makes each pick once. Tuned by: waiting_expired.
+    pick_wait_nights: 7
+    # Published paper keys are remembered this long, so a paper never gets a second card.
+    carded_keep_days: 365
+    # A card expires this many days after it's created (requirements section 3: unseen items ~90 days).
+    retention_days: 90
+    # A batch request that errors or expires is sent again this many times, then the paper is dropped.
+    request_retries: 1
+    # Effort for the checker and the gate's "understood" check: medium, as in V7 (eval/v7_eval.py).
+    checker_effort: medium
+    gate_effort: medium
+    # max_tokens per structured check call, as in V7: Haiku 8000, other models 16000 (thinking counts).
+    max_tokens: {claude-haiku-5-5: 8000, default: 16000}
+    # Minutes of one run the stage may use, counted from when the run starts advancing the night (so
+    # time spent on triage and the watch list comes out of it): fetching text, and waiting on its
+    # batches in-process so several rounds finish in one run (most small batches end within
+    # minutes). Inside the collect workflow's 20-minute timeout. Tuned by: Actions minutes vs rounds.
+    run_budget_minutes: 8
+    # Text fetching stops this many minutes before the run budget ends (the rest of the run sends the round).
+    extract_reserve_minutes: 2
+    # Seconds between checks on a running batch inside a run.
+    poll_interval_s: 30
+    # Expected minutes from sending a round to its end, until tonight has measured some (the median
+    # of rounds seen ending in-run). A run polls only if the batch can be expected to end inside its
+    # budget. Opinion: small Haiku batches usually end within minutes. Tuned by: round_seconds.
+    round_minutes_estimate: 5
+    # A cancelled batch whose status can't be read this many nights in a row is dropped (counted).
+    orphan_max_failures: 5
+    # A real night without config/reader_profile.local.yaml writes cards for the example reader:
+    # counted (profile:example) and, with this on, alerted once a night. The night still runs.
+    alert_on_example_profile: true
+    # Rounds (batches) a night may send. V7 needs 5 for a card that passes first time and 9 with a
+    # trim and a rewrite; a #38 retry adds one each. Past this, the night publishes what passed and
+    # carries the rest. Reason: bounds a check that keeps failing. Tuned by: rounds in the run log.
+    max_rounds: 16
+    # Download and parsing limits for full text (#57 review). Reason: one huge or malformed file
+    # must not eat the run. Sized well above real papers (S1: the longest maths paper was ~610k
+    # characters of text, a few MB as PDF). Tuned by: extract_error:*:too_large counts.
+    fetch_limits: {pdf_max_bytes: 25000000, pdf_max_pages: 80, xml_max_bytes: 10000000,
+                   source_max_bytes: 50000000}
+    # Seconds between requests per host (arXiv's terms: one request every 3 s).
+    min_interval_s: {arxiv.org: 3.1, api.openalex.org: 0.2, www.ebi.ac.uk: 0.2}
+    # Where real bundles go in the cards bucket. "review/" until #38 ships (M1c): the phone reads
+    # bundles/ and index.json at the top level only. Set to "" when #38 is in the gate.
+    publish_prefix: "review/"
+
+# ---- Phone settings (#59; written to cards/app-config.json at publish, app_config.py) -------------
+# The phone reads these from app-config.json (with built-in defaults when the file is missing).
+# Group names, shares and colours come from fields.active above; the values below are the rest.
+# Change them here, not in the app: the next published night carries them to the phone.
+# The file goes next to the night's bundle, so it follows the same switch: cards.night.publish_prefix
+# ("review/" until #38 ships; the top level for dry runs).
+app:
+  gestures:
+    # A swipe away from the hook faster than this counts as "quick" (requirements §6). Reason: a
+    # glance long enough to read the headline. Tuned by: the raw durations in the gesture log.
+    quick_swipe_s: 2
+  retention:
+    # A card never reached leaves the feed this many days after it was created (requirements §3,
+    # "unseen items ~90 days"). Each card's own `expires` date is authoritative; the phone uses
+    # this for a card without one. Must equal cards.night.retention_days where that exists (tested).
+    unseen_days: 90
+    # How long a seen card stays reachable in the feed: until the next night's bundle arrives
+    # (decision 3, #59 plan review, owner 2026-12-17). "next_bundle" is the only value the phone knows.
+    seen_until: next_bundle
+  figures:
+    # Largest figure the phone downloads per card, in bytes (#59 plan section 3). Reason: keeps a
+    # sync cheap on mobile data. Tuned by: figures skipped as too large.
+    max_bytes: 2000000
 
 # ---- Budget pacer (requirements §10; plan section 1; pacer.py) -----------------------------------
 budget:
@@ -442,8 +566,8 @@ ledger:
 # Checked 2026-12-05; re-checked 2026-12-12 against platform.claude.com/docs/en/about-claude/pricing (#55).
 prices:
   claude-haiku-5-5: {input: 0.05, output: 0.25}
-  claude-sonnet-5-5: {input: 1.0, output: 5.0}     # the claims check's batch (#38)
-  claude-opus-5-5: {input: 2.0, output: 10.0}
+  claude-sonnet-5-5: {input: 1.0, output: 5.0}     # the card writer's batches (#57) and #38's
+  claude-opus-5-5: {input: 2.0, output: 10.0}      # the hook check's batches (#57)
   # List prices (Batch API halves them); from eval/ (T2, #19). Card checks run sync in the eval.
   claude-sonnet-5-5-list: {input: 2.0, output: 10.0}
   claude-haiku-5-5-list: {input: 0.10, output: 0.50}

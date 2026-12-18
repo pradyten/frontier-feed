@@ -1,5 +1,6 @@
-"""Text extraction (settled by S1, #2): arXiv HTML first, then the LaTeX source; PDFs go through
-pypdf with heading heuristics (the caller's fallback); else abstract only.
+"""Text extraction (settled by S1, #2): arXiv HTML first, then the LaTeX source; journal papers
+not on arXiv through their JATS XML (PubMed Central, via Europe PMC; #57); PDFs go through pypdf
+with heading heuristics (`pdf.py`); else abstract only. The order lives in `fulltext.py`.
 
 Each extractor returns {"sections": [(heading, text)], "eq_latex": int, "captions": [str]}.
 `key_sections` then picks the introduction, the results and the conclusion, so the card sees the
@@ -126,6 +127,79 @@ def x_latex(blob: bytes) -> dict:
         nxt = parts[i + 1].start() if i + 1 < len(parts) else len(body)
         sections.append((re.sub(r"\s+", " ", head).strip(), body[end:nxt].strip()))
     return {"sections": sections, "eq_latex": eqs, "captions": captions}
+
+
+def _local(el) -> str:
+    from lxml import etree
+    return etree.QName(el).localname if isinstance(el.tag, str) else ""
+
+
+def _swap_for_text(el, text: str) -> None:
+    """Replace an element by plain text, keeping the text that follows it (its tail)."""
+    parent = el.getparent()
+    if parent is None:
+        return
+    joined = text + (el.tail or "")
+    prev = el.getprevious()
+    if prev is not None:
+        prev.tail = (prev.tail or "") + joined
+    else:
+        parent.text = (parent.text or "") + joined
+    parent.remove(el)
+
+
+def _text(el) -> str:
+    return re.sub(r"\s+", " ", "".join(el.itertext())).strip()
+
+
+def x_jats(xml: bytes | str) -> dict:
+    """JATS XML (PubMed Central's full-text format, served by Europe PMC's fullTextXML), shaped like
+    the other extractors. Formulas keep their LaTeX (`tex-math`) when the XML has it; figures and
+    tables become their captions; the reference list sits in <back> and is never read."""
+    from lxml import etree
+    parser = etree.XMLParser(recover=True, resolve_entities=False, no_network=True, huge_tree=False)
+    root = etree.fromstring(xml.encode("utf-8") if isinstance(xml, str) else xml, parser)
+    if root is None:
+        return {"sections": [], "eq_latex": 0, "captions": [], "error": "unparsable XML"}
+    eqs = 0
+    for f in [e for e in root.iter() if _local(e) in ("inline-formula", "disp-formula")]:
+        tex = next((t for t in f.iter() if _local(t) == "tex-math"), None)
+        if tex is not None and _text(tex):
+            eqs += 1
+            _swap_for_text(f, f" ${_text(tex)}$ ")
+        else:
+            _swap_for_text(f, " " + _text(f) + " ")
+    captions = []
+    for fig in [e for e in root.iter() if _local(e) in ("fig", "table-wrap", "supplementary-material")]:
+        cap = next((c for c in fig.iter() if _local(c) == "caption"), None)
+        if cap is not None and _text(cap):
+            captions.append(_text(cap))
+        _swap_for_text(fig, " ")
+    sections = []
+    front = next((e for e in root.iter() if _local(e) == "article-meta"), None)
+    abstract = None
+    if front is not None:
+        abstracts = [e for e in front.iter() if _local(e) == "abstract"]
+        abstract = next((a for a in abstracts if not a.get("abstract-type")), abstracts[0] if abstracts else None)
+    if abstract is not None and _text(abstract):
+        sections.append(("Abstract", _text(abstract)))
+    body = next((e for e in root.iter() if _local(e) == "body"), None)
+    if body is None:
+        return {"sections": sections, "eq_latex": eqs, "captions": captions, "error": "no body"}
+    tops = [c for c in body if _local(c) == "sec"]
+    loose = " ".join(_text(c) for c in body if _local(c) == "p")
+    if len(loose) > 1500 or not tops:
+        sections.append((UNHEADED, loose))
+    for sec in tops:
+        title = next((c for c in sec if _local(c) == "title"), None)
+        paras = [_text(p) for p in sec.iter() if _local(p) == "p"]
+        sections.append((_text(title) if title is not None else "(untitled)", " ".join(x for x in paras if x)))
+    return {"sections": sections, "eq_latex": eqs, "captions": captions}
+
+
+def abstract_of(sections: list) -> str:
+    """The extracted abstract, if the extractor found one."""
+    return next((t.strip() for h, t in sections if h == "Abstract" and t.strip()), "")
 
 
 def key_sections(sections: list) -> tuple[str, str, bool]:

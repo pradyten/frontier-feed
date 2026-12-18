@@ -45,10 +45,10 @@ One Python package, `backend/frontier_feed/`, one module per pipeline stage (`re
 | 6 Day-0 judge | `judge_day0.py` (short-list per group, authors hidden, k judgements, within-group pairwise) | M1, **off** until S5 sets it up; expert picks qualify meanwhile |
 | 7 Watch list | `watchlist.py` (store survivors, nightly refresh from free metadata, proven bar, expiry) | M1: collects from day one; bars from S5 |
 | 8 Prior score | `prior.py` | Built in S4 |
-| 9 Extraction | `cards/extract.py` (+ JATS via Unpaywall / Europe PMC in M1) | Built in S1/V7 |
+| 9 Extraction | `cards/extract.py`, `cards/pdf.py`, `cards/fulltext.py` (order; JATS via Europe PMC) | Built in S1/V7; JATS and the night order in #57 |
 | 10 Context | `cards/context.py`, `cards/concept_state.py` | Built in V7 |
-| 11 Cards | `cards/documents.py`, `cards/parse.py`, `pacer.py` (how many) | Built in V7; pacer built in #56 |
-| 12 Faithfulness and gate | `cards/checks.py`; `cards/claims.py` (#38) | Built in V7; claims check built in #38 (eval pending) |
+| 11 Cards | `cards/documents.py`, `cards/parse.py`, `pacer.py` (how many); `cards/stage.py`, `cards/pipeline.py`, `cards/rounds.py` (the night) | Built in V7; pacer #56; night stage #57 |
+| 12 Faithfulness and gate | `cards/checks.py`; `cards/claims.py` (#38, wired in through `pipeline.ClaimsCheck`) | Built in V7; hook built in #57; claims check built and wired into the night's rounds in #38 (eval pending) |
 | 13 Classics | `classics.py` (weekly) | M2 |
 | 14 Profile update, run log | `profile.py`, `runlog.py` | M1; run log built in #56 |
 | Output | `bundle.py` (card JSON, section 3), `storage.py` (section 4), `jobstate.py` | M1 |
@@ -156,6 +156,84 @@ logging helper refuses free text from card, profile or gesture objects (tested).
     tokens from triage and the judge).
   - The Actions log prints one counts-only line per closed night.
 
+**Built in #57 (cards in the night):**
+- **V7 code by replay** (`cards/rounds.py`, `cards/pipeline.py`). The night may only use Message
+  Batches, and the V7 checks call `ask()` synchronously. Each paper keeps a cache of answers by
+  request. A pass runs V7's functions in V7's order (`pick_concepts`, `background_for`,
+  `card_params`, `span_check`, `uncited_rule`, `trim_slides`, `gate`, `outcome`, `rewrite_turns`).
+  An unanswered call is recorded and a placeholder of the schema's shape is returned. Each step whose
+  input depends on an earlier one waits behind a barrier. All papers' unanswered calls go into
+  one batch: a **round**. A test checks the night writes the same card as V7's synchronous order and
+  pays for no request V7 wouldn't make. The one exception is documented: a concept's parent article
+  is matched in the same round as its own (≈ $0.00003).
+- **Rounds per card:**
+  - **5** when it passes first time: concepts, background, card, checks, gate.
+  - **+2** for a trim (the trim, then the re-check of the trimmed sentences).
+  - **+3** for a rewrite (card, checks, gate).
+
+  **Concept picks are batched too.** The plan above had them sync, but #55 put the night on
+  batches only. A run polls its batch in-process within `cards.night.run_budget_minutes`, so several
+  rounds usually finish in one run. A run polls only when the batch can be expected to end within
+  its budget (tonight's measured median round time, else `round_minutes_estimate`).
+  `cards.night.max_rounds` (16) bounds a check that keeps failing. Actions minutes, estimated:
+  worst case ≈ 24–56 extra a night (3–7 runs × 8 minutes); typical ≈ 8–16.
+- **How many:** the pacer's cards ÷ `expected_keep_rate` (0.8, V7 held-out) papers are started.
+  The cost per kept card comes from the config until `running_cost_min_kept` cards are kept that
+  month, then from the ledger (`cards_kept` per night, card spend). Once a round's measured spend
+  passes tonight's allowance, no new card call goes out: those papers stop with `budget_stop`.
+- **Which picks:** in this order:
+  1. carried papers;
+  2. picks waiting from earlier nights (≤ `pick_wait_nights`);
+  3. tonight's picks (fresh first, then by judge score).
+
+  Picks are rotated over the groups by their shares. A paper never gets a second card
+  (`cards/carded.json`).
+- **Text:** OpenAlex single lookup (free: authors, abstract, PMCID, open-access PDF). Then, in order:
+  1. arXiv HTML;
+  2. LaTeX source;
+  3. **JATS** from Europe PMC (`/<PMCID>/fullTextXML`, `extract.x_jats`);
+  4. pypdf (`cards/pdf.py`, moved from `eval/cards_eval.py`);
+  5. the abstract.
+
+  A paper with neither text nor abstract is skipped and counted.
+- **Commentary text is not fetched yet** (#84, needs-decision). The expert outlet and its link go
+  on the card (`expert_coverage`), but V7's commentary *document* needs the article's text, and
+  nature.com serves a bot-check page to the runners (#83).
+- **Safety and accounting:**
+  - **Limits:** downloads are capped (`fetch_limits`); pypdf reads at most `pdf_max_pages` pages
+    and stops between pages past the time budget.
+  - **Reader profile:** counted as `profile:local|example`; the example profile raises an alert
+    once a night.
+  - **Spend:** an answer's spend is booked even when its paper is gone.
+  - **Carried papers:** they wait while their cancelled batch is still running, and a carried
+    paper already carded is dropped.
+  - **Carded:** papers are marked carded only after the bundle is written (`mark_published`).
+  - **No picks:** a night with nothing to write (no pick tonight, none waiting, nothing carried)
+    gets a status note, not an alert. Picks the pacer didn't start still alert.
+  - **Claims at publish:** a claimed round with no id that the API doesn't list yet, and that is
+    younger than `CLAIM_GRACE`, is kept as an orphan. The next night adopts and cancels it, or
+    drops it once old.
+  - **pypdf floor:** `>=7.4.1`. The advisories to 10 Nov 2026 are fixed by 7.0.1.
+- **Publish** (`finalize`, from the final stage, also at the deadline):
+  1. reads an ended round; a running round is cancelled, and its spend and answers are collected
+     the next night;
+  2. runs a last pass with `at_publish=True`;
+  3. validates each card on its own (an invalid card is dropped and counted; the rest publish);
+  4. publishes to `review/bundles/` in the cards bucket (`cards.night.publish_prefix`) until #38
+     ships;
+  5. carries what isn't finished: `held` (#38), `budget_stop`, `deadline`. Carried papers keep
+     their paid answers, for up to `carry_max_nights`.
+- **#38 hook:** `pipeline.ClaimsCheck`, run on a card that passed the gate. It returns keep /
+  downgrade / drop / retry / held, or `None` while it waits on its own call. A check still
+  unanswered at publish is held, never shipped unchecked. `NoClaims` until #70 lands.
+- **State:** all in the private job bucket:
+  - `nights/<night>/cards.json`: papers, inputs, cached answers and the round, claimed before
+    sending, adopted like triage's (`night.find_batch`);
+  - `cards/carry.json`;
+  - `cards/carded.json`.
+
+  Stage counts are numbers only. Built cards and titles are registered with the run-log guard.
+
 ---
 
 ## 2. Private job repo
@@ -240,12 +318,40 @@ logging helper refuses free text from card, profile or gesture objects (tested).
   are looked up (arXiv, OpenAlex by DOI) and grouped like the firehose. Then they go through the
   same screen and junk filter. A paper already judged on an earlier night isn't sent again; its
   new signals go to `nights/<night>/signals.json` for the watch list.
-  - `nature_archive` sources (#74): the listing URL carries a `{year}` placeholder, filled from
-    the night's window; a window that crosses New Year reads both years' listings. No year is
-    written in config.
+  - Journal News & Views (`kind: openalex_commentary`, `ingest/commentary.py`, decision
+    2026-12-17): the job never loads nature.com pages (they serve GitHub's runners a bot-check
+    page). One OpenAlex list call per source: the journal's `primary_location.source.id`,
+    `type:other`, publication dates from `curated.lookback_days` (21) before the window to its end
+    (OpenAlex can date a piece to its issue and indexes a day or more late), and the journal's DOI
+    prefix. Then one `cited_by:<W id>` call per item: the companion paper is the newest reference
+    no older than `curated.companion_max_age_days` (120); one ref per item (`max_refs: 1`). Only
+    when OpenAlex lists no references for the item (`referenced_works_count` 0) or the `cited_by`
+    call fails does it fall back to Crossref's reference list, dated with one OpenAlex `doi:a|b|...`
+    call and held to the same newest-within-120-days rule. References that exist but are all too old
+    mean no companion, with no fallback. The item URL is its doi.org link. `curated.no_fetch_hosts`
+    (nature.com) and doi.org links under `curated.no_fetch_doi_prefixes` (10.1038/) are never
+    fetched: not as feed URLs, article pages, or redirect targets (`Http.request(refuse=...)`
+    follows redirects by hand and checks each one). This replaces the `nature_archive` HTML adapter
+    (#74), which is removed.
+  - A source that can't be read is an error, not a quiet week (first Dev run, 17 Dec): a first
+    request that fails, an RSS URL that answers with a non-feed page, an OpenAlex call that fails.
+    Each is counted as `source_error:<name>:<why>`; refused article pages as
+    `page_fetch_failed:<name>:<why>`. Every enabled source gets `feed_items:<name>` and
+    `feed_linked:<name>`, zeros included.
+  - `enabled: false` switches a source off (reason in a config comment).
+  - Silent sources: `curated.source_health` (in the triage stage) keeps, per enabled source, the
+    nights in a row with no usable items (`curated/source_health.json` in the job bucket). Silent
+    means no items, or items of which none linked a paper while fetches failed. At
+    `zero_alert_nights` (per source, default `curated.zero_alert_nights`) it opens a
+    "Curated source silent: <name>" alert; items coming back close it (only a streak that had
+    reached the limit closes the alert). Counted once per night, except that a night counted
+    silent turns healthy if a later run that night gets items. A night where the curated lane
+    failed (`curated_failed:*`) or a source has no `feed_items:<name>` count is not measured and
+    leaves the streak unchanged. OpenAlex N&V sources alert after 10 (NM) and 14 (NMI) nights: the
+    21-day look-back already absorbs their quiet spells.
   - An item never counts its own id as a paper ref (`extract_refs` drops the page's own DOI or
     arXiv id; the Crossref path drops the item's own DOI). Matters for Nature Medicine and Nature
-    Machine Intelligence N&V pages, whose own DOIs look like article DOIs (s41591, s42256).
+    Machine Intelligence N&V, whose own DOIs look like article DOIs (s41591, s42256).
 - `watchlist.py`, a stage after triage:
   - Every survivor joins the list for its group's window (`watchlist.default_window_days`,
     120 until S5).
@@ -440,7 +546,8 @@ cards/                       written by the job, read by the phone
   index.json                 list of bundles with dates and sizes
   bundles/YYYY-MM-DD.json    the night's cards
   figures/<card-id>.<ext>
-  app-config.json            phone-side tunables (section 6)
+  app-config.json            phone-side tunables (section 6; schemas/app-config.schema.json).
+                             Written at publish next to the bundle, so under review/ until #38 ships
   status.json                last run: time, cards published, failures, cap notice
   concept-index.jsonl        card id → concept ids and the slide explaining each (kept forever)
 sync/                        written by the phone, read by the job
@@ -540,13 +647,36 @@ Kotlin, Jetpack Compose, Room, WorkManager, Coil, kotlinx.serialization (`requir
   code, so the same app points at the dev buckets (`ff-cards-dev`, `ff-sync-dev`) or the real
   ones. If the R2 token form has no hard expiry, the date is a rotation reminder.
 
+**As built in #59 (first PR, feed part 1).** Code-level choices:
+- `:core:ranking` (pure JVM) holds `FeedRanker`: smooth weighted round-robin over the groups by
+  their shares, with running credits kept in `sync_state` (`rotation_credits`) so shares hold
+  across days; newest bundle, then the bundle's own order (`card.position`), then prior score
+  within a group. A group with no cards skips its turn; a group missing from the config gets the
+  smallest share.
+- Seen cards (owner's decision 3 on #59): a card is seen once its hook settles on screen; it
+  stays reachable, before the opening page, until a newer bundle with cards arrives
+  (`card_state.seen_bundle`), then leaves the feed. "Not interesting" and "Junk" remove it at
+  once. Saved cards stay on the phone for Saved (M2) but leave the feed like any other.
+- `GestureTracker` (pure, in `:core:model`) turns pager settles into events; `left` has a
+  `detail` (`background`, `dismissed`, `end`) when it isn't a swipe, and only swipes get `quick`.
+  Going to the background closes the visit, so a killed app loses nothing.
+- Room version 2 (auto-migration, no spec): `card.position`, `card_state`, `gesture`. Each
+  gesture is written at once, on one background thread so writes keep their order.
+- `:ui`: one generic renderer; each slide body is one `BasicText` with
+  `TextAutoSize.StepBased` set to exactly two sizes. Maths goes through a `MathRenderer`
+  interface (spike S3 on #4); M1's `MonospaceLatex` draws `$...$` as raw LaTeX in an
+  `InlineTextContent` so each sentence stays one tap target. Only extractor-shaped `$` pairs
+  count as maths, so prices stay text. Fonts are bundled (OFL), not downloadable.
+- Still to come in #59: the gesture schema and upload to `ff-sync`, `app-config.json` (job side
+  and phone side), figure download, expiry clean-up in the sync worker.
+
 **Room schema (M1, grows in M2):**
 
 | Table | Columns |
 |---|---|
 | `card` | id PK, json (the card), group, lane, prior, created, expires, bundle_date, abstract_only |
-| `card_state` | card_id, first_seen, last_slide_reached, finished, saved, dismissed |
-| `gesture` | id, card_id, kind, slide, at, duration_ms, synced |
+| `card_state` | card_id, first_seen, seen_bundle, last_slide_reached, finished, saved, dismissed |
+| `gesture` | id, card_id, kind, slide, at, tz_offset_min, duration_ms, quick, detail, sentence, prompt_version, synced |
 | `concept` | id, name, status, full_count, reminder_count, last_seen, resets (M2) |
 | `collection`, `saved_item` | Saved and collections (M2) |
 | `ranker_state` | key, json (M3: affinities, rotation position) |
@@ -565,10 +695,11 @@ Kotlin, Jetpack Compose, Room, WorkManager, Coil, kotlinx.serialization (`requir
 - Nothing scrolls inside a slide: text size steps down once if needed, and the tolerance in the
   schema keeps that rare. M1 measures on-phone fit and logs slides that needed the step-down.
 - LaTeX is shown as plain text in M1 (S3 in M4).
-- Tapping a sentence opens a bottom sheet with its `cited_text` and the source.
+- Tapping a sentence opens a bottom sheet with its `cited_text` and the source at once (no
+  double-tap gesture, so no double-tap delay; #59).
 
 **Gesture capture:** from page changes of `VerticalPager` and the per-card `HorizontalPager`, with
-timestamps; double-tap; the long-press sheet; save; open paper; share to Claude.
+timestamps; the long-press sheet; save; open paper; share to Claude (title and link only, #59).
 - Quick swipe-away is "left the hook within `quick_swipe_s` (2 s)".
 - Dwell time is recorded only to apply that threshold. It is never a ranking or quality target
   (§6).
@@ -600,6 +731,11 @@ holds no secret.
   repo. Read by `config.py` (built in S4); every value has its reason and what tunes it.
 - **Phone side:** an `app:` section of `pipeline.yaml`, written by the job to `cards/app-config.json`
   each night, so phone tunables change without a new APK. The phone falls back to built-in defaults.
+  Built (#59, `backend/frontier_feed/app_config.py`): the file holds the active groups (key, name,
+  share, colour, text colour from `fields.active`) and the `app` sections below; its contract is
+  `schemas/app-config.schema.json` with the example `schemas/examples/app-config.example.json`
+  (regenerate with `python -m frontier_feed.app_config`). It's written at publish next to the
+  night's bundle (`cards.night.publish_prefix`). The `app.concepts` and `app.ranking` keys come in M2/M3.
 
 | Tunable (architecture brief) | Key | Read by |
 |---|---|---|
@@ -614,6 +750,9 @@ holds no secret.
 | Interest half-life | `app.ranking.half_life_days` | phone |
 | Quick swipe-away (~2 s) | `app.gestures.quick_swipe_s` | phone |
 | Unseen item expiry (~90 days) | `app.retention.unseen_days` (+ job deletion) | both |
+| How long a seen card stays in the feed (until the next bundle) | `app.retention.seen_until` | phone |
+| Largest figure downloaded per card (2 MB) | `app.figures.max_bytes` | phone |
+| Field colour and text shade per active group | `fields.active.<group>.{color, text_color}` | phone |
 | Card margin over recent reading (1.5×) | `cards.margin` | job |
 | Word-cap tolerance (+15%) | `cards.cap_tolerance` | job (exists) |
 | Per-night spend ceiling (3×) | `budget.night_ceiling` | job |
@@ -792,7 +931,8 @@ A stale feed should never be the first sign of a problem.
    switched to the night flow.
 4. Watch list collecting, signals and criticism; day-0 judge built but off.
 5. Pacer, run log, status file, alerts, watchdog.
-6. Cards end to end via the V7 code, with JATS extraction for journal papers not on arXiv.
+6. Cards end to end via the V7 code, with JATS extraction for journal papers not on arXiv. **Built in #57**
+   (section 1, "Built in #57"); the 7-night check runs once it is merged.
 
 **Done when:**
 - 7 consecutive nights publish bundles that pass the contract test;
@@ -1005,9 +1145,11 @@ candidate to one active group, or drops it if it matches none:
 
   | Source (`name`) | Tier | Adapter | Links to paper | Expected yield |
   |---|---|---|---|---|
-  | Nature Medicine News & Views (`nm_news_views`) | 1 | `nature_archive` | companion article, from the N&V page | ~1/week, ~1 in 4 in scope (one issue, measured) |
-  | Nature Machine Intelligence News & Views (`natmachintell_news_views`) | 1 | `nature_archive` | companion article, from the N&V page | ~0.4/week, ~1 in 4 health (titles, opinion); also feeds AI and ML |
-  | Doctor Penguin (`doctor_penguin`) | 4 | `rss` (Substack feed, full posts) | in the post; Substack's own pages excluded | weekly picks, but no posts Aug–Oct 2026 (measured from cached copies) |
+  | Nature Medicine News & Views (`nm_news_views`) | 1 | `openalex_commentary` (2026-12-17) | companion article, from OpenAlex references | ~1/week, ~1 in 4 in scope (one issue, measured). OpenAlex `type:other` is ~7 in 10 N&V (70 vs 49 in 2026, measured) |
+  | Nature Machine Intelligence News & Views (`natmachintell_news_views`) | 1 | `openalex_commentary` (2026-12-17) | companion article, from OpenAlex references | ~0.4/week, ~1 in 4 health (titles, opinion); also feeds AI and ML. OpenAlex `type:other` = its 21 N&V in 2026 (measured) |
+
+  Doctor Penguin (Substack) was added, then **dropped** (2026-12-17): Substack refuses GitHub's
+  runners (403) and it hadn't posted since July.
 
   **Held** until measured from a machine that reaches them: NEJM AI editorials, JAMA Invited
   Commentary (AI), Lancet Digital Health Comments. **Not added:** Nature Biotechnology N&V and
@@ -1189,7 +1331,8 @@ free filters, the curated lane and the batch plumbing carry over; S5 sets the re
 |---|---|
 | `ingest/arxiv.py` | arXiv firehose via OAI-PMH, `arXivRaw` format; id lookups via the arXiv API |
 | `ingest/openalex.py` | journal firehose (list + filter, cursor paging, seeded `sample`), free single-DOI lookups, usage metering from `meta.cost_usd` |
-| `ingest/feeds.py` | curated tiers 1, 2, 4: RSS/Atom with paging, Nature's HTML archive, paper-link extraction |
+| `ingest/feeds.py` | curated tiers 1, 2, 4: RSS/Atom with paging, paper-link extraction, per-source counts |
+| `ingest/commentary.py` | journal News & Views from OpenAlex, companion paper from references (Crossref fallback) |
 | `ingest/community.py` | tier 5: Hugging Face Daily Papers, Hacker News (Algolia) |
 | `ingest/crossref.py` | retraction check (`updated-by` type retraction/withdrawal); reference lists (APS *Physics*) |
 | `ingest/semantic_scholar.py` | related papers for triage (recommendations, else references); missing abstracts |
@@ -1218,8 +1361,10 @@ free filters, the curated lane and the batch plumbing carry over; S5 sets the re
   ("linked old") and left to the classics job.
 - **APS *Physics* pages refuse scripts (403)**, so its covered paper comes from the article's
   Crossref reference list. A Synopsis cites only the covered paper.
-- **Nature has no type-specific RSS**; News & Views and Research Highlights come from the HTML
-  archive listing (`/nature/articles?type=...`).
+- **Nature has no type-specific RSS**, and nature.com serves GitHub's runners a bot-check page
+  (17 Dec), so News & Views come from OpenAlex. Nature's own N&V and Research Highlights can't be
+  told apart from its news there (all `type:other`, d41586), so `nature_news_views` is off until
+  the owner decides; `nature_research_highlights` is removed.
 - **OpenAlex can't group by date**: daily counts are one `per_page=1` call per day.
 - **Secrets never reach logs or the cache**: keys are stripped from cache keys and log lines, and
   `httpx`'s own request logging (which prints full URLs) is kept at WARNING.
