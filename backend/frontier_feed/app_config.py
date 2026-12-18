@@ -5,8 +5,8 @@ Every value comes from config/pipeline.yaml: group names, shares and colours fro
 also checks what JSON Schema can't (shares sum to about 1, unique keys and names).
 
 It goes next to the night's bundle: under `cards.night.publish_prefix` ("review/" until #38
-ships) for real nights, at the top level for dry runs, and at the top level when that key doesn't
-exist (before #81, when real bundles are published there too). The file holds no personal data.
+ships) for real nights and at the top level for dry runs. `job.Publish` uses `prefix` for both
+files, so they can't drift. The file holds no personal data.
 """
 
 from __future__ import annotations
@@ -69,14 +69,19 @@ def prefix(cfg: dict, night: dict) -> str:
     return ((cfg.get("cards") or {}).get("night") or {}).get("publish_prefix", "")
 
 
-def publish(storage, cfg: dict, night: dict) -> str:
-    """Builds, checks and writes app-config.json; returns its key. Raises if the config is invalid,
-    so the publish stage fails (and alerts) rather than send the phone a broken file."""
+def checked(cfg: dict) -> dict:
+    """Builds and checks the app config. Raises if it is invalid, so the publish stage fails (and
+    alerts) before the bundle is written rather than send the phone a broken file."""
     app = build(cfg)
     problems = check(app)
     if problems:
         raise RuntimeError(f"app config failed check: {'; '.join(problems)}")
-    key = prefix(cfg, night) + KEY
+    return app
+
+
+def publish(storage, app: dict, prefix: str) -> str:
+    """Writes a checked app config (from `checked`) under `prefix`; returns its key."""
+    key = prefix + KEY
     storage.put_json("cards", key, app)
     return key
 

@@ -127,23 +127,26 @@ def _with_prefix(p):
 ], ids=["review", "live", "dry-run"])
 def test_written_next_to_the_bundle(cfg, dry, expected):
     s = MemoryStorage()
-    assert app_config.publish(s, cfg, {"night": "2026-12-07", "dry_run": dry}) == expected
+    pre = app_config.prefix(cfg, {"night": "2026-12-07", "dry_run": dry})
+    assert app_config.publish(s, app_config.checked(cfg), pre) == expected
     got, _ = s.get_json("cards", expected)
     assert got == app_config.build(cfg)
 
 
 def test_without_the_prefix_key_it_goes_to_the_top_level():
-    """Before #81 there is no cards.night: real bundles are published at the top level, so is this."""
+    """With no cards.night.publish_prefix, real bundles are published at the top level, so is this."""
     c = copy.deepcopy(CFG)
     (c["cards"].get("night") or {}).pop("publish_prefix", None)
     assert app_config.prefix(c, {"dry_run": False}) == ""
 
 
-def test_invalid_config_writes_nothing():
+def test_invalid_config_fails_before_the_bundle_is_written():
     s = MemoryStorage()
+    night = {"night": "2026-12-07", "dry_run": True}
+    publish = job.Publish(s, _cfg("retention", seen_until="session"))
     with pytest.raises(RuntimeError, match="app config failed check"):
-        app_config.publish(s, _cfg("retention", seen_until="session"), {"night": "2026-12-07", "dry_run": True})
-    assert s.list("cards") == []
+        publish.start(night, {}, datetime(2026, 12, 8, tzinfo=timezone.utc))
+    assert s.list("cards") == [] and "published" not in night
 
 
 def test_dry_night_publishes_the_app_config():

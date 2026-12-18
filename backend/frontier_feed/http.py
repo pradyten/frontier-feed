@@ -107,8 +107,9 @@ def redact(url: str, params: dict | None = None) -> str:
 class Http:
     def __init__(self, cache_dir: Path | None = None, min_interval: dict[str, float] | None = None,
                  timeout: float = 60.0, max_retries: int = 5, offline: bool = False,
-                 policies: dict[str, RetryPolicy] | None = None, transport=None, sleep=None):
+                 policies: dict[str, RetryPolicy] | None = None, transport=None, sleep=None, clock=None):
         self.cache_dir = cache_dir
+        self.clock = clock or time.monotonic         # the clock `give_up_at` is measured on
         self.min_interval = min_interval or {}
         self.max_retries = max_retries
         self.default_policy = RetryPolicy(max_retries=max_retries)
@@ -133,9 +134,11 @@ class Http:
     # ---- request -----------------------------------------------------------------------------
     def request(self, method: str, url: str, *, params: dict | None = None, json_body=None,
                 headers: dict | None = None, cache: bool = True, expect_json: bool = False,
-                give_up_at: float | None = None):
-        """Returns text (or parsed JSON when expect_json). Raises HttpError on final failure."""
-        cpath = self._cache_path(method, url, params, json_body) if cache else None
+                give_up_at: float | None = None, expect_bytes: bool = False, max_bytes: int | None = None):
+        """Returns text (parsed JSON when expect_json, raw bytes when expect_bytes: never cached).
+        expect_bytes streams the body and stops past `max_bytes` (or past `give_up_at`), raising
+        HttpError kind "too_large" (or "timeout"), never retried. Raises HttpError on final failure."""
+        cpath = self._cache_path(method, url, params, json_body) if cache and not expect_bytes else None
         if cpath and cpath.exists():
             self.cache_hits[urlsplit(url).netloc] += 1
             payload = json.loads(cpath.read_text(encoding="utf-8"))
@@ -149,7 +152,11 @@ class Http:
         for attempt in range(pol.max_retries + 1):
             self._wait(host)
             try:
-                r = self._client.request(method, url, params=params, json=json_body, headers=headers)
+                if expect_bytes:
+                    r = self._client.send(self._client.build_request(method, url, params=params, json=json_body,
+                                                                     headers=headers), stream=True)
+                else:
+                    r = self._client.request(method, url, params=params, json=json_body, headers=headers)
             except httpx.HTTPError as e:
                 status, kind = None, type(e).__name__
                 r = None
@@ -159,6 +166,8 @@ class Http:
                 self.headers_seen[host] = {k.lower(): v for k, v in r.headers.items()
                                            if k.lower() not in SECRET_HEADERS}
                 if r.status_code < 400:
+                    if expect_bytes:
+                        return self._read_capped(r, host, url, max_bytes, give_up_at, self.clock)
                     body = r.json() if expect_json else r.text
                     if cpath:
                         cpath.parent.mkdir(parents=True, exist_ok=True)
@@ -166,6 +175,8 @@ class Http:
                                          encoding="utf-8")
                     return body
                 status, kind = r.status_code, ""
+                if expect_bytes:
+                    r.close()
                 if r.status_code not in RETRY_STATUS:
                     break
                 ra = retry_after_seconds(r.headers.get("retry-after"))
@@ -173,7 +184,7 @@ class Http:
                     wait = max(wait, min(ra, pol.retry_after_max_s))
             if attempt >= pol.max_retries:
                 break
-            if give_up_at is not None and time.monotonic() + wait > give_up_at:
+            if give_up_at is not None and self.clock() + wait > give_up_at:
                 log.info("giving up on %s after %s: the run's time budget is spent", host, status or kind)
                 break
             log.info("retry %s after %s (%.0fs)", host, status or kind, wait)
@@ -181,6 +192,26 @@ class Http:
             delay = min(max(delay * 2, wait), pol.backoff_max_s)
         err = f"HTTP {status}" if status else kind
         raise HttpError(f"{err}: {where(url)}", status=status, host=host, kind=kind)
+
+    @staticmethod
+    def _read_capped(r, host: str, url: str, max_bytes: int | None, give_up_at: float | None,
+                     clock=time.monotonic) -> bytes:
+        try:
+            declared = r.headers.get("content-length")
+            if max_bytes and declared and declared.isdigit() and int(declared) > max_bytes:
+                raise HttpError(f"too large: {where(url)}", host=host, kind="too_large")
+            out = bytearray()
+            for chunk in r.iter_bytes():
+                out += chunk
+                if max_bytes and len(out) > max_bytes:
+                    raise HttpError(f"too large: {where(url)}", host=host, kind="too_large")
+                if give_up_at is not None and clock() > give_up_at:
+                    raise HttpError(f"timeout: {where(url)}", host=host, kind="timeout")
+            return bytes(out)
+        except httpx.HTTPError as e:
+            raise HttpError(f"{type(e).__name__}: {where(url)}", host=host, kind=type(e).__name__) from None
+        finally:
+            r.close()
 
     def get(self, url: str, **kw):
         return self.request("GET", url, **kw)
