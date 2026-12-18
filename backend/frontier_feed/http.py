@@ -46,9 +46,11 @@ class HttpError(RuntimeError):
     """Final failure of a request. `status` is the last HTTP status (None for a network error),
     `host` the host name: both are safe to log (no path, params or keys)."""
 
-    def __init__(self, msg: str, status: int | None = None, host: str = "", kind: str = ""):
+    def __init__(self, msg: str, status: int | None = None, host: str = "", kind: str = "",
+                 budget_spent: bool = False):
         super().__init__(msg)
         self.status, self.host, self.kind = status, host, kind
+        self.budget_spent = budget_spent     # retries stopped by the caller's give_up_at, not exhausted
 
 
 def describe(e: BaseException) -> str:
@@ -163,11 +165,15 @@ class Http:
         host = urlsplit(url).netloc
         pol = self.policies.get(host, self.default_policy)
         delay = pol.backoff_s
-        status, kind = None, ""
+        status, kind, budget_spent = None, "", False
         for attempt in range(pol.max_retries + 1):
             self._wait(host)
             try:
                 r = self._send(method, url, params, json_body, headers, refuse, stream=expect_bytes)
+            except httpx.TooManyRedirects:
+                # a redirect loop doesn't heal on a retry: fail now
+                self.calls[host] += 1
+                raise HttpError(f"TooManyRedirects: {where(url)}", host=host, kind="TooManyRedirects") from None
             except httpx.HTTPError as e:
                 status, kind = None, type(e).__name__
                 r = None
@@ -197,12 +203,13 @@ class Http:
                 break
             if give_up_at is not None and self.clock() + wait > give_up_at:
                 log.info("giving up on %s after %s: the run's time budget is spent", host, status or kind)
+                budget_spent = True
                 break
             log.info("retry %s after %s (%.0fs)", host, status or kind, wait)
             self._sleep(wait)
             delay = min(max(delay * 2, wait), pol.backoff_max_s)
         err = f"HTTP {status}" if status else kind
-        raise HttpError(f"{err}: {where(url)}", status=status, host=host, kind=kind)
+        raise HttpError(f"{err}: {where(url)}", status=status, host=host, kind=kind, budget_spent=budget_spent)
 
     MAX_REDIRECTS = 10
 

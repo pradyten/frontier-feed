@@ -327,13 +327,18 @@ watchlist:
   # max_retries. Worst case per block: 5+10+20+40+60+60 s = ~3 min; time_budget_s caps S2's whole
   # night (no retry sleeps past it, no block starts after it), so a slow S2 can't eat the
   # 20-minute collect run. Rows not refreshed are asked again the next night.
-  # Fit (checked 2026-12-17): S2 at worst = time_budget_s + one request still in flight (the
-  # client's 60 s timeout) = ~5 min. The watch list runs in a collect run after triage's batch has
-  # ended, never in the run that harvests arXiv (that run ends by submitting triage). The cards
-  # stage's run_budget_minutes (8) counts from when the run starts advancing the night, so watch-list
-  # time comes out of it rather than adding to it. The collect workflow's timeout is 20 min; the
-  # longest of the last 100 collect runs took 12.3 min (old S2 policy). Tuned by: S2 rows left
-  # unrefreshed (refresh_failed:s2:time_budget_spent) vs collect run minutes.
+  # time_budget_s is one budget per collect run (one process), shared by every night the run
+  # advances, so a backlog of nights can't multiply it. A block cut short by it is counted as
+  # refresh_skipped:s2:time_budget, not as a failure (it doesn't feed the 3-failure breaker).
+  # Fit (checked 2026-12-17): S2 at worst = time_budget_s + one request still in flight. The
+  # client's 60 s timeout is per phase (connect, write, each read), not per request, so a server
+  # trickling bytes could hold that request longer; in practice about a minute, ~5 min in all.
+  # The watch list runs in a collect run after triage's batch has ended, never in the run that
+  # harvests arXiv (that run ends by submitting triage). The cards stage's run_budget_minutes (8)
+  # counts from when the run starts advancing that night, so watch-list time comes out of it
+  # rather than adding to it (but each night advanced in a run gets its own 8 minutes). The collect
+  # workflow's timeout is 20 min; the longest of the last 100 collect runs took 12.3 min (old S2
+  # policy). Tuned by: refresh_skipped:s2:time_budget vs collect run minutes.
   s2:
     min_interval_s: 1.1
     retry: {max_retries: 6, backoff_s: 5, backoff_max_s: 60, retry_after_max_s: 120}

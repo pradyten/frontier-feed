@@ -2,12 +2,14 @@
 Synthetic data, no network (httpx.MockTransport)."""
 
 import json
+from collections import Counter
 
 import httpx
 import pytest
 
 from frontier_feed import config, watchlist
 from frontier_feed.http import Http, HttpError, RetryPolicy
+from frontier_feed.ingest import openalex
 from frontier_feed.ingest.openalex import OpenAlex, usage_counts
 from frontier_feed.ingest.semantic_scholar import SemanticScholar
 
@@ -36,12 +38,37 @@ class FakeS2:
         return httpx.Response(200, json=[{"influentialCitationCount": 4} for _ in ids])
 
 
-def refresher(fake, sleeps, cfg=CFG, budget=None, key="k-secret"):
+class Clock:
+    """A fake monotonic clock; sleeping advances it (and records the wait)."""
+
+    def __init__(self, sleeps):
+        self.t, self.sleeps = 1000.0, sleeps
+
+    def __call__(self):
+        return self.t
+
+    def sleep(self, s):
+        self.sleeps.append(s)
+        self.t += s
+
+
+def refresher(fake, sleeps, cfg=CFG, budget=None, key="k-secret", clock=None):
+    """budget: seconds (a fresh RunBudget on the fake clock) or a RunBudget to share."""
     s2cfg = cfg["watchlist"]["s2"]
+    clock = clock or Clock(sleeps)
     http = Http(min_interval={S2: s2cfg["min_interval_s"]},
                 policies={S2: RetryPolicy.from_cfg(s2cfg["retry"])},
-                transport=httpx.MockTransport(fake.handler), sleep=sleeps.append)
-    return watchlist.Refresher(http, None, SemanticScholar(http, api_key=key), s2_budget_s=budget)
+                transport=httpx.MockTransport(fake.handler), sleep=clock.sleep, clock=clock)
+    if budget is not None and not isinstance(budget, watchlist.RunBudget):
+        budget = watchlist.RunBudget(budget, clock=clock)
+    return watchlist.Refresher(http, None, SemanticScholar(http, api_key=key), s2_budget=budget)
+
+
+@pytest.fixture(autouse=True)
+def fresh_run_budgets():
+    watchlist._RUN_BUDGETS.clear()
+    yield
+    watchlist._RUN_BUDGETS.clear()
 
 
 def test_config_has_s2_pacing_and_default_refresher_uses_it():
@@ -50,7 +77,10 @@ def test_config_has_s2_pacing_and_default_refresher_uses_it():
     ref = watchlist.default_refresher(CFG)
     assert ref.http.min_interval[S2] == s2["min_interval_s"]
     assert ref.http.policies[S2] == RetryPolicy.from_cfg(s2["retry"])
-    assert ref.s2_budget_s == s2["time_budget_s"]
+    assert ref.s2_budget.seconds == s2["time_budget_s"]
+    # the code's fallbacks match the config, retry policy included
+    assert watchlist.S2_DEFAULTS == {k: s2[k] for k in ("min_interval_s", "time_budget_s", "retry")}
+    assert watchlist.default_refresher({}).http.policies[S2] == RetryPolicy.from_cfg(s2["retry"])
     # the stage builds its refresher from its own config
     w = watchlist.Watchlist(None, CFG)
     assert w.refresher_factory().http.policies[S2].max_retries == s2["retry"]["max_retries"]
@@ -99,13 +129,84 @@ def test_a_block_counts_as_failed_only_after_all_retries():
     assert ref.failed["s2:skipped_after_failures"] == 1
 
 
-def test_time_budget_stops_retries_and_further_blocks():
+def test_time_budget_cuts_retries_short_and_counts_a_skip_not_a_failure():
+    pol = RetryPolicy.from_cfg(CFG["watchlist"]["s2"]["retry"])
     fake, sleeps = FakeS2(throttle=10_000), []
-    ref = refresher(fake, sleeps, budget=0.0)                     # spent at once
-    rows = [row(f"k{i}", f"2612.{i:05d}") for i in range(1000)]
+    gap = CFG["watchlist"]["s2"]["min_interval_s"]
+    # room for two backoffs and their pacing waits (5 + 10 + 2 gaps), not the third (20)
+    budget = pol.backoff_s * 3 + 2 * gap + 1
+    assert budget < pol.backoff_s * 7
+    ref = refresher(fake, sleeps, budget=budget)
+    rows = [row(f"k{i}", f"2612.{i:05d}") for i in range(1000)]     # 2 blocks
     assert ref.s2_counts(rows) == {}
-    assert len(fake.requests) == 1                                # no retry sleeps past the budget
-    assert ref.failed["s2:time_budget_spent"] == 1
+    assert len(fake.requests) == 3                                # 1 try + 2 retries, then the budget
+    assert not ref.failed and ref._streak["s2"] == 0              # not a failure: no breaker streak
+    assert ref.skipped == {"s2:time_budget": 1}                   # the second block never started
+
+
+def test_budget_spent_between_blocks_stops_further_blocks():
+    sleeps = []
+    clock = Clock(sleeps)
+    fake = FakeS2()
+    inner = fake.handler
+
+    def slow(req):                                                # each block takes 20 s
+        clock.t += 20
+        return inner(req)
+    fake.handler = slow
+    ref = refresher(fake, sleeps, budget=30, clock=clock)
+    rows = [row(f"k{i}", f"2612.{i:05d}") for i in range(1500)]     # 3 blocks
+    out = ref.s2_counts(rows)
+    assert len(fake.requests) == 2 and len(out) == 1000           # the third block waits for next night
+    assert ref.skipped == {"s2:time_budget": 1} and not ref.failed
+
+
+def test_two_nights_in_one_run_share_one_s2_budget():
+    """collect advances every open night in one process: they share one budget, not one each."""
+    sleeps = []
+    clock = Clock(sleeps)
+    shared = watchlist.RunBudget(30, clock=clock)
+    first = FakeS2(throttle=10_000)
+    ref1 = refresher(first, sleeps, budget=shared, clock=clock)
+    ref1.s2_counts([row("a", "2612.00001")])
+    assert ref1.skipped == {"s2:time_budget": 1}
+    second = FakeS2()                                             # S2 healthy again: still no time left
+    clock.t = shared.give_up_at()
+    ref2 = refresher(second, sleeps, budget=shared, clock=clock)
+    assert ref2.s2_counts([row("b", "2612.00002")]) == {}
+    assert second.requests == [] and ref2.skipped == {"s2:time_budget": 1}
+    # and the job's own factory hands every night the same budget object
+    assert watchlist.default_refresher(CFG).s2_budget is watchlist.default_refresher(CFG).s2_budget
+
+
+def test_watchlist_counts_budget_skips_apart_from_failures():
+    from frontier_feed.storage import MemoryStorage
+    from datetime import datetime, timezone
+
+    class Ref(watchlist.Refresher):
+        def openalex(self, rows):
+            return {}
+
+        def s2_counts(self, rows):
+            self.skipped["s2:time_budget"] += 1
+            return {}
+
+        def crossref(self, rows):
+            return {}
+
+        def hf(self, rows):
+            return {}
+    s = MemoryStorage()
+    night = "2026-12-08"
+    s.put_json("job", f"nights/{night}/survivors.json", {"c0": {
+        "key": "arxiv:2612.00001", "group": "ai_ml", "title": "P", "arxiv_id": "2612.00001", "doi": None,
+        "openalex_id": None, "published": "2026-12-05", "venue": "", "venue_type": "", "categories": [],
+        "topic_ids": [], "item_type": "frontier", "hype": False, "signals": []}})
+    st = {}
+    watchlist.Watchlist(s, CFG, refresher_factory=lambda: Ref(None, None, None)).start(
+        {"night": night}, st, datetime(2026, 12, 8, 6, tzinfo=timezone.utc))
+    assert st["counts"]["refresh_skipped:s2:time_budget"] == 1
+    assert not any(k.startswith("refresh_failed:") for k in st["counts"])
 
 
 def test_no_key_no_header():
@@ -191,7 +292,8 @@ def redirecting(to: str, status: int = 307):
 
     def handler(req: httpx.Request) -> httpx.Response:
         seen.append(req)
-        if req.url.host == S2 and req.url.path.endswith("/paper/batch") and req.url.scheme == "https":
+        if (req.url.host == S2 and req.url.path.endswith("/paper/batch") and req.url.scheme == "https"
+                and req.url.port is None):
             return httpx.Response(status, headers={"Location": to})
         return httpx.Response(200, json=[{"influentialCitationCount": 1}])
     return seen, handler
@@ -255,3 +357,64 @@ def test_unkeyed_calls_still_follow_redirects():
         return httpx.Response(200, text="ok")
     assert Http(transport=httpx.MockTransport(handler), sleep=lambda s: None).get("https://a.example/", cache=False) == "ok"
     assert [r.url.host for r in seen] == ["a.example", "b.example"]
+
+
+def test_a_same_host_redirect_to_another_port_drops_the_key():
+    seen, handler = redirecting(f"https://{S2}:8443/graph/v1/paper/batch")
+    keyed_post(handler)
+    assert seen[1].url.port == 8443 and "x-api-key" not in seen[1].headers
+
+
+def test_intermediate_streamed_redirect_responses_are_closed():
+    closed = []
+
+    class Body(httpx.SyncByteStream):
+        def __iter__(self):
+            yield b""
+
+        def close(self):
+            closed.append(True)
+
+    def handler(req):
+        if req.url.path == "/start":
+            return httpx.Response(302, headers={"Location": f"https://{S2}/end"}, stream=Body())
+        return httpx.Response(200, content=b"pdf")
+    http = Http(transport=httpx.MockTransport(handler), sleep=lambda s: None)
+    got = http.get(f"https://{S2}/start", headers={"x-api-key": "k"}, expect_bytes=True)
+    assert got == b"pdf" and closed == [True]
+
+
+def test_a_redirect_loop_is_not_retried():
+    seen = []
+
+    def handler(req):
+        seen.append(req)
+        return httpx.Response(302, headers={"Location": str(req.url)})
+    http = Http(transport=httpx.MockTransport(handler), sleep=lambda s: pytest.fail("no retry sleep"))
+    with pytest.raises(HttpError) as e:
+        http.get(f"https://{S2}/loop", headers={"x-api-key": "k"}, cache=False)
+    assert e.value.kind == "TooManyRedirects" and len(seen) == Http.MAX_REDIRECTS + 1
+
+
+def test_night_ingest_writes_openalex_usage_and_credits():
+    from datetime import date
+    from frontier_feed import curated, night
+    from frontier_feed.ingest import arxiv as arxiv_mod
+
+    def mp(obj, name, value, saved=[]):
+        saved.append((obj, name, getattr(obj, name)))
+        setattr(obj, name, value)
+        return saved
+    http = Http(transport=httpx.MockTransport(oa_handler), sleep=lambda s: None)
+    oa = OpenAlex(http, api_key="oa-secret")
+    saved = mp(arxiv_mod, "harvest", lambda *a, **k: iter([]))
+    mp(curated, "signals", lambda *a, **k: ([], Counter()))
+    mp(curated, "attach", lambda m, refs, *a: (m, Counter()))
+    try:
+        _, stats = night.ingest(CFG, date(2026, 12, 8), http=http, oa=oa)
+    finally:
+        for obj, name, value in reversed(saved):
+            setattr(obj, name, value)
+    assert stats["openalex_calls"] == http.calls[openalex.HOST] > 0
+    assert stats["openalex_list_calls"] == oa.list_calls
+    assert stats["openalex_day_limit_credits"] == 10000 and stats["openalex_day_remaining_credits"] == 8766

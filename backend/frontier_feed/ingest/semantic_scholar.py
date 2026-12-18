@@ -51,8 +51,10 @@ class SemanticScholar:
                      give_up_at: float | None = None):
         """Yields (block ids, {s2 id: record}) one block of <= 500 at a time, so callers can write
         each block to disk and drop it. A failed block (after the Http client's retries) yields an
-        empty dict (logged, counted). give_up_at (time.monotonic()) bounds the retry sleeps."""
-        self.failed_blocks = 0
+        empty dict (logged, counted in failed_blocks). give_up_at (time.monotonic()) bounds the
+        retry sleeps; a block whose retries it cut short is counted in budget_blocks instead (the
+        time ran out: not a sign the source is down)."""
+        self.failed_blocks = self.budget_blocks = 0
         kw = {"give_up_at": give_up_at} if give_up_at is not None else {}
         for i in range(0, len(ids), 500):
             chunk = ids[i:i + 500]
@@ -60,8 +62,12 @@ class SemanticScholar:
                 res = self.http.post(GRAPH + "/paper/batch", params={"fields": fields},
                                      json_body={"ids": chunk}, headers=self.headers, expect_json=True, **kw)
             except HttpError as e:
-                log.warning("s2 batch block failed: %s", e)
-                self.failed_blocks += 1
+                if e.budget_spent:
+                    log.info("s2 batch block stopped: the time budget is spent")
+                    self.budget_blocks += 1
+                else:
+                    log.warning("s2 batch block failed: %s", e)
+                    self.failed_blocks += 1
                 yield chunk, {}
                 continue
             yield chunk, {sid: rec for sid, rec in zip(chunk, res) if rec}

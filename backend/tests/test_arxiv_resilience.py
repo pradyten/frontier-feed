@@ -238,7 +238,7 @@ def world(monkeypatch):
     monkeypatch.setattr(night, "ingest", lambda cfg, nd, arxiv_source=None, **k: real_ingest(
         cfg, nd, http=make_http(oai), oa=FakeOA(), arxiv_source=arxiv_source))
     monkeypatch.setattr(night, "anthropic_client", lambda: NS(messages=NS(batches=batches)))
-    monkeypatch.setattr(watchlist, "default_refresher", FakeRefresher)
+    monkeypatch.setattr(watchlist, "default_refresher", lambda cfg=None: FakeRefresher())
     monkeypatch.delenv("FF_SCHEDULE", raising=False)
     monkeypatch.delenv("FF_RUN_STARTED", raising=False)
     return NS(s=s, batches=batches, opened=opened, clock=clock, oai=oai)
