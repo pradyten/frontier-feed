@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Lets the deep-dive share check whether the Claude app is installed (package visibility,
+         Android 11+). Nothing else about installed apps is visible to this app. -->
+    <queries>
+        <package android:name="com.anthropic.claude" />
+    </queries>
+</manifest>

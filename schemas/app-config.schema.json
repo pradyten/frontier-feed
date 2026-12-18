@@ -1,0 +1,57 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/pradyten/frontier-feed/schemas/app-config.schema.json",
+  "title": "frontier-feed phone settings (app-config.json), schema version 1",
+  "description": "Written by the nightly job at publish from config/pipeline.yaml (backend/frontier_feed/app_config.py) and read by the phone, which keeps built-in defaults for when the file is missing or invalid (#59). The phone ignores keys it doesn't know, so an older app reads a newer file; this schema stays strict (no extra keys) so the job's output matches it exactly. Additive changes keep schema_version; anything else bumps it. Shares summing to about 1 and unique group keys and names can't be expressed here: app_config.check() checks them.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "groups", "gestures", "retention", "figures"],
+  "properties": {
+    "schema_version": {"const": "1"},
+    "groups": {
+      "description": "The active field groups, in config order. A card's `group` equals one group's `name`.",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["key", "name", "share", "color", "text_color"],
+        "properties": {
+          "key": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$"},
+          "name": {"type": "string", "minLength": 1, "maxLength": 80},
+          "share": {"type": "number", "exclusiveMinimum": 0, "maximum": 1},
+          "color": {"$ref": "#/$defs/hex"},
+          "text_color": {"$ref": "#/$defs/hex"}
+        }
+      }
+    },
+    "gestures": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["quick_swipe_s"],
+      "properties": {
+        "quick_swipe_s": {"type": "number", "exclusiveMinimum": 0, "maximum": 60}
+      }
+    },
+    "retention": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["unseen_days", "seen_until"],
+      "properties": {
+        "unseen_days": {"type": "integer", "minimum": 1, "maximum": 3650},
+        "seen_until": {"enum": ["next_bundle"]}
+      }
+    },
+    "figures": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["max_bytes"],
+      "properties": {
+        "max_bytes": {"type": "integer", "minimum": 1, "maximum": 50000000}
+      }
+    }
+  },
+  "$defs": {
+    "hex": {"type": "string", "pattern": "^#[0-9A-F]{6}$"}
+  }
+}

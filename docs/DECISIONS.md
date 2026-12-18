@@ -26,6 +26,24 @@ nothing, silently. Databases are the official route to the same pieces.
 **Replaces:** the `nature_archive` HTML listing (#74, #76) and Doctor Penguin in the 2026-12-16
 entry below.
 
+## 2026-12-17: Phone settings file (cards/app-config.json)
+**Decision (#59 plan review, owner):**
+- The job writes `cards/app-config.json` at publish, from `config/pipeline.yaml` only: the active
+  groups' names, shares and colours (`fields.active.<group>.{share, color, text_color}`) and the
+  `app` section (quick swipe-away, unseen expiry, seen-until rule, figure size cap). Contract:
+  `schemas/app-config.schema.json`.
+- **AI in pharma and health keeps magenta `#B5179E`** (design.md had no colour for it).
+- **A seen card stays in the feed until the next night's bundle arrives** (`app.retention.seen_until:
+  next_bundle`), unless it's saved; "Not interesting" and "Junk" still remove it at once.
+- The file goes next to the night's bundle, so it is under `review/` until #38 ships, like real bundles.
+- **Double-tap "fascinating" is dropped.** A tap on a sentence opens its source at once (no
+  double-tap delay). The ranker learns from saves, deep-dive taps, dwell and swipes.
+- **"Deep dive in Claude" shares only the paper's title and link.**
+**Why:** phone tunables change without a new app build; one source of truth for shares and colours.
+The owner goes straight to a deep dive when a card is fascinating and wouldn't remember to double-tap.
+**Replaces:** the plan's "session" rule for seen cards, design.md's missing health colour, and
+requirements.md §6's double-tap row.
+
 ## 2026-12-17: Cards in the nightly job: rounds of batches, carry-over, review folder
 **Decision (#57, engineering; for the owner's review on the PR):**
 - The night runs the V7 card code unchanged, by replay over Message Batches. Concept picks go
