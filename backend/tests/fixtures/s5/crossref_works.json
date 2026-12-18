@@ -1,0 +1,8 @@
+{"status": "ok", "message-type": "work-list", "message": {"items": [
+  {"DOI": "10.1000/Journal.123", "container-title": ["Nature Physics"],
+   "published-online": {"date-parts": [[2025, 6, 3]]}, "issued": {"date-parts": [[2025, 7]]},
+   "accepted": {"date-parts": [[2025, 5, 20]]},
+   "updated-by": [{"DOI": "10.1000/journal.999", "type": "correction", "updated": {"date-parts": [[2025, 9, 1]]}},
+                  {"DOI": "10.1000/journal.998", "type": "expression_of_concern", "updated": {"date-parts": [[2025, 10]]}}]},
+  {"DOI": "10.1000/other", "issued": {"date-parts": [[2025]]}}
+]}}

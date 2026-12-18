@@ -1,0 +1,18 @@
+{"count": 3, "notes": [
+  {"id": "abc1", "number": 1, "invitations": ["ICLR.cc/2027/Conference/-/Submission"],
+   "content": {"title": {"value": "Placeholder One"}, "abstract": {"value": "Placeholder abstract one."},
+               "primary_area": {"value": "applications to robotics, autonomy, planning"},
+               "venueid": {"value": "ICLR.cc/2027/Conference"}, "venue": {"value": "ICLR 2027 Oral"}},
+   "details": {"replies": [
+     {"id": "r1", "invitations": ["ICLR.cc/2027/Conference/Submission1/-/Official_Review"], "content": {"rating": {"value": 8}}},
+     {"id": "r2", "invitations": ["ICLR.cc/2027/Conference/Submission1/-/Official_Review"], "content": {"rating": {"value": "6: marginally above the acceptance threshold"}}},
+     {"id": "r3", "invitations": ["ICLR.cc/2027/Conference/Submission1/-/Official_Comment"], "content": {"comment": {"value": "x"}}},
+     {"id": "d1", "invitations": ["ICLR.cc/2027/Conference/Submission1/-/Decision"], "content": {"decision": {"value": "Accept (Oral)"}}}
+   ]}},
+  {"id": "abc2", "number": 2, "content": {"title": {"value": "Placeholder Two"}, "abstract": {"value": "Two."},
+               "primary_area": {"value": "optimization"}, "venueid": {"value": "ICLR.cc/2027/Conference/Submission"}},
+   "details": {"directReplies": [
+     {"id": "r4", "invitations": ["ICLR.cc/2027/Conference/Submission2/-/Official_Review"], "content": {"rating": {"value": 3}}}]}},
+  {"id": "abc3", "number": 3, "content": {"title": {"value": "Withdrawn"}, "venueid": {"value": "ICLR.cc/2027/Conference/Withdrawn_Submission"}},
+   "details": {"replies": []}}
+]}

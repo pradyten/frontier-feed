@@ -1386,6 +1386,58 @@ parsers would be slower still on 4 vCPUs.
 - Check LaTeXML conversion quality per paper (`ltx_ERROR` count) and fall back to the LaTeX
   source above a threshold.
 
+## Spike S5 method (#35): when importance becomes visible
+
+Code in `backend/spikes/s5*.py`, settings in `config/s5.yaml`, runbook in
+`backend/spikes/README.md`. Outputs only in `data/s5/` (gitignored). Plan: #35 comment
+7799004608, approved in 7799049795. Built here; run on the owner's machine (Semantic Scholar is
+blocked from the cloud workspace).
+
+| Module | Role |
+|---|---|
+| `s5_cohorts.py` | C1, C2 and the judge pool: arXiv API by submission day, OpenAlex lanes via `groups.journal_filters`, groups from metadata, seeded samples |
+| `s5_signals.py` | Semantic Scholar, OpenAlex, Hugging Face, Crossref; every signal stored as event ages (days since v1) |
+| `s5_stats.py` | lift, AUC, bootstrap CIs, Kendall tau-b, Jaccard, first crossing, bar choice, Bradley–Terry, short-list recall |
+| `s5_backtest.py` | signal build-up per field and age; the watch-list grid; random and triage baselines |
+| `s5_judge.py` | J1–J4 and the venue ablation, triage baseline, memorisation probe, OpenReview reader |
+| `s5_common.py` | spend guard, resumable Batch API runner, OpenAlex daily stop |
+| `s5.py` | the single entry point (`python -m spikes.s5 --phase ...`) |
+
+### Choices worth knowing
+- **Past cohorts come from the arXiv API, not OAI-PMH.** The API filters by `submittedDate`
+  (v1); OAI datestamps are a record's last change, so a past window would either miss every paper
+  revised later (biasing against accepted, revised papers) or need every change since then.
+- **As-of signals are filters on event dates.** Citations (citing papers' dates), influential
+  citations, commentary, Hugging Face repos and Crossref updates are stored as ages; a count at
+  age t and a bar's first crossing are exact. Undated citations are left out of as-of counts and
+  their share is reported.
+- **Lift divides by the outcome's real base rate.** Ties at the top-10% threshold are all in, so
+  the base rate can exceed 10%.
+- **"Top 5% by signal" counts only papers where the signal has fired.** A tied block of zeros is
+  no selection.
+- **Bootstraps are cheap by construction.** Lift depends only on four cell counts, so a resample
+  draws those counts; AUC uses a stratified bootstrap over each class's scores. Kendall tau runs
+  on a seeded subset of 1,000 papers (O(n²)).
+- **Spend guard.** Before each batch: measured spend + batches still running + this batch's
+  estimate must stay under $9.5 (and the month under $30); at $5 the run prints the note to post.
+  The Anthropic client is the night's batch-only client.
+- **No batch is paid twice.** Before each `batches.create`, a "submitting" marker (fingerprint of
+  the custom_ids, request count, time) goes into the state file and its estimate is booked as
+  pending. After an interrupt, the next run matches the marker against `batches.list` by creation
+  time and request count, using the first custom_id when several match. If that can't settle it,
+  the run refuses with Console instructions, and the estimate keeps counting against the stop.
+- **The hard stop doesn't rest on one estimate.** Batches hold at most 3,000 requests. After a
+  kind's first batch, its estimates use the measured cost per request × 1.15. Within $1.5 of the
+  stop, a batch's worst case (every request at `max_tokens`) must fit too.
+- **Sonnet runs without up-front thinking** (`thinking: between_tools`, the lowest setting Sonnet
+  5.5 accepts) and with `max_tokens` 128. Sonnet runs only through the plan's gate (every Haiku
+  AUC CI includes 0.5) or `--force-sonnet`.
+- **Source type can't stand in for the label.** Negatives match the positives' mix of arXiv,
+  journal and preprint, and judge AUC is also reported within each type.
+- **OpenReview needs a login even for public notes** (docs.openreview.net), so the run reads
+  `OPENREVIEW_USERNAME` / `OPENREVIEW_PASSWORD`. Without them, or if reviews aren't public, the
+  judge uses curated picks only (the approved fallback).
+
 ## Repo tooling: hard-rule hooks and CI (#29)
 
 - **One script, three triggers.** `scripts/check_staged.py` uses only the standard library, so a
