@@ -267,7 +267,8 @@ def ingest(cfg: dict, night: date, http=None, oa=None, arxiv_source=None) -> tup
         merged = merge.merge(merged)
     except Exception as e:                                  # noqa: BLE001 - the firehose still runs
         stats[f"curated_failed:{type(e).__name__}"] += 1
-    stats["openalex_usd_x1e4"] = round(oa.cost_usd * 1e4)
+    from .ingest.openalex import usage_counts
+    stats.update(usage_counts(oa, http))         # calls, list calls, cost, daily budget headers
     return merged, stats
 
 

@@ -319,6 +319,30 @@ watchlist:
   hf_every_days: 7
   hf_max_per_night: 300     # one HF call per paper; capped to keep the run short
   hf_groups: [ai_ml, robotics, pharma_health]
+  # Semantic Scholar (influential citations). Its docs (re-checked 2026-12-17): 1 request/s with a
+  # key, on all endpoints; no Retry-After documented. Collect logs 12-15 Dec showed 1-3 batch
+  # blocks failing with 429 a night under the old default retries (2 s doubling, 5 retries).
+  # Requests start at least min_interval_s apart; a 429/5xx waits backoff_s doubling to
+  # backoff_max_s (a Retry-After header can raise it), and only counts as a failure after
+  # max_retries. Worst case per block: 5+10+20+40+60+60 s = ~3 min; time_budget_s caps S2's whole
+  # night (no retry sleeps past it, no block starts after it), so a slow S2 can't eat the
+  # 20-minute collect run. Rows not refreshed are asked again the next night.
+  # time_budget_s is one budget per collect run (one process), shared by every night the run
+  # advances, so a backlog of nights can't multiply it. A block cut short by it is counted as
+  # refresh_skipped:s2:time_budget, not as a failure (it doesn't feed the 3-failure breaker).
+  # Fit (checked 2026-12-17): S2 at worst = time_budget_s + one request still in flight. The
+  # client's 60 s timeout is per phase (connect, write, each read), not per request, so a server
+  # trickling bytes could hold that request longer; in practice about a minute, ~5 min in all.
+  # The watch list runs in a collect run after triage's batch has ended, never in the run that
+  # harvests arXiv (that run ends by submitting triage). The cards stage's run_budget_minutes (8)
+  # counts from when the run starts advancing that night, so watch-list time comes out of it
+  # rather than adding to it (but each night advanced in a run gets its own 8 minutes). The collect
+  # workflow's timeout is 20 min; the longest of the last 100 collect runs took 12.3 min (old S2
+  # policy). Tuned by: refresh_skipped:s2:time_budget vs collect run minutes.
+  s2:
+    min_interval_s: 1.1
+    retry: {max_retries: 6, backoff_s: 5, backoff_max_s: 60, retry_after_max_s: 120}
+    time_budget_s: 240
 
 judge_day0:
   # Built in #55, off until S5 sets it up: it runs only when enabled AND a bar is set.

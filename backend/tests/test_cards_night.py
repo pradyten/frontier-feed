@@ -212,7 +212,7 @@ def world(monkeypatch):
                         (copy.deepcopy(ingest["papers"]), Counter(arxiv_new=len(ingest["papers"]))))
     monkeypatch.setattr(night, "anthropic_client", lambda: night.BatchOnlyClient(NS(messages=NoCreate(batches))))
     from test_real_night import FakeRefresher
-    monkeypatch.setattr(watchlist, "default_refresher", FakeRefresher)
+    monkeypatch.setattr(watchlist, "default_refresher", lambda cfg=None: FakeRefresher())
     fetch = {"fn": lambda http, meta, stats, give_up_at=None, limits=None, clock=None: text_for(meta)}
     monkeypatch.setattr(fulltext, "fetch", lambda *a, **k: fetch["fn"](*a, **k))
     monkeypatch.setattr(stage, "_details", lambda http, meta: {"authors": ["A. Author", "B. Author"], "abstract": "",

@@ -8,8 +8,10 @@
   time budget holds even through a storm of 503s.
 - An optional disk cache (data/cache, gitignored) so a second run doesn't re-fetch.
 - Secrets (API keys) are never part of a cache key, a log line or an error message; error
-  messages and retry log lines name the host (and path) only, never params.
-- Per-host counters, so the run log can report calls and (for OpenAlex) usage per day.
+  messages and retry log lines name the host (and path) only, never params. A key sent in a
+  header (`x-api-key`, Authorization) is never forwarded on a redirect to another host or to http.
+- Per-host counters, so the run log can report calls and (for OpenAlex) usage per day
+  (`ingest.openalex.usage_counts` reads `calls` and `headers_seen`).
 """
 
 from __future__ import annotations
@@ -44,9 +46,11 @@ class HttpError(RuntimeError):
     """Final failure of a request. `status` is the last HTTP status (None for a network error),
     `host` the host name: both are safe to log (no path, params or keys)."""
 
-    def __init__(self, msg: str, status: int | None = None, host: str = "", kind: str = ""):
+    def __init__(self, msg: str, status: int | None = None, host: str = "", kind: str = "",
+                 budget_spent: bool = False):
         super().__init__(msg)
         self.status, self.host, self.kind = status, host, kind
+        self.budget_spent = budget_spent     # retries stopped by the caller's give_up_at, not exhausted
 
 
 def describe(e: BaseException) -> str:
@@ -104,6 +108,13 @@ def redact(url: str, params: dict | None = None) -> str:
     return url + ("?" + urlencode(sorted(safe.items()), doseq=True) if safe else "")
 
 
+def _same_host(a: httpx.URL, b: httpx.URL) -> bool:
+    """True when a secret header may go on from a to b: same host and port, and no step down
+    from https to http."""
+    return (a.host.lower() == b.host.lower() and a.port == b.port
+            and not (a.scheme == "https" and b.scheme != "https"))
+
+
 class Http:
     def __init__(self, cache_dir: Path | None = None, min_interval: dict[str, float] | None = None,
                  timeout: float = 60.0, max_retries: int = 5, offline: bool = False,
@@ -154,11 +165,15 @@ class Http:
         host = urlsplit(url).netloc
         pol = self.policies.get(host, self.default_policy)
         delay = pol.backoff_s
-        status, kind = None, ""
+        status, kind, budget_spent = None, "", False
         for attempt in range(pol.max_retries + 1):
             self._wait(host)
             try:
                 r = self._send(method, url, params, json_body, headers, refuse, stream=expect_bytes)
+            except httpx.TooManyRedirects:
+                # a redirect loop doesn't heal on a retry: fail now
+                self.calls[host] += 1
+                raise HttpError(f"TooManyRedirects: {where(url)}", host=host, kind="TooManyRedirects") from None
             except httpx.HTTPError as e:
                 status, kind = None, type(e).__name__
                 r = None
@@ -188,20 +203,26 @@ class Http:
                 break
             if give_up_at is not None and self.clock() + wait > give_up_at:
                 log.info("giving up on %s after %s: the run's time budget is spent", host, status or kind)
+                budget_spent = True
                 break
             log.info("retry %s after %s (%.0fs)", host, status or kind, wait)
             self._sleep(wait)
             delay = min(max(delay * 2, wait), pol.backoff_max_s)
         err = f"HTTP {status}" if status else kind
-        raise HttpError(f"{err}: {where(url)}", status=status, host=host, kind=kind)
+        raise HttpError(f"{err}: {where(url)}", status=status, host=host, kind=kind, budget_spent=budget_spent)
 
     MAX_REDIRECTS = 10
 
     def _send(self, method, url, params, json_body, headers, refuse, stream=False):
         req = self._client.build_request(method, url, params=params, json=json_body, headers=headers)
-        if not refuse:
+        keyed = any(k.lower() in SECRET_HEADERS for k in (headers or {}))
+        if not refuse and not keyed:
             return self._client.send(req, stream=stream)
-        # follow redirects by hand, checking each target before it's requested
+        # Follow redirects by hand: check each target before it's requested (refuse), and keep a
+        # key header on the host it was meant for. httpx's own redirect handling strips only
+        # Authorization off-origin; an `x-api-key` (Semantic Scholar) would follow a redirect to
+        # any host (#83 re-review). So a secret header is dropped from any hop whose host differs
+        # from the original request's, or that leaves https.
         r = self._client.send(req, stream=stream, follow_redirects=False)
         hops = 0
         while r.is_redirect and r.next_request is not None:
@@ -210,8 +231,12 @@ class Http:
             if hops >= self.MAX_REDIRECTS:
                 raise httpx.TooManyRedirects("too many redirects", request=nreq)
             nxt = str(nreq.url)
-            if refuse(nxt):
+            if refuse and refuse(nxt):
                 raise HttpError(f"refused redirect: {where(nxt)}", host=urlsplit(nxt).netloc, kind="refused")
+            if keyed and not _same_host(req.url, nreq.url):
+                for k in [k for k in nreq.headers if k.lower() in SECRET_HEADERS]:
+                    del nreq.headers[k]
+                log.info("redirect off %s: key header dropped", req.url.host)
             r = self._client.send(nreq, stream=stream, follow_redirects=False)
             hops += 1
         return r
