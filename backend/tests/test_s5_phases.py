@@ -77,7 +77,7 @@ def env(tmp_path, monkeypatch):
     from frontier_feed.ingest.feeds import FeedItem
     from datetime import date
     item = FeedItem("quanta", 1, "https://example.org/story", date(2026, 8, 10), [("arxiv", "2501.00001")])
-    monkeypatch.setattr(feeds, "collect", lambda h, specs, d0, d1: [item])
+    monkeypatch.setattr(feeds, "collect", lambda h, specs, d0, d1, **kw: [item] if any(s["kind"] == "rss" for s in specs) else [])
     monkeypatch.setattr(community, "hf_daily", lambda h, d0, d1: [])
     s5 = cm.load_s5()
     s5["judge_pool"].update({"from": "2026-07-01", "to": "2026-07-04", "always": ["2026-07-02", "2026-07-02"]})

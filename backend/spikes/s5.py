@@ -105,8 +105,12 @@ def phase_preflight(a, s5, cfg):
     check("crossref", lambda: "ok" if h.get(sg.CROSSREF, params={"rows": 1}, expect_json=True).get("status") == "ok" else "unexpected")
     check("hugging face", lambda: f"ok ({len(h.get(sg.HF + '/models', params={'filter': 'arxiv:1706.03762', 'expand[]': 'createdAt', 'limit': 1}, expect_json=True))} model)")
     check("hf daily papers", lambda: "ok" if isinstance(h.get(sg.HF + "/daily_papers", params={"date": "2026-11-17"}, expect_json=True), list) else "unexpected")
-    for spec in cfg["sources"]:
+    from frontier_feed.ingest import feeds
+    for spec in feeds.enabled(cfg["sources"]):
         if spec["name"] in s5["signals"]["commentary"]["not_rebuildable"]:
+            continue
+        if spec["kind"] == "openalex_commentary":           # no feed: rebuilt from OpenAlex (#83)
+            check(f"openalex {spec['name']}", lambda spec=spec: openalex_source_check(h, spec))
             continue
         url = spec.get("url") or spec["urls"][0]
         url = url.replace("{year}", str(date.today().year))
@@ -128,8 +132,10 @@ def phase_preflight(a, s5, cfg):
     def iclr():
         orv = jd.OpenReview(h, ic)
         if not orv.login():
+            # the Dev runs workflow passes both from its secrets: missing means a setup fault, not
+            # "no public reviews", so preflight fails rather than quietly dropping the ICLR target
             res["iclr_reviews_public"] = False
-            return "SKIPPED no OPENREVIEW_USERNAME/PASSWORD -> judge uses curated picks only (plan fallback)"
+            return "FAIL no OPENREVIEW_USERNAME/OPENREVIEW_PASSWORD in the environment"
         notes = list(orv.notes(limit=25))
         subs = [x for x in (jd.parse_submission(n, ic) for n in notes) if x]
         rated = sum(1 for x in subs if x["ratings"])
@@ -143,6 +149,17 @@ def phase_preflight(a, s5, cfg):
     print(f"\n{'All required hosts OK' if not bad else 'FAILED: ' + ', '.join(bad)}. "
           f"ICLR reviews public: {res['iclr_reviews_public']}. Wrote data/s5/preflight.json", flush=True)
     return not bad
+
+
+def openalex_source_check(h, spec: dict) -> str:
+    """An `openalex_commentary` source has no feed: check its journal resolves in OpenAlex. A
+    singleton lookup (GET /sources/{id}) is free (help.openalex.org, get-single-entities)."""
+    from frontier_feed.ingest.openalex import OpenAlex
+    sid = spec["openalex_source"]
+    r = OpenAlex(h)._get(f"/sources/{sid}")
+    if not str(r.get("id") or "").endswith("/" + sid):
+        return f"FAIL source {sid} not found"
+    return f"ok ({r.get('display_name')})"
 
 
 # ---- estimate ------------------------------------------------------------------------------------
@@ -223,7 +240,7 @@ def phase_fetch(a, s5, cfg):
 
     if not have("commentary.json") or a.refresh:
         print("[fetch] commentary and community signals (feeds paged back; slow)", flush=True)
-        store.dump(cm.out("commentary.json"), fetch_commentary(h, s5, cfg))
+        store.dump(cm.out("commentary.json"), fetch_commentary(h, s5, cfg, oa))
     if not have("cohorts/positives.jsonl") or a.refresh:
         pos = curated_positives(h, oa, s5, cfg, store.load(cm.OUT / "commentary.json"))
         write_jsonl("cohorts/positives.jsonl", pos)
@@ -242,26 +259,104 @@ def phase_fetch(a, s5, cfg):
     return True
 
 
-def fetch_commentary(h, s5, cfg) -> list[dict]:
+def fetch_commentary(h, s5, cfg, oa=None) -> list[dict]:
     """Tier 1-4 items from the rebuildable sources, paged back to commentary.from, plus HF Daily
-    Papers (tier 5, info only). [{kind, id, source, url, date, tier}]"""
+    Papers (tier 5, info only). [{kind, id, source, url, date, tier}]
+
+    Feed sources are paged back through feeds.collect. `openalex_commentary` sources (#83) have no
+    feed: they are rebuilt from OpenAlex with the night's own code (ingest/commentary.py, so the
+    same companion rule: newest reference within curated.companion_max_age_days, max_refs 1), one
+    window of commentary.openalex_window_days at a time, because one call reads at most 100 works.
+    The config's `curated` block goes in as defaults, so the no-fetch rule (nature.com) holds."""
     from frontier_feed.ingest import community, feeds
     cs = s5["signals"]["commentary"]
     d0, d1 = d(cs["from"]), date.today()
-    specs = []
-    for spec in cfg["sources"]:
+    cur = cfg.get("curated") or {}
+    rss, oac = [], []
+    for spec in feeds.enabled(cfg["sources"]):
         if spec["name"] in cs["not_rebuildable"]:
             continue
-        # Nature archives: feeds.py fills {year} for every year the window touches (#74)
-        specs.append({**spec, "max_pages": max(spec.get("max_pages", 1), cs["max_pages"])})
-    items = feeds.collect(h, specs, d0, d1)
-    out = [{"kind": k, "id": i, "source": it.source, "url": it.url,
-            "date": it.published.isoformat() if it.published else None, "tier": it.tier}
-           for it in items for (k, i) in it.refs]
+        if spec["kind"] == "openalex_commentary":
+            oac.append({**spec, "lookback_days": 0})     # windows tile the period: no look-back
+        else:
+            rss.append({**spec, "max_pages": max(spec.get("max_pages", 1), cs["max_pages"])})
+    stats = Counter()
+    items = feeds.collect(h, rss, d0, d1, stats=stats, defaults=cur)
+    if oac:
+        oa = oa if oa is not None else cm.metered_openalex(h, s5)
+        items += openalex_commentary(oa, h, oac, d0, d1, cur, stats, cs["openalex_window_days"])
+    errors = {k: v for k, v in stats.items() if k.startswith("source_error:") and v}
+    if errors:
+        print(f"  commentary source errors (counts): {errors}", flush=True)
+    out, seen = [], set()
+    for it in items:
+        for (k, i) in it.refs:
+            if (it.source, it.url, k, i) in seen:
+                continue
+            seen.add((it.source, it.url, k, i))
+            out.append({"kind": k, "id": i, "source": it.source, "url": it.url,
+                        "date": it.published.isoformat() if it.published else None, "tier": it.tier})
     for (k, i), sig in community.hf_daily(h, d0, d1):
         out.append({"kind": k, "id": i, "source": sig.source, "url": sig.url,
                     "date": sig.seen.isoformat() if sig.seen else None, "tier": 5})
     print(f"  commentary refs: {Counter(x['source'] for x in out)}", flush=True)
+    return out
+
+
+class WindowFull(RuntimeError):
+    pass
+
+
+class _GuardedOA:
+    """Wraps the OpenAlex client for the commentary rebuild. feeds.collect turns any error into a
+    per-source count so one broken source never fails a night; here that would hide an OpenAlex
+    daily stop (and write an incomplete commentary.json that later runs reuse) or a window cut
+    short at 100 works. So both are recorded and re-raised once collect returns."""
+
+    def __init__(self, oa):
+        object.__setattr__(self, "_oa", oa)
+        object.__setattr__(self, "stop", None)
+        object.__setattr__(self, "full", None)
+
+    def __getattr__(self, k):
+        return getattr(self._oa, k)
+
+    def __setattr__(self, k, v):                          # list_calls += 1 lands on the real client
+        setattr(self._oa, k, v)
+
+    def _get(self, path, **kw):
+        try:
+            data = self._oa._get(path, **kw)
+        except cm.OpenAlexDailyStop as e:
+            object.__setattr__(self, "stop", e)
+            raise
+        filt = str(kw.get("filter") or "")
+        if filt.startswith("primary_location.source.id:") and len(data.get("results") or []) >= int(kw.get("per_page") or 25):
+            object.__setattr__(self, "full", filt.split(",", 1)[0])
+        return data
+
+
+def openalex_commentary(oa, h, specs, d0, d1, defaults, stats, window_days: int) -> list:
+    """FeedItems of `openalex_commentary` sources over [d0, d1], window by window."""
+    from frontier_feed.ingest import feeds
+    g = _GuardedOA(oa)
+    out = []
+    w0 = d0
+    while w0 <= d1:
+        w1 = min(w0 + timedelta(days=window_days - 1), d1)
+        out += feeds.collect(h, specs, w0, w1, stats=stats, defaults=defaults, oa=g)
+        if g.stop is not None:
+            raise g.stop
+        if g.full is not None:
+            raise WindowFull(f"an OpenAlex commentary window returned a full page ({g.full}); "
+                             "lower signals.commentary.openalex_window_days")
+        # a window that failed would leave a hole that every later run reuses: stop instead
+        # (re-running is cheap: answered calls are cached)
+        bad = {k: v for k, v in stats.items() if v and k.startswith("source_error:")
+               and k.split(":")[1] in {s["name"] for s in specs}}
+        if bad:
+            raise RuntimeError(f"OpenAlex commentary window {w0}..{w1} failed: {bad}; re-run the fetch phase")
+        w0 = w1 + timedelta(days=1)
     return out
 
 

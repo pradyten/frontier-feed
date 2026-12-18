@@ -60,9 +60,10 @@ Keys:
   [Running S5 on GitHub](#running-s5-on-github).)
 - `OPENALEX_API_KEY`
 - `SEMANTIC_SCHOLAR_API_KEY`
-- `OPENREVIEW_USERNAME` and `OPENREVIEW_PASSWORD` (optional): ICLR 2027 reviews. OpenReview serves
-  notes only to logged-in requests, and an account with two-factor login can't be used from a
-  script. Without them the judge uses curated picks only.
+- `OPENREVIEW_USERNAME` and `OPENREVIEW_PASSWORD`: ICLR 2027 reviews. OpenReview serves notes only
+  to logged-in requests, and an account with two-factor login can't be used from a script.
+  Preflight fails without them (the Dev runs workflow passes both from its secrets). If the login
+  works but reviews aren't public yet, the judge uses curated picks only, as approved.
 - `CROSSREF_MAILTO` (optional): Crossref's polite pool.
 
 They last until the terminal closes; a new terminal needs them again. Don't put them in a file
@@ -73,8 +74,11 @@ inside the repo.
 ```
 python -m spikes.s5 --phase preflight
 ```
-Every line should say `ok`. It also records whether ICLR 2027 reviews are public; if not, the
-judge uses curated picks only, as approved. Fix any `FAIL` before going on.
+Every line should say `ok`. Nature Medicine and NMI News & Views have no feed: their lines
+(`openalex nm_news_views`, `openalex natmachintell_news_views`) are a free OpenAlex lookup of the
+journal, and the fetch phase rebuilds them from OpenAlex with the night's companion rule. Preflight
+also records whether ICLR 2027 reviews are public; if not, the judge uses curated picks only, as
+approved. Fix any `FAIL` before going on.
 
 ### 4. Cost estimate and dry run (free)
 
