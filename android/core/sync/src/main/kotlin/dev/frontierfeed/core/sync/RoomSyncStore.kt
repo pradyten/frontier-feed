@@ -20,12 +20,12 @@ class RoomSyncStore(private val dao: FeedDao) : SyncStore {
     override fun storedBundleDates() = dao.bundleDates().toSet()
 
     override fun storeBundle(ref: BundleRef, decoded: DecodedBundle, fetchedAtMillis: Long) {
-        val cards = (decoded as? DecodedBundle.Ok)?.cards.orEmpty().map { v ->
+        val cards = (decoded as? DecodedBundle.Ok)?.cards.orEmpty().mapIndexed { i, v ->
             val c = v.card
             CardEntity(
                 id = c.id, json = v.json, group = c.group, lane = c.lane.name.lowercase(), prior = c.priorScore,
                 created = c.created, expires = c.expires, bundleDate = ref.date, abstractOnly = c.abstractOnly,
-                schemaVersion = c.schemaVersion,
+                schemaVersion = c.schemaVersion, position = i,
             )
         }
         val bundle = BundleEntity(

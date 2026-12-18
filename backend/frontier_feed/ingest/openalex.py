@@ -165,6 +165,45 @@ class OpenAlex:
         return work_to_candidate(w, firehose=False)
 
 
+DETAILS_SELECT = ("id,doi,title,display_name,abstract_inverted_index,publication_date,authorships,ids,"
+                  "best_oa_location,primary_location")
+_PMCID = re.compile(r"(PMC\d+)", re.I)
+
+
+def details(oa: "OpenAlex", *, doi: str | None = None, arxiv_id: str | None = None,
+            openalex_id: str | None = None) -> dict | None:
+    """What the card stage needs about one paper (#57), by a free single-entity lookup: authors,
+    abstract, journal, PubMed Central id (for its JATS full text) and the open-access PDF.
+    Field names checked against help.openalex.org/data/works/attributes (2026-12-17): `ids.pmcid`,
+    `best_oa_location` (a Location: `pdf_url`), `authorships[].author.display_name`.
+    None when the work isn't found. arXiv papers are looked up by their arXiv DOI."""
+    if openalex_id:
+        path = f"/works/{openalex_id.rsplit('/', 1)[-1]}"
+    elif doi:
+        path = f"/works/https://doi.org/{doi}"
+    elif arxiv_id:
+        path = f"/works/https://doi.org/10.48550/arXiv.{norm_arxiv(arxiv_id)}"
+    else:
+        return None
+    try:
+        w = oa._get(path, select=DETAILS_SELECT)
+    except HttpError as e:
+        if e.status == 404:
+            return None
+        raise
+    pmcid = _PMCID.search(str((w.get("ids") or {}).get("pmcid") or ""))
+    best = w.get("best_oa_location") or {}
+    src = (w.get("primary_location") or {}).get("source") or {}
+    return {"authors": [((a.get("author") or {}).get("display_name") or "").strip()
+                        for a in w.get("authorships") or [] if (a.get("author") or {}).get("display_name")],
+            "abstract": abstract_from_index(w.get("abstract_inverted_index")),
+            "title": w.get("title") or w.get("display_name") or "",
+            "journal": src.get("display_name") if src.get("type") == "journal" else "",
+            "pmcid": pmcid.group(1).upper() if pmcid else None,
+            "oa_pdf_url": best.get("pdf_url") or None,
+            "openalex_id": (w.get("id") or "").rsplit("/", 1)[-1] or None}
+
+
 def abstract_from_index(inv: dict | None) -> str:
     if not inv:
         return ""

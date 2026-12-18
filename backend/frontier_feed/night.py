@@ -260,7 +260,7 @@ def ingest(cfg: dict, night: date, http=None, oa=None, arxiv_source=None) -> tup
     merged = merge.merge(ax + jr)
     # the curated lane: commentary, editor picks, blogs, community, linked to papers (#55)
     try:
-        refs, st = curated.signals(http, cfg, y - timedelta(days=cfg["curated"]["window_days"] - 1), y)
+        refs, st = curated.signals(http, cfg, y - timedelta(days=cfg["curated"]["window_days"] - 1), y, oa)
         stats.update(st)
         merged, st = curated.attach(merged, refs, cfg, http, oa)
         stats.update({f"curated:{k}": v for k, v in st.items()})
@@ -358,6 +358,10 @@ class Triage:
         keep, st2, updates = screen(cands, self.cfg, seen or {})
         stats.update(st2)
         self._source_failures(night, stage, stats, src.failed)
+        try:                                     # a curated source silent for too many nights alerts
+            curated.source_health(self.s, self.cfg, night["night"], stats)
+        except Exception as e:                   # noqa: BLE001 - bookkeeping never fails the night
+            stats[f"curated_health_failed:{type(e).__name__}"] += 1
         self.s.put_json("job", _prefix(night) + "signals.json", updates)
         items = {cid_for(c): c for c in keep}
         stage["counts"] = {k: v for k, v in sorted(stats.items())}
@@ -417,14 +421,10 @@ class Triage:
         if claim.get("batch"):
             return claim["batch"]
         since = parse_iso(claim["claimed_at"])
-        page = self.client_factory().messages.batches.list(limit=20)     # newest first, one page
-        for b in page.data:
-            created = b.created_at if isinstance(b.created_at, datetime) else parse_iso(str(b.created_at))
-            # sent within a minute or two of the claim, with the claim's size (another batch of
-            # the same size in that window is the residual risk; noted on #54)
-            if since - timedelta(minutes=1) <= created <= since + CLAIM_GRACE and _total(b) == claim["n"]:
-                self.s.put_json("job", claim_key, {**claim, "batch": b.id, "adopted": True})
-                return b.id
+        bid = find_batch(self.client_factory(), since, claim["n"])
+        if bid:
+            self.s.put_json("job", claim_key, {**claim, "batch": bid, "adopted": True})
+            return bid
         return WAIT if self.clock() - since < CLAIM_GRACE else None
 
     # collect side
@@ -481,6 +481,19 @@ class Triage:
                            "survivors": len(survivors), "usd": round(usd, 4),
                            "input_tokens": tokens["input_tokens"], "output_tokens": tokens["output_tokens"]}
         return True
+
+
+def find_batch(client, since: datetime, n: int) -> str | None:
+    """A batch of `n` requests created just after a claim made at `since`: the batch a run sent
+    and died before recording (#54). Shared by the triage and cards stages."""
+    page = client.messages.batches.list(limit=20)     # newest first, one page
+    for b in page.data:
+        created = b.created_at if isinstance(b.created_at, datetime) else parse_iso(str(b.created_at))
+        # sent within a minute or two of the claim, with the claim's size (another batch of
+        # the same size in that window is the residual risk; noted on #54)
+        if since - timedelta(minutes=1) <= created <= since + CLAIM_GRACE and _total(b) == n:
+            return b.id
+    return None
 
 
 def _total(b) -> int:

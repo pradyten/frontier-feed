@@ -1,7 +1,7 @@
 [project]
 name = "frontier-feed-backend"
 version = "0.1.0"
-description = "Nightly job for frontier-feed: ingestion, filters, triage, prior score (M1 grows from here)"
+description = "Nightly job for frontier-feed: ingestion, filters, triage, picks, cards"
 requires-python = ">=3.11"
 dependencies = [
     "anthropic>=0.76",
@@ -12,6 +12,8 @@ dependencies = [
     "lxml>=5.0",
     "jsonschema>=4.26",        # card bundle contract; MIT (COPYING checked at 4.26.0)
     "boto3>=1.44",             # R2 over the S3 API; Apache-2.0 (LICENSE checked in the 1.44.19 wheel)
+    "requests>=2.31",          # Wikipedia leads (cards/context.py, used since V7); Apache-2.0 (2.34.2 metadata)
+    "pypdf>=7.4.1",            # PDF fallback (cards/pdf.py, S1); BSD-3-Clause. Advisories to 10 Nov 2026 fixed by 7.0.1; 7.4.1 = latest, CI-tested
 ]
 
 [project.optional-dependencies]

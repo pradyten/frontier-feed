@@ -15,6 +15,8 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
+    // FeedDatabaseTest builds a real version-1 database from the committed schema file.
+    sourceSets.getByName("test").resources.srcDir("$projectDir/schemas")
 }
 
 ksp {
@@ -27,4 +29,5 @@ dependencies {
     api(libs.androidx.room.runtime)
     ksp(libs.androidx.room.compiler)
     testImplementation(libs.junit)
+    testImplementation(libs.robolectric)
 }

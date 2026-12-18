@@ -5,6 +5,71 @@ anywhere else in the repo.
 
 ---
 
+## 2026-12-17: News & Views from research databases, never nature.com; Doctor Penguin dropped
+**Decision (owner, after the first Dev run; PR #83, issues #82, #85):**
+- **No nature.com pages from the job.** nature.com serves GitHub's runners a bot-check page
+  (curated-measure Dev run: page 1 of the Nature Medicine and NMI listings was 3 kB with no
+  articles). We don't route around the block. Journal News & Views come from **OpenAlex**: works in
+  the journal's source of `type:other`, with the companion paper from `referenced_works` (the
+  newest reference). Crossref references are the fallback. Values are in config (`sources`,
+  `curated.lookback_days`, `curated.companion_max_age_days`, `curated.no_fetch_hosts`).
+- **Applied to all `nature_archive` sources.** The adapter is removed. Nature Medicine and NMI N&V
+  run on OpenAlex now. Nature's own N&V and Research Highlights can't be told apart from Nature's
+  news in OpenAlex or Crossref (measured), so `nature_news_views` is configured but off and
+  `nature_research_highlights` is removed until the owner decides (#85).
+- **Doctor Penguin is dropped** (#82). Substack refuses the runners (403), and it hasn't posted
+  since 22 Jul 2026.
+- **Silent curated sources alert:** a source with no usable items for `zero_alert_nights` nights
+  in a row (default 14; per source for slower ones) opens "Curated source silent: <name>".
+**Why:** the nightly job only runs on GitHub's runners, so a source that blocks them gives
+nothing, silently. Databases are the official route to the same pieces.
+**Replaces:** the `nature_archive` HTML listing (#74, #76) and Doctor Penguin in the 2026-12-16
+entry below.
+
+## 2026-12-17: Phone settings file (cards/app-config.json)
+**Decision (#59 plan review, owner):**
+- The job writes `cards/app-config.json` at publish, from `config/pipeline.yaml` only: the active
+  groups' names, shares and colours (`fields.active.<group>.{share, color, text_color}`) and the
+  `app` section (quick swipe-away, unseen expiry, seen-until rule, figure size cap). Contract:
+  `schemas/app-config.schema.json`.
+- **AI in pharma and health keeps magenta `#B5179E`** (design.md had no colour for it).
+- **A seen card stays in the feed until the next night's bundle arrives** (`app.retention.seen_until:
+  next_bundle`), unless it's saved; "Not interesting" and "Junk" still remove it at once.
+- The file goes next to the night's bundle, so it is under `review/` until #38 ships, like real bundles.
+- **Double-tap "fascinating" is dropped.** A tap on a sentence opens its source at once (no
+  double-tap delay). The ranker learns from saves, deep-dive taps, dwell and swipes.
+- **"Deep dive in Claude" shares only the paper's title and link.**
+**Why:** phone tunables change without a new app build; one source of truth for shares and colours.
+The owner goes straight to a deep dive when a card is fascinating and wouldn't remember to double-tap.
+**Replaces:** the plan's "session" rule for seen cards, design.md's missing health colour, and
+requirements.md §6's double-tap row.
+
+## 2026-12-17: Cards in the nightly job: rounds of batches, carry-over, review folder
+**Decision (#57, engineering; for the owner's review on the PR):**
+- The night runs the V7 card code unchanged, by replay over Message Batches. Concept picks go
+  through a batch too, not a synchronous call (#55: the night uses batches only).
+- A card takes **5 rounds** when it passes first time and up to ~10 with a trim and a rewrite.
+  - Each run may wait on its batch in-process for up to `cards.night.run_budget_minutes` (8), but
+    only when the batch can be expected to end within that time. The expectation is tonight's
+    measured median round time, else `round_minutes_estimate` (5).
+  - Extra Actions minutes, estimated: **worst case ≈ 24–56 a night** (3–7 collect runs each
+    using the full 8 minutes), ≈ 700–1,700 a month. The worst case alone could pass the 1,500
+    target. Typical, if most small batches end within minutes: ≈ 8–16 a night. The run log's
+    minutes decide; `run_budget_minutes` is the knob.
+- A real night without the private reader profile writes for the example reader. It is counted
+  (`profile:example`) and alerted once a night ("Cards built with the example profile"), never
+  failed (config `alert_on_example_profile`).
+- A night with nothing to write (no pick, nothing carried) gets a status note ("No new picks last
+  night"), not the "Night published no cards" alert. Until S5 this will be most nights.
+- No expert-commentary document yet: a deviation from locked V7, open as #84 (needs-decision).
+- **Unfinished work is carried, not lost:** cards #38 holds, papers stopped by the budget or the
+  deadline, and picks the pacer didn't reach. Paid answers are cached, so the next night doesn't
+  pay for them again.
+- Real bundles go to `review/` in the cards bucket until #38 ships (M1c).
+**Why:** the deadline, the monthly cap and #38's `held` all leave work mid-way; dropping it would
+waste paid calls and expert picks the watch list makes only once.
+**Replaces:** the plan's "concept picks (Haiku, sync)" before the cards round.
+
 ## 2026-12-16: Curated sources for AI in pharma and health
 **Decision (#51):**
 - **Added as tier 1:** Nature Medicine News & Views and Nature Machine Intelligence News & Views
