@@ -5,6 +5,27 @@ anywhere else in the repo.
 
 ---
 
+## 2026-12-17: News & Views from research databases, never nature.com; Doctor Penguin dropped
+**Decision (owner, after the first Dev run; PR #83, issues #82, #85):**
+- **No nature.com pages from the job.** nature.com serves GitHub's runners a bot-check page
+  (curated-measure Dev run: page 1 of the Nature Medicine and NMI listings was 3 kB with no
+  articles). We don't route around the block. Journal News & Views come from **OpenAlex**: works in
+  the journal's source of `type:other`, with the companion paper from `referenced_works` (the
+  newest reference). Crossref references are the fallback. Values are in config (`sources`,
+  `curated.lookback_days`, `curated.companion_max_age_days`, `curated.no_fetch_hosts`).
+- **Applied to all `nature_archive` sources.** The adapter is removed. Nature Medicine and NMI N&V
+  run on OpenAlex now. Nature's own N&V and Research Highlights can't be told apart from Nature's
+  news in OpenAlex or Crossref (measured), so `nature_news_views` is configured but off and
+  `nature_research_highlights` is removed until the owner decides (#85).
+- **Doctor Penguin is dropped** (#82). Substack refuses the runners (403), and it hasn't posted
+  since 22 Jul 2026.
+- **Silent curated sources alert:** a source with no usable items for `zero_alert_nights` nights
+  in a row (default 14; per source for slower ones) opens "Curated source silent: <name>".
+**Why:** the nightly job only runs on GitHub's runners, so a source that blocks them gives
+nothing, silently. Databases are the official route to the same pieces.
+**Replaces:** the `nature_archive` HTML listing (#74, #76) and Doctor Penguin in the 2026-12-16
+entry below.
+
 ## 2026-12-17: Phone settings file (cards/app-config.json)
 **Decision (#59 plan review, owner):**
 - The job writes `cards/app-config.json` at publish, from `config/pipeline.yaml` only: the active

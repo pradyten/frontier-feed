@@ -362,7 +362,10 @@ def test_expert_pick_does_not_overwrite_another_stages_pick():
 def test_curated_feed_counts_per_source(monkeypatch):
     items = [NS(source="quanta", refs=[("arxiv", "1")], tier=1, url="u", published=None),
              NS(source="quanta", refs=[], tier=1, url="u2", published=None)]
-    monkeypatch.setattr(curated.feeds, "collect", lambda *a: items)
+    def collect(http, specs, d0, d1, stats, **kw):        # the real collect counts per source
+        stats["feed_items:quanta"] += len(items)
+        return items
+    monkeypatch.setattr(curated.feeds, "collect", collect)
     monkeypatch.setattr(curated.feeds, "to_signal", lambda i: Signal(1, i.source, i.url))
     monkeypatch.setattr(curated.community, "hf_daily", lambda *a: [])
     monkeypatch.setattr(curated.community, "hn_stories", lambda *a: [])

@@ -318,12 +318,40 @@ logging helper refuses free text from card, profile or gesture objects (tested).
   are looked up (arXiv, OpenAlex by DOI) and grouped like the firehose. Then they go through the
   same screen and junk filter. A paper already judged on an earlier night isn't sent again; its
   new signals go to `nights/<night>/signals.json` for the watch list.
-  - `nature_archive` sources (#74): the listing URL carries a `{year}` placeholder, filled from
-    the night's window; a window that crosses New Year reads both years' listings. No year is
-    written in config.
+  - Journal News & Views (`kind: openalex_commentary`, `ingest/commentary.py`, decision
+    2026-12-17): the job never loads nature.com pages (they serve GitHub's runners a bot-check
+    page). One OpenAlex list call per source: the journal's `primary_location.source.id`,
+    `type:other`, publication dates from `curated.lookback_days` (21) before the window to its end
+    (OpenAlex can date a piece to its issue and indexes a day or more late), and the journal's DOI
+    prefix. Then one `cited_by:<W id>` call per item: the companion paper is the newest reference
+    no older than `curated.companion_max_age_days` (120); one ref per item (`max_refs: 1`). Only
+    when OpenAlex lists no references for the item (`referenced_works_count` 0) or the `cited_by`
+    call fails does it fall back to Crossref's reference list, dated with one OpenAlex `doi:a|b|...`
+    call and held to the same newest-within-120-days rule. References that exist but are all too old
+    mean no companion, with no fallback. The item URL is its doi.org link. `curated.no_fetch_hosts`
+    (nature.com) and doi.org links under `curated.no_fetch_doi_prefixes` (10.1038/) are never
+    fetched: not as feed URLs, article pages, or redirect targets (`Http.request(refuse=...)`
+    follows redirects by hand and checks each one). This replaces the `nature_archive` HTML adapter
+    (#74), which is removed.
+  - A source that can't be read is an error, not a quiet week (first Dev run, 17 Dec): a first
+    request that fails, an RSS URL that answers with a non-feed page, an OpenAlex call that fails.
+    Each is counted as `source_error:<name>:<why>`; refused article pages as
+    `page_fetch_failed:<name>:<why>`. Every enabled source gets `feed_items:<name>` and
+    `feed_linked:<name>`, zeros included.
+  - `enabled: false` switches a source off (reason in a config comment).
+  - Silent sources: `curated.source_health` (in the triage stage) keeps, per enabled source, the
+    nights in a row with no usable items (`curated/source_health.json` in the job bucket). Silent
+    means no items, or items of which none linked a paper while fetches failed. At
+    `zero_alert_nights` (per source, default `curated.zero_alert_nights`) it opens a
+    "Curated source silent: <name>" alert; items coming back close it (only a streak that had
+    reached the limit closes the alert). Counted once per night, except that a night counted
+    silent turns healthy if a later run that night gets items. A night where the curated lane
+    failed (`curated_failed:*`) or a source has no `feed_items:<name>` count is not measured and
+    leaves the streak unchanged. OpenAlex N&V sources alert after 10 (NM) and 14 (NMI) nights: the
+    21-day look-back already absorbs their quiet spells.
   - An item never counts its own id as a paper ref (`extract_refs` drops the page's own DOI or
     arXiv id; the Crossref path drops the item's own DOI). Matters for Nature Medicine and Nature
-    Machine Intelligence N&V pages, whose own DOIs look like article DOIs (s41591, s42256).
+    Machine Intelligence N&V, whose own DOIs look like article DOIs (s41591, s42256).
 - `watchlist.py`, a stage after triage:
   - Every survivor joins the list for its group's window (`watchlist.default_window_days`,
     120 until S5).
@@ -1092,9 +1120,11 @@ candidate to one active group, or drops it if it matches none:
 
   | Source (`name`) | Tier | Adapter | Links to paper | Expected yield |
   |---|---|---|---|---|
-  | Nature Medicine News & Views (`nm_news_views`) | 1 | `nature_archive` | companion article, from the N&V page | ~1/week, ~1 in 4 in scope (one issue, measured) |
-  | Nature Machine Intelligence News & Views (`natmachintell_news_views`) | 1 | `nature_archive` | companion article, from the N&V page | ~0.4/week, ~1 in 4 health (titles, opinion); also feeds AI and ML |
-  | Doctor Penguin (`doctor_penguin`) | 4 | `rss` (Substack feed, full posts) | in the post; Substack's own pages excluded | weekly picks, but no posts Aug–Oct 2026 (measured from cached copies) |
+  | Nature Medicine News & Views (`nm_news_views`) | 1 | `openalex_commentary` (2026-12-17) | companion article, from OpenAlex references | ~1/week, ~1 in 4 in scope (one issue, measured). OpenAlex `type:other` is ~7 in 10 N&V (70 vs 49 in 2026, measured) |
+  | Nature Machine Intelligence News & Views (`natmachintell_news_views`) | 1 | `openalex_commentary` (2026-12-17) | companion article, from OpenAlex references | ~0.4/week, ~1 in 4 health (titles, opinion); also feeds AI and ML. OpenAlex `type:other` = its 21 N&V in 2026 (measured) |
+
+  Doctor Penguin (Substack) was added, then **dropped** (2026-12-17): Substack refuses GitHub's
+  runners (403) and it hadn't posted since July.
 
   **Held** until measured from a machine that reaches them: NEJM AI editorials, JAMA Invited
   Commentary (AI), Lancet Digital Health Comments. **Not added:** Nature Biotechnology N&V and
@@ -1231,7 +1261,8 @@ free filters, the curated lane and the batch plumbing carry over; S5 sets the re
 |---|---|
 | `ingest/arxiv.py` | arXiv firehose via OAI-PMH, `arXivRaw` format; id lookups via the arXiv API |
 | `ingest/openalex.py` | journal firehose (list + filter, cursor paging, seeded `sample`), free single-DOI lookups, usage metering from `meta.cost_usd` |
-| `ingest/feeds.py` | curated tiers 1, 2, 4: RSS/Atom with paging, Nature's HTML archive, paper-link extraction |
+| `ingest/feeds.py` | curated tiers 1, 2, 4: RSS/Atom with paging, paper-link extraction, per-source counts |
+| `ingest/commentary.py` | journal News & Views from OpenAlex, companion paper from references (Crossref fallback) |
 | `ingest/community.py` | tier 5: Hugging Face Daily Papers, Hacker News (Algolia) |
 | `ingest/crossref.py` | retraction check (`updated-by` type retraction/withdrawal); reference lists (APS *Physics*) |
 | `ingest/semantic_scholar.py` | related papers for triage (recommendations, else references); missing abstracts |
@@ -1260,8 +1291,10 @@ free filters, the curated lane and the batch plumbing carry over; S5 sets the re
   ("linked old") and left to the classics job.
 - **APS *Physics* pages refuse scripts (403)**, so its covered paper comes from the article's
   Crossref reference list. A Synopsis cites only the covered paper.
-- **Nature has no type-specific RSS**; News & Views and Research Highlights come from the HTML
-  archive listing (`/nature/articles?type=...`).
+- **Nature has no type-specific RSS**, and nature.com serves GitHub's runners a bot-check page
+  (17 Dec), so News & Views come from OpenAlex. Nature's own N&V and Research Highlights can't be
+  told apart from its news there (all `type:other`, d41586), so `nature_news_views` is off until
+  the owner decides; `nature_research_highlights` is removed.
 - **OpenAlex can't group by date**: daily counts are one `per_page=1` call per day.
 - **Secrets never reach logs or the cache**: keys are stripped from cache keys and log lines, and
   `httpx`'s own request logging (which prints full URLs) is kept at WARNING.
