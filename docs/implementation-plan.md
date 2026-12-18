@@ -665,6 +665,27 @@ Kotlin, Jetpack Compose, Room, WorkManager, Coil, kotlinx.serialization (`requir
 - Still to come in #59: the gesture schema and upload to `ff-sync`, `app-config.json` (job side
   and phone side), figure download, expiry clean-up in the sync worker.
 
+**As built in #58 (second PR): set-up and the emulator test.**
+- Set-up screen: the Google Play services code scanner (`play-services-code-scanner` 16.1.0, no
+  camera permission), with a paste field as the fallback (hidden text, password keyboard). The
+  screen is `FLAG_SECURE` while shown.
+- Four checks before anything is saved (`SetupVerifier`, pure Kotlin in `:core:sync`): the cards
+  token reads the cards bucket; the sync token writes, reads back and deletes
+  `setup-probe/<device id>.json`; the cards token's write is refused; neither token reads the
+  other bucket (cheap: two GETs). A network failure skips the rest and saves nothing.
+- `scripts/make_setup_qr.py` runs the same four checks with boto3 before it shows the QR. Secrets
+  come from hidden prompts only; the QR PNG goes to the OS temp folder and is deleted on Enter.
+  A shared vectors file (`android/core/model/src/test/resources/setup_code_vectors.json`) keeps
+  the script's codes and the phone's parser in step.
+- `scripts/upload_dev_bundles.py` writes synthetic bundles to a `-dev` bucket only, merging the
+  index like the job's Publish stage.
+- `android-emulator.yml`: one instrumented test on an API 35 emulator. It pastes a code, runs the
+  checks and the sync worker against a fake R2 on the emulator itself (a test-only Application
+  points R2 there; debug builds allow cleartext to localhost only). No secrets in CI.
+- The renewal line ("Renew storage access by …") turns into a reminder 30 days before the date in
+  the code, or at once if R2 refused the tokens. It shows on the status screen (no cards yet) and,
+  when it needs action, as one quiet line under the feed with "Set up again".
+
 **Room schema (M1, grows in M2):**
 
 | Table | Columns |

@@ -31,6 +31,10 @@ abstract class FeedDao {
     @Query("SELECT COUNT(*) FROM bundle")
     abstract fun bundleCount(): Int
 
+    /** Cards dropped by the on-phone checks, over all stored bundles. */
+    @Query("SELECT COALESCE(SUM(skipped_count), 0) FROM bundle")
+    abstract fun skippedCardCount(): Int
+
     @Query("SELECT value FROM sync_state WHERE `key` = :key")
     abstract fun syncValue(key: String): String?
 

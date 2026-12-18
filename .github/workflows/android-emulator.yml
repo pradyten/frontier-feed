@@ -1,0 +1,80 @@
+# End-to-end test on an Android emulator (#58 check 2): paste a set-up code, run the four token
+# checks, save the code, sync 7 test bundles into Room. Everything runs against a fake R2 server
+# inside the emulator, with fake keys: no secrets, and nothing leaves the runner.
+name: Android emulator
+
+on:
+  pull_request:
+    paths:
+      - "android/**"
+      - "schemas/**"
+      - ".github/workflows/android-emulator.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-emulator-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  emulator:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      # Same cache set-up as android.yml (MIT "basic" provider).
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-provider: basic
+
+      # Hardware acceleration for the emulator on Linux runners (the action's README).
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      # Build both APKs before the emulator starts, so boot time isn't spent compiling.
+      - name: Build app and test APKs
+        working-directory: android
+        run: ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest
+
+      # ReactiveCircus/android-emulator-runner (Apache-2.0), v2 line; v2.38.0 is the latest
+      # release on its releases page (checked 2026-12-17). API 35 is the app's minSdk.
+      - name: Run the emulator test
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          emulator-boot-timeout: 900
+          working-directory: android
+          script: ./gradlew :app:connectedDebugAndroidTest
+
+      # Gradle passes when no test ran at all; make sure the end-to-end test really ran.
+      - name: The end-to-end test ran
+        run: |
+          shopt -s globstar nullglob
+          files=(android/app/build/outputs/androidTest-results/connected/**/*.xml)
+          [ ${#files[@]} -gt 0 ] || { echo "::error::no instrumented test results"; exit 1; }
+          grep -ho '<testsuite [^>]*>' "${files[@]}"
+          grep -q 'testcase name="pasteCheckSaveAndSync"' "${files[@]}" || { echo "::error::EndToEndSyncTest did not run"; exit 1; }
+
+      - name: Upload test reports
+        if: failure()
+        uses: actions/upload-artifact@v6
+        with:
+          name: emulator-reports
+          path: |
+            android/app/build/reports/androidTests/
+            android/app/build/outputs/androidTest-results/
+          if-no-files-found: ignore
