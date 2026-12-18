@@ -498,6 +498,11 @@ job:
   late_alert_minutes: 60
   # Dry-run nights (#53): fake batches that end after these minutes, no LLM calls.
   dry_run_batch_minutes: {triage: 20, cards: 20}
+  # Read the phone's gesture segments from the sync bucket into the job bucket in each submit run
+  # (#59, gestures.py). Off until it's confirmed that the job's R2 token can read ff-sync (not
+  # checked yet). Nothing ranks from gestures until M3, so off loses nothing: the segments wait in
+  # ff-sync. A failure alerts and never fails the run.
+  ingest_gestures: false
 
 # ---- Spend ledger (#55) -------------------------------------------------------------------------
 # Each night's batch costs go into ledger/YYYY-MM.json automatically. Spend the stages couldn't

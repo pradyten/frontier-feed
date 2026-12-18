@@ -1,0 +1,89 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/pradyten/frontier-feed/schemas/gesture.schema.json",
+  "title": "One line of a gesture segment",
+  "description": "The phone uploads reading gestures to the sync bucket as JSONL segments, gestures/<device>/YYYY-MM-DD-<segment_id>.jsonl (#59). Every line is one JSON object that matches this schema. The first line is the segment header, then one line per gesture, then at most one meters line. A gesture holds a card id, a kind, a slide number, times and enum values: never card text, passages, free text or anything about the reader. That is why every string here is an enum or has a tight pattern. The job deduplicates gestures by id, because a segment can be uploaded again after a failed write on the phone.",
+  "oneOf": [
+    { "$ref": "#/$defs/segment" },
+    { "$ref": "#/$defs/gesture" },
+    { "$ref": "#/$defs/meters" }
+  ],
+  "$defs": {
+    "uuid": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+    },
+    "segment": {
+      "type": "object",
+      "description": "The header: the first line of every segment.",
+      "additionalProperties": false,
+      "required": ["type", "format", "segment_id", "device", "created_at", "events"],
+      "properties": {
+        "type": { "const": "segment" },
+        "format": { "const": 1, "description": "This file's format. A reader skips segments whose format it doesn't know." },
+        "segment_id": { "$ref": "#/$defs/uuid", "description": "Also in the object key. The same set of gestures always gets the same id, so a retried upload on the same UTC day overwrites itself; otherwise the job deduplicates by gesture id." },
+        "device": { "$ref": "#/$defs/uuid", "description": "The install's random id; must match the key's <device> folder." },
+        "created_at": { "type": "integer", "minimum": 0, "maximum": 4102444800000, "description": "Epoch milliseconds (UTC) when the phone wrote the segment. At most 2100-01-01, so a broken clock can't produce a time the job can't read." },
+        "events": { "type": "integer", "minimum": 1, "description": "How many gesture lines follow." }
+      }
+    },
+    "gesture": {
+      "type": "object",
+      "description": "One reading gesture (requirements §6).",
+      "additionalProperties": false,
+      "required": ["type", "id", "card_id", "kind", "slide", "at", "tz_offset_min"],
+      "properties": {
+        "type": { "const": "gesture" },
+        "id": { "$ref": "#/$defs/uuid", "description": "Unique per gesture; the job deduplicates by it." },
+        "card_id": { "type": "string", "pattern": "^c1-[0-9a-f]{16}$" },
+        "kind": {
+          "enum": ["shown", "slide_reached", "left", "finished", "save", "unsave", "open_paper", "deep_dive", "source_opened", "coverage_opened", "long_press"],
+          "description": "shown: the card's first slide settled on screen (a visit starts; the card counts as seen). slide_reached: a slide further than before. left: the visit ended. finished: the last slide was reached. long_press: a choice in the long-press sheet (in detail). Double-tap was dropped (#59 plan review)."
+        },
+        "slide": { "type": "integer", "minimum": 1, "maximum": 5, "description": "The slide the card was on (1 = hook)." },
+        "at": { "type": "integer", "minimum": 0, "maximum": 4102444800000, "description": "Wall-clock epoch milliseconds (UTC), at most 2100-01-01." },
+        "tz_offset_min": { "type": "integer", "minimum": -840, "maximum": 840, "description": "The phone's UTC offset then, in minutes." },
+        "duration_ms": { "type": "integer", "minimum": 0, "description": "left only: how long the visit lasted (monotonic clock)." },
+        "quick": { "type": "boolean", "description": "left only, after a swipe: left the hook faster than the quick swipe-away threshold." },
+        "detail": {
+          "enum": ["not_interesting", "junk", "already_know", "explain_again", "background", "dismissed", "end", "paper", "metadata", "commentary"],
+          "description": "long_press: the choice. left: why the visit ended when it wasn't a swipe (background, dismissed, end). source_opened: the doc kind of the passage when there is one kind (paper, metadata, commentary, background). The kind decides which list a value comes from, so background means the app went to the background on left and a background passage on source_opened."
+        },
+        "sentence": { "type": "integer", "minimum": 0, "maximum": 99, "description": "source_opened only: the sentence's index on its slide." },
+        "prompt_version": { "type": "string", "pattern": "^[A-Za-z0-9._-]{1,40}$", "description": "The card prompt that wrote the card (a card-quality signal)." }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "kind": { "const": "long_press" } } },
+          "then": { "required": ["detail"], "properties": { "detail": { "enum": ["not_interesting", "junk", "already_know", "explain_again"] } } }
+        },
+        {
+          "if": { "properties": { "kind": { "const": "left" } } },
+          "then": { "required": ["duration_ms"], "properties": { "detail": { "enum": ["background", "dismissed", "end"] } } },
+          "else": { "not": { "anyOf": [{ "required": ["duration_ms"] }, { "required": ["quick"] }] } }
+        },
+        {
+          "if": { "properties": { "kind": { "const": "source_opened" } } },
+          "then": { "properties": { "detail": { "enum": ["paper", "metadata", "commentary", "background"] } } },
+          "else": { "not": { "required": ["sentence"] } }
+        },
+        {
+          "if": { "properties": { "kind": { "enum": ["long_press", "left", "source_opened"] } } },
+          "else": { "not": { "required": ["detail"] } }
+        }
+      ]
+    },
+    "meters": {
+      "type": "object",
+      "description": "Counts for the phone's share of the storage free tier (plan §4): R2 operations this UTC month so far, cumulative. Optional; at most one, after the gestures.",
+      "additionalProperties": false,
+      "required": ["type", "month", "r2_class_a", "r2_class_b"],
+      "properties": {
+        "type": { "const": "meters" },
+        "month": { "type": "string", "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])$" },
+        "r2_class_a": { "type": "integer", "minimum": 0 },
+        "r2_class_b": { "type": "integer", "minimum": 0 }
+      }
+    }
+  }
+}

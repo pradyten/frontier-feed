@@ -1,0 +1,12 @@
+{"type":"segment","format":1,"segment_id":"3f1c2a9e-6b7d-3e41-9a0c-5d2e8f4b1a77","device":"8d0b6f3e-2a4c-4e1b-9f7a-0c5d3e2b1a90","created_at":1797508800000,"events":10}
+{"type":"gesture","id":"0b1e6a52-6f0e-4d8a-9c1b-2a3d4e5f6a01","card_id":"c1-c57226d1c69854ac","kind":"shown","slide":1,"at":1797505200000,"tz_offset_min":-480,"prompt_version":"card_v7"}
+{"type":"gesture","id":"0b1e6a52-6f0e-4d8a-9c1b-2a3d4e5f6a02","card_id":"c1-c57226d1c69854ac","kind":"slide_reached","slide":2,"at":1797505206000,"tz_offset_min":-480,"prompt_version":"card_v7"}
+{"type":"gesture","id":"0b1e6a52-6f0e-4d8a-9c1b-2a3d4e5f6a03","card_id":"c1-c57226d1c69854ac","kind":"source_opened","slide":2,"at":1797505214000,"tz_offset_min":-480,"detail":"paper","sentence":1,"prompt_version":"card_v7"}
+{"type":"gesture","id":"0b1e6a52-6f0e-4d8a-9c1b-2a3d4e5f6a04","card_id":"c1-c57226d1c69854ac","kind":"slide_reached","slide":5,"at":1797505260000,"tz_offset_min":-480,"prompt_version":"card_v7"}
+{"type":"gesture","id":"0b1e6a52-6f0e-4d8a-9c1b-2a3d4e5f6a05","card_id":"c1-c57226d1c69854ac","kind":"finished","slide":5,"at":1797505260000,"tz_offset_min":-480,"prompt_version":"card_v7"}
+{"type":"gesture","id":"0b1e6a52-6f0e-4d8a-9c1b-2a3d4e5f6a06","card_id":"c1-c57226d1c69854ac","kind":"save","slide":5,"at":1797505262000,"tz_offset_min":-480,"prompt_version":"card_v7"}
+{"type":"gesture","id":"0b1e6a52-6f0e-4d8a-9c1b-2a3d4e5f6a07","card_id":"c1-c57226d1c69854ac","kind":"deep_dive","slide":5,"at":1797505265000,"tz_offset_min":-480,"prompt_version":"card_v7"}
+{"type":"gesture","id":"0b1e6a52-6f0e-4d8a-9c1b-2a3d4e5f6a08","card_id":"c1-c57226d1c69854ac","kind":"left","slide":5,"at":1797505290000,"tz_offset_min":-480,"duration_ms":90000,"quick":false,"prompt_version":"card_v7"}
+{"type":"gesture","id":"0b1e6a52-6f0e-4d8a-9c1b-2a3d4e5f6a09","card_id":"c1-3cdcf2c98572ab35","kind":"shown","slide":1,"at":1797505290000,"tz_offset_min":-480,"prompt_version":"card_v7"}
+{"type":"gesture","id":"0b1e6a52-6f0e-4d8a-9c1b-2a3d4e5f6a0a","card_id":"c1-3cdcf2c98572ab35","kind":"long_press","slide":1,"at":1797505291000,"tz_offset_min":-480,"detail":"not_interesting","prompt_version":"card_v7"}
+{"type":"meters","month":"2026-12","r2_class_a":212,"r2_class_b":640}

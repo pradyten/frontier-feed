@@ -27,4 +27,6 @@ dependencies {
     implementation(libs.kotlinx.coroutines.core)
     testImplementation(libs.junit)
     testImplementation(libs.okhttp.mockwebserver3)
+    testImplementation(libs.json.schema.validator)
+    testImplementation(libs.robolectric)
 }

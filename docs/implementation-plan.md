@@ -143,7 +143,9 @@ logging helper refuses free text from card, profile or gesture objects (tested).
     - content split across two consecutive lines (both are replaced).
 
     The job registers the reader profile at start, if the file is present. The cards stage
-    registers cards (`runlog.protect`) and M1b registers gestures when it reads them.
+    registers cards (`runlog.protect`). Gestures are not registered (#59): their schema allows no
+    free text (ids, enum values, numbers), and registering enum words such as `save` or `end`
+    would redact unrelated log lines. The gesture reader prints counts only.
     **Limits:**
     - it only knows registered content;
     - it misses fragments under 4 words of a long text, paraphrases, and content split over a flush
@@ -546,7 +548,7 @@ cards/                       written by the job, read by the phone
   status.json                last run: time, cards published, failures, cap notice
   concept-index.jsonl        card id → concept ids and the slide explaining each (kept forever)
 sync/                        written by the phone, read by the job
-  gestures/<device>/YYYY-MM-DD-<n>.jsonl   append-only segments
+  gestures/<device>/YYYY-MM-DD-<id>.jsonl  append-only segments (schemas/gesture.schema.json, #59)
   state/<device>/latest.json               snapshot: concept state, saves, collections, ranker state
   state/<device>/YYYY-Www.json             weekly snapshots, last 8 kept
 job/                         job only; the phone has no access
@@ -683,6 +685,38 @@ Kotlin, Jetpack Compose, Room, WorkManager, Coil, kotlinx.serialization (`requir
 - It downloads new bundles from `cards/index.json` and uploads unsynced gesture segments.
 - A one-time expedited sync also runs when the app opens, and an upload when it goes to the
   background.
+
+**Gesture upload (#59, built):**
+- `GestureUploader` (`:core:sync`) takes up to 500 unsent gestures, oldest first, and PUTs them as
+  one JSONL segment to the sync bucket at `gestures/<device>/YYYY-MM-DD-<id>.jsonl` (UTC date), then
+  marks them sent. It repeats until the queue is empty (at most 20 segments a run).
+- The segment id is a name-based UUID of the gesture ids in it, so a retry of the same batch on
+  the same UTC day overwrites its own object. If the app dies between the PUT and the marking, the
+  next upload repeats those gestures (in a new object if the day or the batch changed); the job
+  deduplicates by gesture id, which is the real guarantee.
+- Before encoding, each gesture is filtered against the schema: fields that don't belong to its
+  kind and unknown `detail` values are dropped, and gestures that can't be sent (an unknown kind,
+  a malformed id) are marked done and counted, so they never block the queue. No text can leave.
+- Each segment ends with a `meters` line: the phone's R2 operations this UTC month.
+- WorkManager runs it every 6 hours (`gesture-upload`) and once when the whole app goes to the
+  background (`gesture-upload-now`, through `ProcessLifecycleOwner`), both needing a network.
+- A 401/403 on the sync token is recorded (`sync_state.gesture_upload_outcome = rejected`) and the
+  gestures wait; it does not mark the set-up code rejected, which would also stop card syncing. The
+  status screen (#60) must show `rejected`, or gestures could pile up unseen. Another 4xx (400, 413
+  ...) is recorded as `refused`, also without a backoff loop; 408, 429, 5xx and network errors retry
+  with backoff. Passes never overlap in the process (a lock), so the periodic and the background
+  upload can't send the same batch at once.
+- Times (`at`, `created_at`) are bounded to 1970..2100 in the schema, the phone's filter and the job
+  reader, so one gesture from a broken clock can't crash the nightly ingest.
+- The job side, `backend/frontier_feed/gestures.py`, reads new segments into monthly shards in the
+  job bucket (`gestures/events/YYYY-MM.json`, id → gesture) and lists the segments read in
+  `gestures/ingested.json`. Re-running it adds nothing. Segments with a newer `format` are left
+  for a newer job, and a segment over 4 MB in the listing is never downloaded. Ranking from them is
+  M3.
+- The submit run calls it when `job.ingest_gestures` is true (config/pipeline.yaml). **Off by
+  default** until it's confirmed that the job's R2 token can read `ff-sync`; until then segments
+  wait in the sync bucket and nothing is lost. A failure opens a "Gesture ingest failed" alert and
+  never fails the night; the run log gets counts only.
 
 **Generic slide renderer:**
 - Renders any `slides[]` from the schema with no per-content code, so card changes never need an
