@@ -241,7 +241,7 @@ class FakeBatches:
 def stage_with(fake, cands, clock=None):
     client = NS(messages=NS(batches=fake))
     return night.Triage(MemoryStorage(), CFG, client_factory=lambda: client,
-                        ingest_fn=lambda cfg, d: (list(cands), Counter({"arxiv_new": len(cands)})),
+                        ingest_fn=lambda cfg, d, **kw: (list(cands), Counter({"arxiv_new": len(cands)})),
                         clock=clock)
 
 

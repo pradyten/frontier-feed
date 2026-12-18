@@ -115,8 +115,10 @@ Keep the `schedule:` blocks for 1–2 nights while checking step 3. After that, 
 - GitHub's runs arrive 11–16 hours late. A late submit finds tonight's night already open and
   does nothing, but it still costs a few Actions minutes. It also opens a false "submit started
   late" issue.
-- Late collect runs during the day are harmless (nights are saved with conditional puts and each
-  workflow has a concurrency group), but they waste minutes.
+- Late collect runs during the day are harmless, but they waste minutes. A concurrency group only
+  keeps runs of the same workflow apart, so a late collect can overlap a submit. That is safe:
+  nights are saved with conditional puts, batch submission is claimed once, and the arXiv harvest
+  holds a per-night lease.
 
 **Keep GitHub's cron on the watchdog** as an independent fallback. If Cloudflare or the token
 fails, nothing starts the night. The watchdog, started by GitHub even if late, still opens "No

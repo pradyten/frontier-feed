@@ -83,7 +83,7 @@ def world(monkeypatch):
     monkeypatch.setattr(alerts, "in_actions", lambda: False)
     monkeypatch.setattr(alerts, "open_issue", lambda t, b, labels=(): opened.append(t) or t)
     monkeypatch.setattr(alerts, "close_issues", lambda prefix, comment: 0)
-    monkeypatch.setattr(night, "ingest", lambda cfg, nd, http=None, oa=None: (papers(), Counter(arxiv_new=3)))
+    monkeypatch.setattr(night, "ingest", lambda cfg, nd, http=None, oa=None, arxiv_source=None: (papers(), Counter(arxiv_new=3)))
     monkeypatch.setattr(night, "anthropic_client", lambda: NS(messages=NS(batches=batches)))
     monkeypatch.setattr(watchlist, "default_refresher", FakeRefresher)
     monkeypatch.delenv("FF_SCHEDULE", raising=False)
@@ -117,7 +117,11 @@ def test_real_night_submit_collect_watchlist_publish(world):
     assert set(seen) == {"arxiv:2612.00001", "arxiv:2612.00002", "arxiv:2612.00003"}
     st = status(s)
     assert st["open_nights"] == [] and st["last_publish"]["night"] == NIGHT and st["alerts"] == []
-    assert s.get_json("cards", f"bundles/{NIGHT}.json")[0] is not None
+    # no picks tonight (no expert signal, judge off, no proven bar): a status note, not an alert
+    assert st["last_night"]["no_picks"] and "No new picks last night" in st["notices"]
+    # real bundles go to the review folder until #38 ships; the phone's bundles/ stays untouched
+    assert s.get_json("cards", f"review/bundles/{NIGHT}.json")[0] is not None
+    assert s.get_json("cards", f"bundles/{NIGHT}.json")[0] is None
     # the next night doesn't re-send papers that have a verdict
     world.clock["now"] = T0 + timedelta(days=1)
     assert job.main(["submit"]) == 0
@@ -288,7 +292,9 @@ def test_a_real_night_with_the_judge_on_makes_no_regular_api_calls(world, monkey
     n, _ = s_night(world.s)
     assert n["closed"] and n["close_reason"] == "complete"
     assert len(world.batches.created) == 2                      # the junk filter and the day-0 judge
-    assert regular == [] and world.opened == []
+    # the judge's picks reach the cards stage; with no full text in tests (conftest) every paper
+    # is skipped, so the night publishes no cards and says so
+    assert regular == [] and world.opened == [f"Night published no cards ({NIGHT})"]
 
 
 def s_night(s):

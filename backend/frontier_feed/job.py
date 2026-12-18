@@ -8,8 +8,9 @@ Every run records its Actions minutes and R2 operations in the month's ledger, w
 cards/status.json, and raises alerts (plan section 9). Output is counts, stage names and error
 classes only: never card text, gestures or the reader profile (CLAUDE.md).
 
-Real nights run ingestion and the junk filter (`triage`, #54, night.py); the cards stage comes in
-#57, so until then a real night publishes an empty bundle. --dry-run nights use fake batches that
+Real nights run ingestion and the junk filter (`triage`, #54, night.py), the day-0 judge, the watch
+list and the cards stage (#57, cards/stage.py); their bundles go to `review/` in the cards bucket
+until #38 ships (config `cards.night.publish_prefix`). --dry-run nights use fake batches that
 end after a set time and make no network or LLM calls (#53).
 """
 
@@ -22,9 +23,10 @@ import sys
 import traceback
 from datetime import datetime, timedelta, timezone
 
-from . import alerts, bundle, config, runlog
-from .jobstate import (JobState, add_run, advance, apply_adjustments, console_check, iso, meters,
-                       new_night, parse_iso, record_failure, utcnow)
+from . import alerts, app_config, bundle, config, runlog
+from .http import describe
+from .jobstate import (JobState, add_run, advance, apply_adjustments, console_check, iso, max_failures_for,
+                       meters, new_night, parse_iso, record_failure, utcnow)
 from .storage import PreconditionFailed, Storage, from_env
 
 STATUS_KEY = "status.json"
@@ -51,28 +53,45 @@ class DryBatch:
 
 
 class Publish:
-    """Writes the night's bundle (validated by check_bundle) and adds it to cards/index.json."""
+    """Writes the night's bundle (validated by check_bundle), adds it to cards/index.json and writes
+    the phone's settings next to them (app-config.json, #59)."""
     name, final = "publish", True
 
-    def __init__(self, storage: Storage, cfg: dict):
+    def __init__(self, storage: Storage, cfg: dict, cards_stage=None):
         self.s, self.cfg = storage, cfg
+        self.cards_stage = cards_stage          # the night's Cards stage (shares its client and clock)
 
     def start(self, night, stage, now):
-        cards: list[dict] = []                  # dry run: no cards; M1a-6 fills this
+        app = app_config.checked(self.cfg)      # an invalid app config fails before anything is written
+        counts: dict = {}
+        prefix = app_config.prefix(self.cfg, night)
+        if night.get("dry_run"):
+            cards: list[dict] = []              # dry run: no cards
+        else:
+            # the cards stage's passed cards; unfinished ones are carried to the next night (#57)
+            from .cards.stage import Cards, finalize
+            cards_stage = self.cards_stage or Cards(self.s, self.cfg)
+            cards, counts = finalize(cards_stage, night, now)
+            # real cards go to the review folder (app_config.prefix) until #38 ships (M1c)
         b = bundle.make_bundle(cards, datetime.fromisoformat(night["night"]).date())
         problems = bundle.check_bundle(b, self.cfg["cards"]["word_caps"], self.cfg["cards"]["cap_tolerance"])
         if problems:
             raise RuntimeError(f"bundle failed check_bundle: {len(problems)} problems")
-        key = f"bundles/{night['night']}.json"
+        key = f"{prefix}bundles/{night['night']}.json"
         self.s.put_json("cards", key, b)
-        index, etag = self.s.get_json("cards", INDEX_KEY)
+        index_key = f"{prefix}{INDEX_KEY}"
+        index, etag = self.s.get_json("cards", index_key)
         index = index or {"bundles": []}
         index["bundles"] = [x for x in index["bundles"] if x["date"] != night["night"]]
         index["bundles"].append({"date": night["night"], "key": key, "cards": len(cards)})
         index["bundles"].sort(key=lambda x: x["date"])
-        self.s.put_json("cards", INDEX_KEY, index)
+        self.s.put_json("cards", index_key, index)
+        app_config.publish(self.s, app, prefix)          # next to the bundle, same prefix
+        if not night.get("dry_run"):
+            from .cards.stage import mark_published
+            mark_published(cards_stage, night, cards)    # only once the bundle is written
         night["published"] = {"at": iso(now), "cards": len(cards), "key": key}
-        stage["counts"] = {"cards": len(cards)}
+        stage["counts"] = {**counts, "cards": len(cards)}
         return None
 
 
@@ -81,8 +100,10 @@ def stages(storage: Storage, cfg: dict, dry_run: bool) -> list:
         from . import night
         from .judge_day0 import Judge
         from .watchlist import Watchlist
+        from .cards.stage import Cards
+        cards = Cards(storage, cfg)
         return [night.Triage(storage, cfg), Judge(storage, cfg), Watchlist(storage, cfg),
-                night.NotBuilt("cards"), Publish(storage, cfg)]
+                cards, Publish(storage, cfg, cards)]
     m = cfg["job"]["dry_run_batch_minutes"]
     return [DryBatch("triage", m["triage"]), DryBatch("cards", m["cards"]), Publish(storage, cfg)]
 
@@ -109,10 +130,11 @@ def _advance_one(js: JobState, cfg: dict, name: str, now: datetime) -> list[str]
     """Advance one night and save it conditionally.
 
     Design note for the real stages (M1a-3..6): a stage's start() has side effects (it submits a
-    batch) before the conditional save. Overlapping runs are prevented by the workflows'
-    concurrency groups; real stages must also make submission idempotent (deterministic batch
-    custom_ids, and checking for an existing batch before submitting) so a run that loses the save
-    can't double-spend."""
+    batch) before the conditional save. Runs CAN overlap: submit and collect are separate
+    workflows with separate concurrency groups (each group only keeps its own workflow's runs from
+    overlapping). So the night file is saved conditionally, submission is idempotent (the triage
+    claim; deterministic custom_ids) so a run that loses the save can't double-spend, and the arXiv
+    harvest holds a per-night lease (night.HarvestStore) so two runs never harvest at once."""
     n, etag = js.load_night(name)
     if not n or n["closed"]:
         return []
@@ -121,8 +143,8 @@ def _advance_one(js: JobState, cfg: dict, name: str, now: datetime) -> list[str]
     except Exception as e:
         # keep this run's progress before the raise (stages done or skipped); the raising stage's
         # own entry is unchanged, because the exception came before its update
-        events = record_failure(n, now, getattr(e, "stage", ""), type(e).__name__,
-                                cfg["job"]["max_stage_failures"])
+        stage = getattr(e, "stage", "")
+        events = record_failure(n, now, stage, describe(e), max_failures_for(cfg["job"], stage))
         try:
             js.save_night(n, etag)
         except PreconditionFailed:
@@ -206,8 +228,14 @@ def cards_ran(night: dict) -> bool:
 def night_outcome(night: dict) -> dict:
     """A closed night's outcome for status.json: counts, failed stages and error classes, cap."""
     pacer = ((cards_stage(night) or {}).get("counts") or {}).get("pacer") or {}
+    counts = (cards_stage(night) or {}).get("counts") or {}
     return {"night": night["night"], "close_reason": night.get("close_reason"),
             "cards": (night.get("published") or {}).get("cards", 0), "cards_ran": cards_ran(night),
+            # nothing to write: no pick tonight and nothing carried or started (#57). A night with
+            # picks the pacer didn't start (0 cards planned) still alerts. Common until S5 turns on
+            # the day-0 judge and proven picks; a status note, not an alert.
+            "no_picks": cards_ran(night) and "papers" in counts and int(counts["papers"] or 0) == 0
+            and int(counts.get("picks_tonight") or 0) == 0 and int(counts.get("picks_waiting") or 0) == 0,
             "failures_by_stage": {st["name"]: st.get("last_error") or st["status"] for st in night["stages"]
                                   if st["status"] == "failed" or st.get("failures")},
             "cap_limited": bool(pacer.get("cap_limited")),
@@ -237,7 +265,7 @@ def night_alerts(closed: list[dict]) -> list[str]:
             alerts.open_issue(t, f"Night {n['night']} closed with a failed stage: {stages}. It published "
                                  f"{o['cards']} cards. The run log in the job bucket has the counts.", labels=("bug",))
             titles.append(t)
-        elif o["cards_ran"] and not o["cards"]:
+        elif o["cards_ran"] and not o["cards"] and not o.get("no_picks"):
             t = f"{NO_CARDS} ({n['night']})"
             alerts.open_issue(t, f"Night {n['night']} closed ({o['close_reason']}) with zero cards published. "
                                  "The run log in the job bucket has the per-stage counts.")
@@ -278,6 +306,8 @@ def feed_notices(cfg: dict, now: datetime, last_publish: dict | None, last_night
     if last_night:
         if last_night["close_reason"] == "failed":
             out.append("Last night failed: " + ", ".join(last_night["failures_by_stage"]))
+        elif last_night.get("no_picks"):
+            out.append("No new picks last night")
         elif last_night["cards_ran"] and not last_night["cards"]:
             out.append("Last night published no cards")
         if last_night["cap_limited"]:
@@ -379,10 +409,11 @@ def _print_where(e: BaseException) -> None:
 
 
 def _report_failure(kind: str, now: datetime, e: BaseException, where: str = "") -> str:
-    """Alert with the error class only, and print where it happened (file:line, no message: an
-    exception's message could quote content)."""
-    name = type(e).__name__
+    """Alert with the error class (plus HTTP status and host for an HttpError, never the URL's
+    params) and print where it happened (file:line, no message: it could quote content)."""
+    name = describe(e)
     _print_where(e)
+    print(f"{kind} run failed: {name}", file=sys.stderr)
     alerts.open_issue(f"Nightly {kind} run failed ({now.date()})",
                       f"The {kind} run raised {name}{f' in {where}' if where else ''}. The Actions log for "
                       "this run shows where (file and line only).", labels=("bug",))

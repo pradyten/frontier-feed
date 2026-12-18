@@ -45,6 +45,9 @@ class Stage(Protocol):
     def check(self, night: dict, stage: dict, now: datetime) -> bool:
         """True when the submitted batch has ended and its results are processed (counts set)."""
 
+    # Optional: skip(night, stage, now) is called when the deadline skips a non-final stage, so it
+    # can record what was lost (Triage: an arXiv harvest still open becomes "Source failed").
+
 
 # A stage's start() may return WAIT: it can't start yet (e.g. another run is mid-submission), so the
 # stage stays pending and the night waits for the next run.
@@ -86,20 +89,23 @@ def _step(st: dict, handler: Stage, night: dict, now: datetime, past_deadline: b
     if st["status"] in ("done", "failed", "skipped"):
         return True
     if past_deadline and not handler.final:
+        on_skip = getattr(handler, "skip", None)    # optional: record what the skip cost (e.g. a source)
+        if on_skip:
+            on_skip(night, st, now)
         st["status"] = "skipped"
-        events.append(f"{st['name']}: skipped at the deadline")
+        events.append(f"{st['name']}: skipped at the deadline" + (f" ({st['note']})" if st.get("note") else ""))
         return True
     if st["status"] == "pending":
         batch = handler.start(night, st, now)
         if batch == WAIT:
-            events.append(f"{st['name']}: waiting")
+            events.append(f"{st['name']}: waiting" + (f" ({st['note']})" if st.get("note") else ""))
             return False
         if batch is None:
             st.update(status="done", done_at=iso(now))
             events.append(f"{st['name']}: done" + (f" ({st['note']})" if st.get("note") else ""))
             return True
         st.update(status="submitted", batch=batch, submitted_at=iso(now))
-        events.append(f"{st['name']}: submitted")
+        events.append(f"{st['name']}: submitted" + (f" ({st['note']})" if st.get("note") else ""))
         return False                               # the next stage needs this one's results
     if st["status"] == "submitted":
         if handler.check(night, st, now):
@@ -119,13 +125,18 @@ def _close_if_finished(night: dict, now: datetime, past_deadline: bool, events: 
         events.append(f"night closed ({night['close_reason']})")
 
 
+def max_failures_for(cfg_job: dict, stage: str) -> int:
+    """config job.stage_max_failures[stage], else job.max_stage_failures."""
+    return int((cfg_job.get("stage_max_failures") or {}).get(stage, cfg_job["max_stage_failures"]))
+
+
 def record_failure(night: dict, now: datetime, stage: str, error: str, max_failures: int) -> list[str]:
     """A stage raised. Count it on that stage; after max_failures it is marked failed, so a stage
     that always raises can't keep its night open for ever."""
     for st in night["stages"]:
         if st["name"] == stage and st["status"] in ("pending", "submitted"):
             st["failures"] = st.get("failures", 0) + 1
-            st["last_error"] = error            # an exception class name, never a message
+            st["last_error"] = error            # http.describe(): class name (+ status@host), never a message
             events = [f"{st['name']}: failed ({error}), attempt {st['failures']}"]
             if st["failures"] >= max_failures:
                 st["status"] = "failed"
