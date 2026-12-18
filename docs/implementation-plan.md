@@ -683,7 +683,8 @@ Kotlin, Jetpack Compose, Room, WorkManager, Coil, kotlinx.serialization (`requir
   checks and the sync worker against a fake R2 on the emulator itself (a test-only Application
   points R2 there; debug builds allow cleartext to localhost only). No secrets in CI.
 - The renewal line ("Renew storage access by …") turns into a reminder 30 days before the date in
-  the code, or at once if R2 refused the tokens.
+  the code, or at once if R2 refused the tokens. It shows on the status screen (no cards yet) and,
+  when it needs action, as one quiet line under the feed with "Set up again".
 
 **Room schema (M1, grows in M2):**
 

@@ -1,5 +1,8 @@
 package dev.frontierfeed
 
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
@@ -31,7 +34,7 @@ import java.time.LocalDate
 /**
  * End to end on an emulator, with no secrets (#58 check 2): paste a set-up code → the four checks
  * run against a local fake R2 → the code is saved encrypted → the sync worker downloads 7 test
- * bundles into Room, skipping the bad cards. All keys are fake and nothing leaves the emulator.
+ * bundles into Room, skipping the bad cards → the feed opens. All keys are fake and nothing leaves the emulator.
  */
 @RunWith(AndroidJUnit4::class)
 class EndToEndSyncTest {
@@ -110,11 +113,12 @@ class EndToEndSyncTest {
             assertEquals(2, dao.skippedCardCount())
             assertFalse(r2.requests.any { oldNight in it && "bundles/" in it })
 
-            // 5. Continue to the status screen, which shows the renewal line.
+            // 5. Continue: the phone now has cards, so the feed (#59) opens with one of them.
             compose.onNodeWithText("Continue").performClick()
-            compose.waitUntil(timeoutMillis = 10_000) {
-                compose.onAllNodesWithText("Renew storage access by", substring = true).fetchSemanticsNodes().isNotEmpty()
+            val aCard = SemanticsMatcher("a card's slides") {
+                it.config.getOrNull(SemanticsProperties.TestTag)?.startsWith("slides-c1-") == true
             }
+            compose.waitUntil(timeoutMillis = 15_000) { compose.onAllNodes(aCard).fetchSemanticsNodes().isNotEmpty() }
         }
     }
 }
