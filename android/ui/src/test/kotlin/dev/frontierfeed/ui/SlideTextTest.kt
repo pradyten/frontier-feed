@@ -5,7 +5,10 @@ import androidx.compose.ui.text.Placeholder
 import androidx.compose.ui.text.PlaceholderVerticalAlign
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.unit.em
+import dev.frontierfeed.core.model.IdeaSlide
+import dev.frontierfeed.core.model.ResultSlide
 import dev.frontierfeed.core.model.Sentence
+import dev.frontierfeed.core.model.SentenceRole
 import dev.frontierfeed.core.model.Support
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -92,6 +95,22 @@ class SlideTextTest {
         assertEquals(1, third.part)
         assertEquals(0, third.index)
         assertNull(st.sentenceAt(text.length + 5))
+    }
+
+    @Test
+    fun theResultSlideShowsItsLimitsBlockAsItsOwnTappableParagraph() {
+        val limit = Sentence("Only one sample was tested.", emptyList(), Support.SUPPORTED, role = SentenceRole.LIMITATION)
+        val parts = bodyParts(ResultSlide(listOf(s("It kept its heat.")), listOf(limit)))
+        assertEquals(2, parts.size)
+        assertEquals(LimitsStyle, parts[1].second)
+        val st = buildSlideText(parts, FakeMath())
+        assertEquals("It kept its heat.\nOnly one sample was tested.", st.text.text)
+        val hit = st.sentenceAt(st.text.text.indexOf("Only"))!!
+        assertEquals(1, hit.part)
+        assertEquals(SentenceRole.LIMITATION, hit.sentence.role)
+        // other slides, and a result slide without a block, show their sentences only
+        assertEquals(1, bodyParts(ResultSlide(listOf(s("A.")))).size)
+        assertEquals(1, bodyParts(IdeaSlide(listOf(s("A.")))).size)
     }
 
     @Test

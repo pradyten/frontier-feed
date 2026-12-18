@@ -464,9 +464,9 @@ budget:
   # with checks at list price). Tuned by: the running cost in the ledger once #57 runs.
   cost_per_kept_card_usd: 0.071
   # Fixed (non-card) spend set aside per remaining night, until three nights are measured
-  # (pacer.fixed_per_night). Estimated: junk-filter triage ~$4-5/month + claims-check reserve
-  # ~$1-2/month (plan section 7), ~$6/month / 30 nights.
-  fixed_per_night_usd: 0.2
+  # (pacer.fixed_per_night). Estimated: junk-filter triage ~$4-5/month (plan section 7), ~$4.5/month
+  # / 30 nights. The claims check (#38) is a per-card cost, booked as card spend, not here.
+  fixed_per_night_usd: 0.15
 
 # ---- Claims vs evidence and stated limitations (requirements §8 step 12, §11; #38) ---------------
 # One check per card on the paper's key sections (+ its limitations section): are the headline
@@ -474,6 +474,9 @@ budget:
 # limitations? Every note and limitation is cited by verbatim quotes located in the paper text in
 # code, then span-checked by checker_model like every other card sentence.
 claims:
+  # On in the night's card rounds (cards/stage.py -> claims.Check). false: the stage keeps every card
+  # that passed the gate unchecked (tests and local experiments only; real bundles must be checked).
+  enabled: true
   prompt: claims_v1.txt
   # Provisional: Sonnet, because judging proportion needs reasoning over the whole results section.
   # The #38 eval runs Haiku and Sonnet side by side; switch if Haiku agrees as well (about 1/15 the
@@ -497,10 +500,21 @@ claims:
   # Tuned by: how often notes fail (run log).
   on_note_failure: downgrade
   # A card whose check failed (batch error or expiry, truncated or unparsable answer) never ships
-  # unchecked (owner's decision on #38): it is retried in the next collect run, and if it is still
-  # unchecked at publish time, "hold" keeps it back for the next night (outcome "held", counted).
+  # unchecked (owner's decision on #38): it is retried in the next round, and if it is still
+  # unchecked after max_retries retries or at publish time, "hold" keeps it back for the next night
+  # (outcome "held", counted; the check is asked afresh there, the card itself isn't rewritten).
   # Alternatives: "unclear" ships it with verdict unclear; "drop" drops it.
   on_check_failure: hold
+  # Retries of a failed check per night (each is one more round; a truncated answer is paid for).
+  # Errored or expired requests are first re-sent by the stage itself (cards.night.request_retries).
+  # Reason: a check that fails twice in a row will likely fail again tonight; holding costs a
+  # night, not the card. Tuned by: claims_retried / held in the run log.
+  max_retries: 1
+  # The check's estimated cost per checked card, added to budget.cost_per_kept_card_usd while the
+  # pacer has no measured running cost (cold start). Estimated, not measured (plan section 7: Haiku
+  # ~$0.001-0.002, Sonnet ~$0.022-0.037 a card, Batch API; upper ends here). Once measured, the
+  # running cost per kept card includes the check (its spend is booked as card spend).
+  est_usd_per_card: {claude-haiku-5-5: 0.002, claude-sonnet-5-5: 0.037, default: 0.037}
   # The limits block: its own block on the limits slide, below the writer's result text, with its
   # own word cap (owner's decision on #38, 2026-12-16). The writer's result text keeps its full cap
   # (cards.word_caps.result) and is never trimmed to make room. The note comes first, then the

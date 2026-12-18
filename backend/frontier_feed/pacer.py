@@ -2,8 +2,8 @@
 requirements §10, DECISIONS 2026-12-06).
 
 The cap is monthly. Each night:
-1. **Fixed costs first.** The rest of the month's fixed work (triage, the day-0 judge, the claims
-   reserve: `budget.fixed_per_night_usd` for every night after tonight) is set aside, and so is
+1. **Fixed costs first.** The rest of the month's fixed work (triage, the day-0 judge:
+   `budget.fixed_per_night_usd` for every night after tonight) is set aside, and so is
    tonight's fixed work not yet in the ledger. What's left is the pool for cards.
 2. **Even share** = the pool ÷ nights left in the month (tonight included). Budget a light night
    doesn't use stays in the pool, so later nights' even shares grow.
@@ -85,14 +85,15 @@ def plan_night(today: date, spent_usd: float, cfg: dict, *, reached: float | Non
 
     spent_usd: the month's spend so far (ledger `spend_usd`, adjustments included).
     reached: items reached per day recently (`reached_per_day`); None = cold start.
-    cost_per_card_usd: the running cost per kept card (cards stage, from the ledger); defaults to
-        config `budget.cost_per_kept_card_usd`.
+    cost_per_card_usd: the running cost per kept card (cards stage, from the ledger; it includes the
+        claims check, booked as card spend); defaults to config `budget.cost_per_kept_card_usd`
+        plus the claims check's estimate (`cold_start_cost_per_card`).
     tonight_fixed_usd: tonight's fixed work not yet booked in the ledger.
     fixed_per_night_usd: measured fixed cost per night (`fixed_per_night`); defaults to config.
     """
     b = cfg["budget"]
     cap = float(b["monthly_cap_usd"])
-    cpc = float(cost_per_card_usd if cost_per_card_usd is not None else b["cost_per_kept_card_usd"])
+    cpc = float(cost_per_card_usd if cost_per_card_usd is not None else cold_start_cost_per_card(cfg))
     if cpc <= 0:
         raise ValueError("cost per card must be positive")
     fixed = max(0.0, float(fixed_per_night_usd if fixed_per_night_usd is not None
@@ -121,6 +122,15 @@ def plan_night(today: date, spent_usd: float, cfg: dict, *, reached: float | Non
                      reserve_usd=reserve, tonight_fixed_usd=max(0.0, tonight_fixed_usd), even_share_usd=even,
                      daily_share_usd=daily, allowance_usd=allowance, cost_per_card_usd=cpc, affordable=affordable, demand=want,
                      cards=cards, cap_limited=limited, limited_by=limited_by)
+
+
+def cold_start_cost_per_card(cfg: dict) -> float:
+    """Cost per kept card before the month has measured one: V7's measured cost
+    (`budget.cost_per_kept_card_usd`) plus the claims check's estimate for its model (#38), when on."""
+    c = cfg.get("claims") or {}
+    est = c.get("est_usd_per_card") or {}
+    extra = float(est.get(c.get("model"), est.get("default", 0.0))) if c.get("enabled", True) and est else 0.0
+    return float(cfg["budget"]["cost_per_kept_card_usd"]) + extra
 
 
 def fixed_per_night(ledger: dict, cfg: dict) -> float:

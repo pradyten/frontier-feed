@@ -225,7 +225,11 @@ logging helper refuses free text from card, profile or gesture objects (tested).
      their paid answers, for up to `carry_max_nights`.
 - **#38 hook:** `pipeline.ClaimsCheck`, run on a card that passed the gate. It returns keep /
   downgrade / drop / retry / held, or `None` while it waits on its own call. A check still
-  unanswered at publish is held, never shipped unchecked. `NoClaims` until #70 lands.
+  unanswered at publish is held, never shipped unchecked. The night's is `claims.Check` (below;
+  `claims.enabled: false` gives `NoClaims`, for tests only).
+- **Bundle order:** prior score, highest first (`stage.bundle_order`). The phone ranks a group's
+  cards by bundle order before prior score, so the claims downgrade and the abstract-only penalty
+  rank a card lower here.
 - **State:** all in the private job bucket:
   - `nights/<night>/cards.json`: papers, inputs, cached answers and the round, claimed before
     sending, adopted like triage's (`night.find_batch`);
@@ -1306,15 +1310,37 @@ plus a note when claims outrun evidence), required before cards reach the phone.
   keeps its full cap and is never trimmed to make room: the trim only reads the RESULT field, and
   `check_bundle` checks the block against its own cap, separately from the result. Run after the
   span check and the uncited rule; then the checker model span-checks each added sentence
-  (`claims.span_request` in the night, `span_check_added` sync); a failing one is deleted.
+  (`span_check_added`, through the night's replay `ask`); a failing one is deleted.
 - **Decision (`claims.decide`):** clearly overstated → drop; overstated → downgrade (note +
   `claims_note` + `claims.downgrade_penalty` off the prior score). If the note can't be verified:
   `on_note_failure: downgrade` (owner's decision) keeps it downgraded with no note and
   `claims.unverified_claim: true` in the bundle. Supported or unclear → keep. **A failed check**
-  (batch error, truncated or unparsable answer) never ships unchecked: `retry` until publish, then
-  `on_check_failure: hold` (owner's decision) holds the card for the next night (outcome `held`,
-  counted in the run log). Only keep and downgrade are built.
-- **Wiring:** the cards night stage is still `NotBuilt`; #38 ships the functions it calls.
+  (batch error, truncated or unparsable answer) never ships unchecked: retried in the next round
+  up to `claims.max_retries` (1) a night, then (or at publish) `on_check_failure: hold` (owner's
+  decision) holds the card for the next night (outcome `held`, counted in the run log). Only keep
+  and downgrade are built.
+- **Wiring (`claims.Check`, the night's claims hook):** runs on every pass for a card that passed
+  the gate, through the paper's replay cache (`pipeline.Requests` over `rounds.Calls`), so its
+  requests go out in the night's Message Batches rounds (`BatchOnlyClient`), resume across collect
+  runs like every other card call, and are booked in the ledger as card spend.
+  - The round after the gate: the claims request (model `claims.model`). Abstract-only papers get none (unclear, kept).
+  - One more round, only when something was added: the added sentences' span check (`cards.checker_model`).
+  - A failed answer is forgotten and asked again next round; the retry count is in the paper's
+    state (`claims_memo`), reset when the card is held, so the next night asks afresh.
+  - Added sentences whose span check isn't answered by publish are deleted (an overstated card
+    then ships as an unverified downgrade); a span request that fails is treated the same way.
+  - Each pass rebuilds the limits block from the cached answers (the check is idempotent).
+  - The paper's limitations section comes from full-text fetching (`fulltext.Text.limits_text`:
+    `extract.limitations_text` on sections, `limitations_from_text` on pypdf text), stored with the
+    paper's key text; papers carried from before #38 have none.
+  - Counts per paper (`claims_*`) and per night (`claims:<action>` in the stage counts); no text.
+- **Budget:** the pacer's cold-start cost per kept card is `budget.cost_per_kept_card_usd` plus
+  `claims.est_usd_per_card` for the configured model (estimated: Sonnet $0.037, Haiku $0.002);
+  once measured, the running cost per kept card includes the check. `budget.fixed_per_night_usd`
+  no longer reserves anything for the check (0.2 → 0.15).
+- **Phone:** the result slide shows the limits block as its own muted paragraph below the result
+  text; its sentences open their source on tap like any other. The claims note also stays a tag on
+  the hook. `claims.unverified_claim` is data only (nothing shown).
 
 ## Ingestion, filters, triage and prior score (spike S4, #28)
 

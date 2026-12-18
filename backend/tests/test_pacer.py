@@ -10,7 +10,9 @@ CFG = config.load()
 
 
 def cfg(**budget):
-    c = {**CFG, "budget": {**CFG["budget"], **budget}, "cards": {**CFG["cards"]}}
+    # the claims check's cold-start estimate off, so the arithmetic below is in round numbers
+    c = {**CFG, "budget": {**CFG["budget"], **budget}, "cards": {**CFG["cards"]},
+         "claims": {**CFG["claims"], "enabled": False}}
     return c
 
 
@@ -98,11 +100,27 @@ def test_fixed_per_night_from_the_ledger():
 
 def test_shipped_config_gives_the_plan_estimate():
     """With the shipped config, a cold-start December night writes about what plan section 7
-    estimates (~8-9 cards a day at $0.071), times the ceiling at cold start."""
-    p = pacer.plan_night(date(2026, 12, 1), 0.0, CFG, reached=6)        # 9 wanted
-    assert p.cards == 9 and not p.cap_limited
+    estimates with #38's check on Sonnet (~6.4-7.8 cards a day at ~$0.108 a card)."""
+    cpc = pacer.cold_start_cost_per_card(CFG)
+    assert cpc == pytest.approx(0.071 + 0.037)
+    p = pacer.plan_night(date(2026, 12, 1), 0.0, CFG, reached=4)        # 6 wanted
+    assert p.cards == 6 and not p.cap_limited
     cold = pacer.plan_night(date(2026, 12, 1), 0.0, CFG)
-    assert 8 <= cold.cards <= 9
+    assert 6 <= cold.cards <= 7
+
+
+def test_cold_start_cost_adds_the_claims_checks_estimate_for_its_model():
+    """#38: the claims check is a per-card cost. Until the month measures its running cost per kept
+    card (which includes the check, booked as card spend), the pacer adds the check's estimate."""
+    base = CFG["budget"]["cost_per_kept_card_usd"]
+    haiku = {**CFG, "claims": {**CFG["claims"], "model": "claude-haiku-5-5"}}
+    assert pacer.cold_start_cost_per_card(haiku) == pytest.approx(base + 0.002)
+    off = {**CFG, "claims": {**CFG["claims"], "enabled": False}}
+    assert pacer.cold_start_cost_per_card(off) == pytest.approx(base)
+    unknown = {**CFG, "claims": {**CFG["claims"], "model": "claude-new"}}
+    assert pacer.cold_start_cost_per_card(unknown) == pytest.approx(base + 0.037)    # the default
+    # a measured running cost wins
+    assert pacer.plan_night(date(2026, 12, 1), 0.0, CFG, cost_per_card_usd=0.2).cost_per_card_usd == 0.2
 
 
 def test_record_puts_numbers_on_the_stage():
@@ -116,12 +134,13 @@ def test_underspent_month_never_dumps_the_pool_into_one_night():
     (211 cards). Budget not needed is not spent: cold start writes the plain daily share's worth,
     and even known high demand stops at the ceiling."""
     p = pacer.plan_night(date(2026, 12, 31), 10.0, CFG)
-    daily = (25 - 0.2 * 31) / 31
+    fixed, cpc = CFG["budget"]["fixed_per_night_usd"], pacer.cold_start_cost_per_card(CFG)
+    daily = (25 - fixed * 31) / 31
     assert p.daily_share_usd == pytest.approx(daily)
-    assert p.cards == int(daily / 0.071) == 8
+    assert p.cards == int(daily / cpc) == 6
     binge = pacer.plan_night(date(2026, 12, 31), 10.0, CFG, reached=500)
     assert binge.allowance_usd == pytest.approx(3 * daily)
-    assert binge.cards == binge.affordable == int(3 * daily / 0.071) < 30
+    assert binge.cards == binge.affordable == int(3 * daily / cpc) < 30
     assert binge.cap_limited and binge.limited_by == "ceiling"
     modest = pacer.plan_night(date(2026, 12, 31), 10.0, CFG, reached=2)
     assert modest.cards == 3                                            # demand rules: 2 x 1.5

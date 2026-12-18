@@ -5,10 +5,13 @@ claims (abstract, introduction) in proportion to its own results? And it makes t
 carry the limitations the paper itself states (DECISIONS 2026-12-06: v7 deletes what it can't
 cite, so stated limitations went missing).
 
-Flow for one card (the card stage wires it; round 4 of the night, plan §1):
-1. `build_request`: one Message Batches request (`prompts/claims_v1.txt`, structured output) on
-   the paper document the card was written from (abstract + key sections), the paper's
-   limitations section when key_sections didn't pick it, and the card's limits slide.
+Flow for one card. In the night, `Check` runs it as the card stage's claims hook
+(`pipeline.ClaimsCheck`) on a card that passed the gate; its model calls are Message Batches
+requests through the paper's replay cache (`rounds.Calls`), like every other card call:
+1. `build_request`: one request (`prompts/claims_v1.txt`, structured output) on the paper document
+   the card was written from (abstract + key sections), the paper's limitations section when
+   key_sections didn't pick it, and the card's limits slide. Abstract-only papers get no request:
+   there are no results to judge (verdict unclear, kept).
 2. `parse_answer` + `assess`: every quote the model gives is located verbatim in the paper text
    in code (`locate`); claims, notes and limitations whose quotes aren't found are discarded. The
    paper's verdict is its worst located claim's gap score against config thresholds:
@@ -18,9 +21,9 @@ Flow for one card (the card stage wires it; round 4 of the night, plan §1):
    its own word cap (`claims.limits_block_words`; owner's decision on #38). Each sentence carries
    char-location citations built from its quotes. The writer's result text is never trimmed to
    make room (the trim only reads the RESULT field). Run after the span check and the uncited rule.
-4. `span_items` / `apply_span` (batch) or `span_check_added` (sync): the checker model checks each
-   added sentence against its own quotes, as for every other card sentence. A failing one is
-   deleted, never shipped.
+4. `span_check_added`: the checker model checks each added sentence against its own quotes, as for
+   every other card sentence (in the night, one more batch round). A failing one is deleted, never
+   shipped.
 5. `decide`: keep / downgrade (note + ranking penalty) / drop / retry / held, and what the bundle records.
 
 Structured outputs can't be combined with the Citations API, so citations here come from quotes
@@ -34,9 +37,10 @@ import json
 import unicodedata
 from collections import Counter
 
-from .. import triage
+from .. import bundle
 from ..config import PROMPTS
 from . import checks
+from .rounds import RequestFailed, text_of
 
 STR = {"type": "string"}
 _obj = checks._obj
@@ -96,30 +100,6 @@ def parse_answer(text: str) -> dict:
         if not (isinstance(x["on_card"], bool) and isinstance(x["quotes"], list) and isinstance(x["sentence"], str)):
             raise ValueError("limitation outside the schema")
     return d
-
-
-def submit(client, requests: list[dict]) -> str:
-    """Through the night's BatchOnlyClient: Message Batches only, never the regular API."""
-    return triage.submit(client, requests)
-
-
-def read_results(client, batch_id: str, cfg: dict) -> tuple[dict[str, dict | None], float, Counter]:
-    """{custom_id: answer | None (errored, truncated or unparsable)}, the batch's cost, counts.
-    For a None answer (or a custom_id missing from the results) the caller uses
-    `unclear(..., failed=True)`, and `decide` retries it, then holds it (`claims.on_check_failure`)."""
-    out, usd, st = {}, 0.0, Counter()
-    for cid, text, usage, err in triage.stream_results(client, batch_id):
-        usd += triage.cost(usage, cfg["claims"]["model"], cfg)
-        ans = None
-        if text and not err:
-            try:
-                ans = parse_answer(text)
-            except (ValueError, KeyError, TypeError):
-                st["claims_unparsable"] += 1
-        else:
-            st[f"claims_errored:{err or 'empty'}"] += 1
-        out[cid] = ans
-    return out, usd, st
 
 
 # ---- quotes -> citations ----------------------------------------------------------------------
@@ -362,18 +342,6 @@ def span_items(parsed: dict, kinds: list[str]) -> dict[int, str]:
             for i, s in _added(parsed).items() if "verdict" not in s}
 
 
-def span_request(custom_id: str, items: dict[int, str], cfg: dict) -> dict:
-    """The added sentences' span check as one Message Batches request (checker model)."""
-    return {"custom_id": custom_id, "params": {
-        "model": cfg["cards"]["checker_model"], "max_tokens": 8000, "system": checks.SPAN_SYSTEM,
-        "output_config": {"format": {"type": "json_schema", "schema": checks.SPAN_SCHEMA}, "effort": "low"},
-        "messages": [{"role": "user", "content": "\n\n".join(t for _, t in sorted(items.items()))}]}}
-
-
-def span_answer(text: str) -> dict[int, dict]:
-    return {v["index"]: v for v in json.loads(text).get("items", [])}
-
-
 def apply_span(parsed: dict, items: dict[int, str], got: dict[int, dict], stats: Counter) -> None:
     """Supported or partial: kept with its verdict. Not supported or unchecked: deleted."""
     for i in items:
@@ -388,8 +356,8 @@ def apply_span(parsed: dict, items: dict[int, str], got: dict[int, dict], stats:
 
 
 def span_check_added(ask: checks.Ask, parsed: dict, kinds: list[str], stats: Counter) -> None:
-    """The sync form, for the eval and tests only: the night never calls the regular API, so it
-    uses `span_items` -> `span_request` (Message Batches) -> `span_answer` -> `apply_span`."""
+    """The added sentences' span check through an `ask`: the eval's synchronous one, or in the
+    night the replay `ask` of `rounds.Calls` (Message Batches; a placeholder while unanswered)."""
     items = span_items(parsed, kinds)
     got = checks._ask_items(ask, checks.SPAN_SYSTEM, checks.SPAN_SCHEMA, items, stats, "claims_span") if items else {}
     apply_span(parsed, items, got, stats)
@@ -447,3 +415,107 @@ def extend_docs(kinds: list[str], doc_urls: list, result: dict, paper_url: str |
     if result.get("uses_limits_doc"):
         return kinds + ["paper"], doc_urls + [paper_url]
     return kinds, doc_urls
+
+
+# ---- the night: the card stage's claims hook (pipeline.ClaimsCheck) ---------------------------------
+class Check:
+    """The claims check in the night's card rounds (`pipeline.ClaimsCheck`).
+
+    Called on every pass for a card that passed the gate (the pass replays from the paper's cache,
+    so it must give the same result for the same answers; it rebuilds the limits block each time).
+    Rounds: the claims request (one round), then the added sentences' span check (one more round,
+    only when something was added). Returns None while one of them is unanswered.
+
+    A failed check (the request errored or expired after the stage's own `request_retries`, or the
+    answer was truncated or unparsable) is never shipped unchecked (owner's decision on #38): the
+    stored answer is forgotten and the request is sent again in the next round, up to
+    `claims.max_retries` times a night; then, or at publish, `claims.on_check_failure` decides
+    ("hold": the card waits for the next night with its paid card cached, and the check is asked
+    afresh there). The retry count is kept in the paper's state (`requests.memo`).
+
+    Added sentences whose span check isn't answered by publish are deleted (never shipped
+    unverified): an overstated card then ships downgraded with `unverified_claim`, as when its note
+    fails the check. A span-check request that fails is treated the same way.
+    """
+
+    name = "claims_v1"
+
+    def __init__(self, cfg: dict):
+        self.cfg = cfg
+
+    def check(self, requests, *, parsed: dict, kinds: list, doc_urls: list, paper: dict, key_text: str,
+              stats: Counter, at_publish: bool, limits_text: str = "") -> dict | None:
+        cfg, c = self.cfg, self.cfg["claims"]
+        # a pass may call this twice on the same card (after a retry): start from the writer's card
+        parsed["sentences"] = [s for s in parsed["sentences"] if s["field"] != FIELD]
+        limits_text = (limits_text or "")[:int(c["limitations_max_chars"])]
+        if not (key_text or "").strip():
+            stats["claims_abstract_only"] += 1
+            return self._outcome(decide(parsed, unclear("abstract only: no results to judge"), cfg, stats),
+                                 kinds, doc_urls, None, paper)
+        params = build_request("", cfg, key_text, limits_text, parsed)["params"]
+        msg = requests.call(params)
+        if msg is None:
+            return None                                   # asked in the next round
+        answer = self._answer(msg, stats)
+        if answer is None:                                # the check itself failed
+            requests.forget(params)
+            memo = requests.memo
+            memo["failures"] = int(memo.get("failures") or 0) + 1
+            final = at_publish or memo["failures"] > int(c["max_retries"])
+            d = decide(parsed, unclear("check failed", failed=True), cfg, stats, at_publish=final)
+            if d["action"] == "retry":
+                stats["claims_retried"] += 1
+                return {"action": "retry"}
+            memo["failures"] = 0                          # a held card starts afresh next night
+            if d["action"] == "keep":                     # on_check_failure: unclear
+                return self._outcome(d, kinds, doc_urls, None, paper)
+            return {"action": d["action"]}
+        result = assess(answer, key_text, limits_text, len(kinds), paper.get("title") or "", cfg, stats)
+        apply(parsed, result, cfg, stats)
+        kinds2, urls2 = extend_docs(list(kinds), list(doc_urls), result, paper.get("url"))
+        if span_items(parsed, kinds2):
+            try:
+                span_check_added(requests.ask(cfg["cards"]["checker_model"], cfg["cards"]["night"]["checker_effort"]),
+                                 parsed, kinds2, stats)
+            except RequestFailed:
+                stats["claims_span_request_failed"] += 1
+                self._delete_unverified(parsed, stats)
+            if requests.pending:
+                if not at_publish:
+                    return None                           # the span check goes in the next round
+                stats["claims_span_unanswered_at_publish"] += 1
+                self._delete_unverified(parsed, stats)
+        d = decide(parsed, result, cfg, stats, at_publish=at_publish)
+        if d["action"] not in ("keep", "downgrade"):
+            return {"action": d["action"]}
+        return self._outcome(d, kinds, doc_urls, (kinds2, urls2), paper)
+
+    def _answer(self, msg: dict, stats: Counter) -> dict | None:
+        if "error" in msg:
+            stats[f"claims_check_failed:{msg['error']}"] += 1
+            return None
+        if msg.get("stop_reason") != "end_turn":
+            stats[f"claims_check_failed:stop_{msg.get('stop_reason')}"] += 1
+            return None
+        try:
+            return parse_answer(text_of(msg))
+        except (ValueError, KeyError, TypeError):
+            stats["claims_check_failed:unparsable"] += 1
+            return None
+
+    @staticmethod
+    def _delete_unverified(parsed: dict, stats: Counter) -> None:
+        for s in parsed["sentences"]:
+            if s["field"] == FIELD and not s.get("deleted") and "verdict" not in s:
+                s.update(deleted=True, verdict="not_checked", reason="span check unanswered")
+                stats["claims_span_failed"] += 1
+
+    @staticmethod
+    def _outcome(d: dict, kinds: list, doc_urls: list, extended, paper: dict) -> dict:
+        """The hook's decision for a card that ships (keep / downgrade). kinds / doc_urls are the
+        stage's lists for this card: extended in place when a citation uses the limitations document."""
+        if extended is not None:
+            kinds[:], doc_urls[:] = extended
+        return {"action": d["action"], "claims_note": d["note"], "prior_penalty": float(d["penalty"]),
+                "card_fields": {"claims": bundle.claims_record(d)}}

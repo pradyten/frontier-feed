@@ -125,6 +125,13 @@ def _key(name: str) -> str:
     return " ".join(name.lower().replace("-", " ").split())
 
 
+def claims_record(claims: dict) -> dict:
+    """The card's `claims` record from `cards.claims.decide()`'s result (#38). Counts and flags only."""
+    return {"verdict": claims["verdict"], "downgrade": claims["downgrade"],
+            "limitations_stated": claims["limitations_stated"], "limitations_shown": claims["limitations_shown"]} \
+        | ({"unverified_claim": True} if claims.get("unverified_claim") else {})
+
+
 def build_card(*, parsed: dict, kinds: list[str], doc_urls: list[str | None], paper: dict, pick: dict,
                evidence_level: str, concepts: list[dict], statuses: dict[str, str], stats: dict,
                rewritten: bool, gate_model: str, hook_model: str, prompt_version: str, created: date,
@@ -195,10 +202,7 @@ def build_card(*, parsed: dict, kinds: list[str], doc_urls: list[str | None], pa
                    "trimmed_slides": int(stats.get("trim_slides", 0)),
                    "rewritten": rewritten, "gate_model": gate_model, "hook_model": hook_model},
         "prompt_version": prompt_version,
-    } | ({"claims": {"verdict": claims["verdict"], "downgrade": claims["downgrade"],
-                     "limitations_stated": claims["limitations_stated"],
-                     "limitations_shown": claims["limitations_shown"]}
-                     | ({"unverified_claim": True} if claims.get("unverified_claim") else {})} if claims else {})
+    } | ({"claims": claims_record(claims)} if claims else {})
 
 
 def make_bundle(cards: list[dict], run_date: date) -> dict:

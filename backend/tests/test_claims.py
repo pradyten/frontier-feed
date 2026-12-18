@@ -9,8 +9,9 @@ from types import SimpleNamespace as NS
 
 import pytest
 
-from frontier_feed import bundle, bundle_example, config, night
-from frontier_feed.cards import checks, claims, extract, parse
+from frontier_feed import bundle, bundle_example, config
+from frontier_feed.cards import checks, claims, extract, parse, pipeline
+from frontier_feed.cards.rounds import Calls
 
 CFG = config.load()
 PAPER = ("ABSTRACT\nOur robot policy works on any robot arm and in any home.\n\n[RESULTS]\n"
@@ -397,50 +398,192 @@ def test_request_uses_config_and_hides_title_and_authors():
     json.dumps(req)                                               # batch requests must serialise
 
 
-class FakeBatches:
-    def __init__(self, results):
-        self.created, self._results = [], results
+# ---- the night's hook: claims.Check over the replay cache (rounds.Calls) ----------------------------
+def _msg(obj=None, stop="end_turn", raw=None):
+    return {"content": [{"type": "text", "text": raw if raw is not None else json.dumps(obj), "citations": []}],
+            "stop_reason": stop, "usage": {"input_tokens": 7000, "output_tokens": 2000}}
 
-    def create(self, requests):
-        self.created.append(requests)
-        return NS(id="msgbatch_claims")
 
-    def results(self, batch_id):
-        for cid, text, err in self._results:
-            if err:
-                yield NS(custom_id=cid, result=NS(type=err))
+class Night:
+    """One paper's replay cache, answered by a scripted model: how the card stage drives the check."""
+
+    def __init__(self, claims_answer, span=None, c=None):
+        self.state, self.memo, self.c = {"results": {}}, {}, c or CFG
+        self.claims_answer, self.span = claims_answer, span if span is not None else {"all": True}
+        self.sent = []
+
+    def check(self, at_publish=False, key_text=PAPER, limits_text=LIMITS):
+        calls = Calls(self.state, self.c["cards"]["night"]["max_tokens"])
+        req = pipeline.Requests(calls, self.memo)
+        kinds, urls = ["paper", "metadata"], ["https://example.org/p", "https://example.org/p"]
+        parsed, st = card_parsed(), Counter()
+        d = claims.Check(self.c).check(req, parsed=parsed, kinds=kinds, doc_urls=urls,
+                                       paper={"title": "A robot paper", "url": "https://example.org/p"},
+                                       key_text=key_text, stats=st, at_publish=at_publish, limits_text=limits_text)
+        if d is not None and d["action"] == "retry" and not calls.pending:      # as pipeline._claims does
+            d = claims.Check(self.c).check(req, parsed=parsed, kinds=kinds, doc_urls=urls,
+                                           paper={"title": "A robot paper", "url": "https://example.org/p"},
+                                           key_text=key_text, stats=st, at_publish=at_publish,
+                                           limits_text=limits_text)
+        self.pending = dict(calls.new)
+        return d, parsed, kinds, st
+
+    def answer_round(self):
+        """The batch ends: every pending request gets its scripted answer."""
+        for k, params in self.pending.items():
+            self.sent.append(params)
+            if params["system"] == checks.SPAN_SYSTEM:
+                self.state["results"][k] = _msg(scripted_span(self.span)(params["system"],
+                                                params["messages"][0]["content"], None))
             else:
-                msg = NS(content=[NS(type="text", text=text)], usage=NS(input_tokens=7000, output_tokens=2000),
-                         stop_reason="end_turn")
-                yield NS(custom_id=cid, result=NS(type="succeeded", message=msg))
+                a = self.claims_answer() if callable(self.claims_answer) else self.claims_answer
+                self.state["results"][k] = a if "stop_reason" in a or "error" in a else _msg(a)
+        self.pending = {}
 
 
-def test_night_path_goes_through_the_batch_only_client():
-    fb = FakeBatches([("k1", json.dumps(answer(gap=2)), None), ("k2", "not json", None), ("k3", None, "expired")])
-    full = NS(messages=NS(batches=fb, create=lambda **k: pytest.fail("regular Messages API called")))
-    client = night.BatchOnlyClient(full)
-    reqs = [claims.build_request(k, CFG, PAPER, LIMITS, card_parsed()) for k in ("k1", "k2", "k3")]
-    assert claims.submit(client, reqs) == "msgbatch_claims" and fb.created == [reqs]
-    out, usd, st = claims.read_results(client, "msgbatch_claims", CFG)
-    assert out["k1"]["claims"][0]["gap"] == 2 and out["k2"] is None and out["k3"] is None
-    assert st["claims_unparsable"] == 1 and st["claims_errored:expired"] == 1
-    p = CFG["prices"][CFG["claims"]["model"]]
-    assert usd == pytest.approx(2 * (7000 * p["input"] + 2000 * p["output"]) / 1e6)
-    with pytest.raises(AttributeError):
-        client.messages.create
+def test_night_check_runs_in_two_rounds_and_ships_a_cited_limits_block():
+    n = Night(answer(gap=2))
+    d, *_ = n.check()
+    assert d is None and len(n.pending) == 1                     # round 1: the claims request
+    (params,) = n.pending.values()
+    assert params["model"] == CFG["claims"]["model"] and params["output_config"]["format"]["schema"] == claims.SCHEMA
+    assert "A robot paper" not in params["messages"][0]["content"]          # no title
+    n.answer_round()
+    d, *_ = n.check()
+    assert d is None and len(n.pending) == 1                     # round 2: the added sentences' span check
+    (span,) = n.pending.values()
+    assert span["model"] == CFG["cards"]["checker_model"] and span["system"] == checks.SPAN_SYSTEM
+    n.answer_round()
+    d, parsed, kinds, st = n.check()
+    assert not n.pending and d["action"] == "downgrade"
+    assert d["prior_penalty"] == CFG["claims"]["downgrade_penalty"] and d["claims_note"].startswith("The paper says")
+    assert d["card_fields"]["claims"] == {"verdict": "overstated", "downgrade": True, "limitations_stated": 3,
+                                          "limitations_shown": 3}
+    assert kinds == ["paper", "metadata", "paper"]               # the limitations document, in place
+    added = [s for s in parsed["sentences"] if s["field"] == claims.FIELD]
+    assert [s["role"] for s in added] == ["claims_note", "limitation", "limitation"]
+    # replaying the same answers gives the same card (a pass may run the check more than once)
+    d2, parsed2, *_ = n.check()
+    assert d2 == d and parsed2 == parsed
 
 
-def test_span_request_round_trip_for_the_batch_path():
-    p, st = card_parsed(), Counter()
-    r = assess(answer(gap=2))
-    claims.apply(p, r, CFG, st)
-    kinds, _ = claims.extend_docs(["paper", "metadata"], [None, None], r, None)
-    items = claims.span_items(p, kinds)
-    req = claims.span_request("s1", items, CFG)
-    assert req["params"]["model"] == CFG["cards"]["checker_model"] and req["params"]["system"] == checks.SPAN_SYSTEM
-    got = claims.span_answer(json.dumps({"items": [{"index": i, "reason": "", "verdict": "supported"} for i in items]}))
-    claims.apply_span(p, items, got, st)
-    assert all(s["verdict"] == "supported" for s in p["sentences"] if s["field"] == claims.FIELD)
+def test_night_check_note_failing_its_span_check_is_an_unverified_downgrade():
+    n = Night(answer(gap=2), span={"all": True, 4: "not_supported"})   # item 4: the note
+    for _ in range(2):
+        n.check()
+        n.answer_round()
+    d, parsed, *_ = n.check()
+    assert d["action"] == "downgrade" and d["claims_note"] is None
+    assert d["card_fields"]["claims"]["unverified_claim"] is True
+    assert parsed["sentences"][4]["deleted"]
+
+
+def test_night_check_supported_with_nothing_to_add_needs_one_round():
+    n = Night(answer(gap=0, lims=[]))
+    n.check()
+    n.answer_round()
+    d, parsed, kinds, _ = n.check()
+    assert d["action"] == "keep" and d["prior_penalty"] == 0.0 and not n.pending
+    assert d["card_fields"]["claims"]["verdict"] == "supported" and kinds == ["paper", "metadata"]
+    assert not any(s["field"] == claims.FIELD for s in parsed["sentences"])
+
+
+def test_night_check_clearly_overstated_with_evidence_is_dropped():
+    n = Night(answer(gap=3))
+    n.check()
+    n.answer_round()
+    n.check()
+    n.answer_round()
+    d, *_ = n.check()
+    assert d == {"action": "drop"}
+
+
+@pytest.mark.parametrize("bad", [_msg(raw="{not json"), _msg(answer(), stop="max_tokens"), {"error": "expired"},
+                                 _msg({"claims": [{"status": "maybe"}], "limitations": []})])
+def test_night_check_failure_is_retried_then_held_and_asked_afresh(bad):
+    n = Night(bad)
+    n.check()
+    n.answer_round()
+    d, _, _, st = n.check()
+    # "retry": the answer is forgotten and, as the stage does, the check runs again and records
+    # the request for the next round (so the pass ends waiting on it)
+    assert d is None and len(n.pending) == 1
+    assert n.memo["failures"] == 1 and st["claims_retried"] == 1
+    assert sum(k.startswith("claims_check_failed") for k in st) == 1
+    n.answer_round()
+    d, *_ = n.check()                                            # failed again: past claims.max_retries
+    assert d == {"action": "held"} and n.memo["failures"] == 0 and not n.state["results"]
+    # the next night asks afresh, and a good answer ships the card
+    n.claims_answer = answer(gap=0, lims=[])
+    d, *_ = n.check()
+    assert d is None and len(n.pending) == 1
+    n.answer_round()
+    assert n.check()[0]["action"] == "keep"
+
+
+def test_night_check_failure_at_publish_is_held_never_shipped():
+    n = Night(_msg(raw="nope"))
+    n.check()
+    n.answer_round()
+    d, *_ = n.check(at_publish=True)
+    assert d == {"action": "held"} and not n.state["results"]
+
+
+def test_night_check_unanswered_at_publish_waits_for_the_stage_to_hold_it():
+    d, *_ = Night(answer()).check(at_publish=True)
+    assert d is None                                             # pipeline._claims turns this into held
+
+
+def test_night_check_span_unanswered_at_publish_deletes_the_added_sentences():
+    n = Night(answer(gap=2))
+    n.check()
+    n.answer_round()
+    d, parsed, *_ = n.check(at_publish=True)                     # the span round never ran
+    assert d["action"] == "downgrade" and d["claims_note"] is None
+    assert d["card_fields"]["claims"]["unverified_claim"] is True
+    assert all(s["deleted"] for s in parsed["sentences"] if s["field"] == claims.FIELD)
+
+
+def test_night_check_span_request_failure_is_not_fatal():
+    n = Night(answer(gap=2))
+    n.check()
+    n.answer_round()
+    n.check()
+    (k,) = n.pending
+    n.state["results"][k] = {"error": "errored"}
+    d, parsed, *_ = n.check()
+    assert d["action"] == "downgrade" and d["card_fields"]["claims"]["unverified_claim"] is True
+
+
+def test_night_check_on_check_failure_settings():
+    for setting, want in (("unclear", "keep"), ("drop", "drop")):
+        n = Night(_msg(raw="nope"), c=cfg(on_check_failure=setting, max_retries=0))
+        n.check()
+        n.answer_round()
+        d, *_ = n.check()
+        assert d["action"] == want
+        if want == "keep":
+            assert d["card_fields"]["claims"]["verdict"] == "unclear"
+
+
+def test_night_check_abstract_only_makes_no_call():
+    d, _, _, st = Night(answer()).check(key_text="")
+    assert d["action"] == "keep" and d["card_fields"]["claims"]["verdict"] == "unclear"
+    assert st["claims_abstract_only"] == 1
+
+
+def test_night_check_limitations_text_is_capped_by_config():
+    n = Night(answer(gap=0, lims=[]), c=cfg(limitations_max_chars=20))
+    n.check()
+    (params,) = n.pending.values()
+    assert LIMITS[:20] in params["messages"][0]["content"] and LIMITS not in params["messages"][0]["content"]
+
+
+def test_the_night_never_reaches_the_regular_messages_api():
+    """The check only records requests in the replay cache; the stage sends them as Message Batches
+    through BatchOnlyClient (test_cards_night). Nothing in claims.py holds a client."""
+    src = (config.ROOT / "backend" / "frontier_feed" / "cards" / "claims.py").read_text(encoding="utf-8")
+    assert "messages.create" not in src and "client" not in src.split("class Check")[1]
 
 
 def test_counts_only_no_text_in_stats():
