@@ -84,7 +84,7 @@ private sealed interface Screen {
     data object Loading : Screen
     /** [canGoBack]: a usable code is already saved (the reader chose "Set up again"). */
     data class Setup(val notice: String?, val canGoBack: Boolean = false) : Screen
-    data class SetUp(val state: CredentialStore.State) : Screen
+    data class Ready(val state: CredentialStore.State) : Screen
 }
 
 @Composable
@@ -97,7 +97,7 @@ private fun App(container: AppContainer, wm: WorkManager) {
             CredentialStore.State.None -> Screen.Setup(null)
             CredentialStore.State.Lost ->
                 Screen.Setup("The saved storage access can no longer be read on this phone. Scan the code again; your cards stay.")
-            else -> Screen.SetUp(state)
+            else -> Screen.Ready(state)
         }
     }
     when (val s = screen) {
@@ -115,7 +115,7 @@ private fun App(container: AppContainer, wm: WorkManager) {
             BackHandler(enabled = s.canGoBack) { vm.startOver(); reload++ }
             SetupScreen(ui, vm, s.notice, onFinished = { vm.startOver(); reload++ })
         }
-        is Screen.SetUp -> {
+        is Screen.Ready -> {
             val line = when (val st = s.state) {
                 is CredentialStore.State.Ready -> Renewal.line(st.payload.expires, LocalDate.now(), st.rejected)
                 else -> Renewal.Line("Storage access can't be read right now. The app will try again.", false)
