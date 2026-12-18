@@ -136,7 +136,7 @@ private fun SlideView(card: Card, slide: Slide, number: Int, state: FeedState, m
                 Spacer(Modifier.height(12.dp))
                 SlideBody(
                     card, number, state, math, actions,
-                    parts = listOf(slide.sentences to null),
+                    parts = bodyParts(slide),
                     size = BodySize, min = BodyMin,
                     modifier = Modifier.weight(1f),
                 )
@@ -145,6 +145,18 @@ private fun SlideView(card: Card, slide: Slide, number: Int, state: FeedState, m
         }
     }
 }
+
+/**
+ * A body slide's text parts: its sentences, then (result slide only) the limits block from the
+ * claims check (#38) as its own paragraph in the muted colour. The block's sentences carry their
+ * own citations, so a tap opens their source like any other sentence.
+ */
+internal fun bodyParts(slide: BodySlide): List<Pair<List<dev.frontierfeed.core.model.Sentence>, SpanStyle?>> = buildList {
+    add(slide.sentences to null)
+    if (slide is ResultSlide && slide.limits.isNotEmpty()) add(slide.limits to LimitsStyle)
+}
+
+internal val LimitsStyle = SpanStyle(color = Palette.Muted)
 
 private fun label(slide: BodySlide) = when (slide) {
     is IdeaSlide -> "THE IDEA"

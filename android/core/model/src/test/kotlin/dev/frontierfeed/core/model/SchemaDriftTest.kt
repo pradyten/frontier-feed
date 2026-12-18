@@ -85,6 +85,7 @@ class SchemaDriftTest {
             "#/\$defs/card" to (card to Card.serializer().descriptor),
             "#/\$defs/card/properties/why_picked" to (cardProps.obj("why_picked") to WhyPicked.serializer().descriptor),
             "#/\$defs/card/properties/evidence" to (cardProps.obj("evidence") to Evidence.serializer().descriptor),
+            "#/\$defs/card/properties/claims" to (cardProps.obj("claims") to ClaimsCheck.serializer().descriptor),
             "#/\$defs/card/properties/figure/oneOf/1" to
                 (cardProps.obj("figure").getValue("oneOf").jsonArray[1].jsonObject to Figure.serializer().descriptor),
             "#/\$defs/paper" to (defs.obj("paper") to Paper.serializer().descriptor),
@@ -144,6 +145,8 @@ class SchemaDriftTest {
             "#/\$defs/card/properties/evidence/properties/level" to names(EvidenceLevel.serializer().descriptor),
             "#/\$defs/card/properties/evidence/properties/criticism" to names(Criticism.serializer().descriptor),
             "#/\$defs/sentence/properties/support" to names(Support.serializer().descriptor),
+            "#/\$defs/sentence/properties/role" to names(SentenceRole.serializer().descriptor),
+            "#/\$defs/card/properties/claims/properties/verdict" to names(ClaimsVerdict.serializer().descriptor),
             "#/\$defs/citation/properties/doc_kind" to names(DocKind.serializer().descriptor),
             "#/\$defs/body_slide/properties/kind" to setOf(
                 IdeaSlide.serializer().descriptor.serialName,
@@ -299,7 +302,9 @@ class SchemaDriftTest {
             "#/\$defs/doors_slide/properties/source/properties/text" to mapOf("maxLength" to "$SOURCE_TEXT_MAX"),
             "#/\$defs/concept/properties/id" to mapOf("pattern" to CONCEPT_ID_PATTERN),
         ) + listOf("span_supported", "span_partial", "uncited_attached", "uncited_deleted", "trimmed_slides")
-            .associate { "#/\$defs/checks/properties/$it" to mapOf("minimum" to "0") }
+            .associate { "#/\$defs/checks/properties/$it" to mapOf("minimum" to "0") } +
+            listOf("limitations_stated", "limitations_shown")
+                .associate { "#/\$defs/card/properties/claims/properties/$it" to mapOf("minimum" to "0") }
     }
 
     @Test

@@ -30,6 +30,7 @@ class Text:
     path: str              # html | latex | jats | pypdf | abstract
     how: str               # which parts key_sections found
     abstract: str = ""     # the extractor's abstract, when it found one
+    limits_text: str = ""  # the paper's limitations section when key_text lacks it (#38's check)
 
     @property
     def abstract_only(self) -> bool:
@@ -38,7 +39,7 @@ class Text:
 
 def _from_sections(sections: list, path: str) -> Text | None:
     text, how, ok = extract.key_sections(sections)
-    return Text(text, path, how, extract.abstract_of(sections)) if ok else None
+    return Text(text, path, how, extract.abstract_of(sections), extract.limitations_text(sections, text)) if ok else None
 
 
 def fetch(http, paper: dict, stats: Counter, give_up_at: float | None = None,
@@ -79,8 +80,9 @@ def fetch(http, paper: dict, stats: Counter, give_up_at: float | None = None,
             blob = http.get(url, expect_bytes=True, max_bytes=lim.get("pdf_max_bytes"), **kw)
             if b"%PDF" not in blob[:1024]:
                 return None
-            text, how = pdf.key_sections(pdf.pdf_bytes_text(blob, lim.get("pdf_max_pages"), give_up_at, clock))
-            return Text(text, "pypdf", how) if text.strip() else None
+            raw = pdf.pdf_bytes_text(blob, lim.get("pdf_max_pages"), give_up_at, clock)
+            text, how = pdf.key_sections(raw)
+            return Text(text, "pypdf", how, limits_text=extract.limitations_from_text(raw, text)) if text.strip() else None
         return run
 
     steps = []

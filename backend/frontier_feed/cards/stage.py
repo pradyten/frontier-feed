@@ -126,6 +126,12 @@ def paper_meta(pick: dict, row: dict | None, survivor: dict | None) -> dict:
             "journal_ref": ""}
 
 
+def default_claims(cfg: dict) -> pipeline.ClaimsCheck:
+    """The night's claims check (#38): `claims.Check` unless `claims.enabled` is false."""
+    from . import claims
+    return claims.Check(cfg) if cfg["claims"].get("enabled", True) else pipeline.NoClaims()
+
+
 # ---- the stage ------------------------------------------------------------------------------
 class Cards:
     name, final = "cards", False
@@ -138,7 +144,7 @@ class Cards:
         self.http_factory = http_factory or self._http
         self.details_fn = details_fn or _details
         self.fetch_fn = fetch_fn or fulltext.fetch
-        self.claims = claims or pipeline.NoClaims()
+        self.claims = claims or default_claims(cfg)
         self.mono, self.sleep = mono or MONO, sleep or SLEEP
         self.clock = clock or (lambda: datetime.now(timezone.utc))
         self.t0 = self.mono()                       # this run's time budget starts here
@@ -481,7 +487,8 @@ class Cards:
                 p.update(status=pipeline.SKIPPED, reason="no_text_no_abstract")
                 counts["skipped:no_text_no_abstract"] += 1
                 continue
-            p["text"] = {"key_text": text.key_text, "path": text.path, "how": text.how}
+            p["text"] = {"key_text": text.key_text, "path": text.path, "how": text.how,
+                         "limits_text": getattr(text, "limits_text", "") or ""}
             p["status"] = WORKING
             runlog.protect({"t": meta["title"]})
         st["counts"] = dict(counts)
@@ -494,6 +501,8 @@ class Cards:
                                                          if p["text"]).items()})
         out.update({f"failed:{k}": v for k, v in Counter(p["reason"] for p in papers
                                                            if p["status"] == pipeline.FAILED).items()})
+        out.update({f"claims:{k}": v for k, v in Counter((p.get("counts") or {}).get("claims") for p in papers
+                                                           if (p.get("counts") or {}).get("claims")).items()})
         out["pacer"] = st["plan"]
         out.update({"papers": len(papers), "rounds": st["rounds"], "rewritten": sum(p["attempts"] > 1 for p in papers),
                     "usd": round(st["spend_usd"], 4), "input_tokens": st["tokens"]["input"],
@@ -540,7 +549,7 @@ def finalize(stage_obj: Cards, night: dict, now: datetime) -> tuple[list[dict], 
             JobState(s).update_json(CARRY_KEY, wait, dict)
         return [], {"cards": 0, "picks_waiting": len(picks)}
     if st.get("final"):
-        return [p["card"] for p in st["papers"].values() if p.get("published")], dict(st["final"])
+        return bundle_order([p["card"] for p in st["papers"].values() if p.get("published")]), dict(st["final"])
     counts: Counter = Counter()
     carry = s.get_json("job", CARRY_KEY)[0] or {"papers": {}, "waiting": {}, "orphans": []}
     r = st["round"]
@@ -602,7 +611,14 @@ def finalize(stage_obj: Cards, night: dict, now: datetime) -> tuple[list[dict], 
     counts["cards"] = len(cards)
     st["final"] = dict(counts)
     stage_obj.save(n, st)
-    return cards, dict(counts)
+    return bundle_order(cards), dict(counts)
+
+
+def bundle_order(cards: list[dict]) -> list[dict]:
+    """The bundle's order: prior score, highest first (stable). The phone ranks a group's cards by
+    the bundle's order before the prior score (FeedRanker), so this is where a lower prior (the
+    claims check's downgrade, #38; the abstract-only penalty) actually ranks a card lower."""
+    return sorted(cards, key=lambda c: -float(c.get("prior_score") or 0.0))
 
 
 def mark_published(stage_obj: Cards, night: dict, cards: list[dict]) -> None:

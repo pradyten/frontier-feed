@@ -5,6 +5,32 @@ anywhere else in the repo.
 
 ---
 
+## 2026-12-17: Claims vs evidence in the card gate (#38)
+**Decision (owner, on #38, 2026-12-16; wired into the night by PR #70):**
+- **Limits get their own block** on the result slide ("what it shows, and its limits"): the cited
+  claims note and the paper's stated limitations the card lacks, ~40 words
+  (`claims.limits_block_words`). The writer's result text keeps its full cap and is never trimmed.
+  The phone shows the block as its own paragraph below the result.
+- **The note can't be verified** (quotes not found, or its span check fails or isn't answered by
+  publish): the card is kept, downgraded, with no note and `claims.unverified_claim: true`
+  (`on_note_failure: downgrade`).
+- **The check itself fails** (request errored or expired, truncated or unparsable answer): never
+  shipped unchecked. Retried in the next round, up to `claims.max_retries` (1) a night; then, or at
+  publish, the card is **held** for the next night (`on_check_failure: hold`), where the check is
+  asked afresh and the paid card is reused.
+- **"Ranked lower" means lower in the bundle:** the night orders its bundle by prior score, highest
+  first. The phone ranks a group's cards by bundle order before prior score, so this is where the
+  downgrade penalty (and the abstract-only penalty) takes effect.
+- **Budget:** the check runs in the night's card rounds as Message Batches and is booked as card
+  spend, so the measured cost per kept card includes it. Until that is measured, the pacer adds the
+  check's estimate for its model (`claims.est_usd_per_card`) to `budget.cost_per_kept_card_usd`.
+- **Still open:** the checker model (Haiku vs Sonnet) and turning `publish_prefix` to "" (real
+  cards on the phone, M1c) wait for the dev claims eval and the owner.
+**Why:** v7 deletes what it can't cite, so stated limitations went missing (2026-12-06), and
+overclaiming has to be caught at the card stage with the full text (2026-12-05).
+**Replaces:** the earlier #38 draft's limits sharing the result slide's cap, and `NoClaims` as the
+night's claims hook (2026-12-17 "Cards in the nightly job").
+
 ## 2026-12-17: News & Views from research databases, never nature.com; Doctor Penguin dropped
 **Decision (owner, after the first Dev run; PR #83, issues #82, #85):**
 - **No nature.com pages from the job.** nature.com serves GitHub's runners a bot-check page

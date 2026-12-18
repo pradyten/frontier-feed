@@ -7,6 +7,7 @@ V7 card code are the real ones. A fake model answers each request by its kind (i
 
 import copy
 import json
+import re
 from collections import Counter
 from datetime import date, datetime, timedelta, timezone
 from types import SimpleNamespace as NS
@@ -61,6 +62,7 @@ class Model:
     def __init__(self):
         self.hook_fail_first = False
         self.long_idea = False
+        self.claims_fail = False             # the claims check's answer is truncated ("Case fail" papers)
         self.seen = Counter()
 
     def answer(self, params: dict) -> dict:
@@ -83,7 +85,9 @@ class Model:
             out = {"reason": "about it", "match": True}
         elif system.startswith("You check sentences"):
             self.seen["span"] += 1
-            out = {"items": [{"index": int(x.split()[0]), "reason": "in the passage", "verdict": "supported"}
+            # a sentence with "overreaches" isn't supported by its passage (the note-failure case)
+            out = {"items": [{"index": int(x.split()[0]), "reason": "in the passage",
+                              "verdict": "not_supported" if "overreaches" in x else "supported"}
                              for x in body.split("ITEM ")[1:]]}
         elif system.startswith("A sentence of a science card"):
             out = {"items": [{"index": int(x.split()[0]), "reason": "ok", "supported": True}
@@ -99,12 +103,37 @@ class Model:
             bad = "ΔG" in body
             out = {"hook_readable": {"reason": "notation" if bad else "plain", "verdict": "no" if bad else "yes"},
                    "terms": ["ΔG"] if bad else []}
-        elif "claims" in system:
+        elif system.startswith("You check one research paper"):          # the claims check (#38)
+            self.seen["claims"] += 1
+            case = (re.search(r"Case (\w+)\.", body) or [None, "plain"])[1]
+            if case == "fail" and self.claims_fail:
+                return {"content": [{"type": "text", "text": '{"claims": [', "citations": []}],
+                        "usage": {"input_tokens": 7000, "output_tokens": 16000}, "stop_reason": "max_tokens"}
+            out = claims_answer(case)
+        elif system == "claims check":                                   # FlakyClaims' own request
             out = {"ok": True}
         else:
             raise AssertionError("unexpected request kind")
         return {"content": [{"type": "text", "text": json.dumps(out), "citations": []}],
                 "usage": {"input_tokens": 1500, "output_tokens": 200}, "stop_reason": "end_turn"}
+
+
+CLAIM = "The zephyrine lattice stores heat in a new way that nobody had measured before now."
+EVIDENCE = "The lattice kept ninety percent of its heat for a full week in the tests reported here."
+LIMITS_SECTION = "Limitations\nOnly one sample was tested, so other samples may behave differently."
+
+
+def claims_answer(case: str) -> dict:
+    """The claims check's answer by the paper's case (its text says "Case <name>.")."""
+    gap = {"note": 2, "unverified": 2, "drop": 3}.get(case, 0)
+    note = {"note": "It was tested on one lattice for one week only.",
+            "unverified": "The lattice overreaches every storage method ever built."}.get(case, "")
+    lims = [{"sentence": "Only one sample was tested.",
+             "quotes": ["Only one sample was tested, so other samples may behave differently."],
+             "on_card": False}] if case == "pass" else []
+    return {"claims": [{"claim": "new heat storage", "claim_quote": CLAIM, "status": "scored", "gap": gap,
+                        "missing_evidence": "more samples", "evidence_quotes": [EVIDENCE], "note": note}],
+            "limitations": lims}
 
 
 class FakeBatches:
@@ -273,8 +302,9 @@ def test_a_real_night_publishes_valid_cards_end_to_end(world, capsys):
     assert led["cards_kept"] == {NIGHT: 3}
     cs = cards_stage(world)["counts"]
     assert cs["papers:passed"] == 3 and cs["usd"] > 0 and cs["pacer"]["cards"] >= 3
-    # rounds: concepts, background, card, checks, gate (no trim, no rewrite)
-    assert cs["rounds"] == 5
+    # rounds: concepts, background, card, checks, gate, claims (no trim, no rewrite, nothing added)
+    assert cs["rounds"] == 6
+    assert cs["claims:keep"] == 3 and all(c["claims"]["verdict"] == "supported" for c in b["cards"])
     assert world.opened == []
     # no paper is carded twice: the next night's picks skip it
     assert set(world.s.get_json("job", "cards/carded.json")[0]) == {f"arxiv:2612.0000{i}" for i in (1, 2, 3)}
@@ -400,7 +430,7 @@ class FlakyClaims:
     def __init__(self):
         self.calls = 0
 
-    def check(self, requests, *, parsed, kinds, doc_urls, paper, key_text, stats, at_publish):
+    def check(self, requests, *, parsed, kinds, doc_urls, paper, key_text, stats, at_publish, limits_text=""):
         params = {"model": "claude-sonnet-5-5", "max_tokens": 100, "system": "claims check",
                   "messages": [{"role": "user", "content": "check " + paper["title"]}]}
         msg = requests.call(params)
@@ -447,6 +477,110 @@ def test_claims_retry_then_held_then_published_next_night(world, monkeypatch):
     b = review_bundle(world, "2026-12-09")
     assert len(b["cards"]) == 3 and all(c["prior_score"] == -1.0 for c in b["cards"])
     assert world.batches.card_requests() == cards_written      # the paid cards were never re-written
+
+
+CASES = {"2612.00001": "pass", "2612.00002": "note", "2612.00003": "unverified", "2612.00004": "drop",
+         "2612.00005": "fail"}
+
+
+def test_a_full_night_through_the_real_claims_check(world):
+    """#38 in the night's rounds, with fake batch results: the real claims.Check (the stage's
+    default) on five papers. Pass (a stated limitation added, cited into the limitations section),
+    overstated with a checked note (downgrade), overstated whose note fails its span check
+    (downgrade, unverified claim), clearly overstated (dropped), and a check that keeps failing
+    (retried once, then held, then checked and published the next night without a new card)."""
+    world.ingest["papers"] = papers(5)
+    world.model.claims_fail = True
+
+    def fetch(http, meta, stats, give_up_at=None, limits=None, clock=None):
+        case = CASES[meta["arxiv_id"]]
+        return fulltext.Text(PAPER_TEXT + f" Case {case}.", "html", "intro, results", "",
+                             LIMITS_SECTION if case == "pass" else "")
+    world.fetch["fn"] = fetch
+    assert run(world, "submit", 0) == 0
+    assert run(world, "collect", 1) == 0
+    n = night_file(world)
+    assert n["closed"] and n["close_reason"] == "complete"
+    b = review_bundle(world)
+    # the contract test: schema + check_bundle (the limits block against its own cap)
+    assert bundle.check_bundle(b, world.cfg["cards"]["word_caps"], world.cfg["cards"]["cap_tolerance"]) == []
+    by = {CASES[c["paper"]["arxiv_id"]]: c for c in b["cards"]}
+    assert set(by) == {"pass", "note", "unverified"}
+    # pass: kept at its score, the paper's stated limitation added in the limits block, cited
+    ok = by["pass"]
+    assert ok["claims"] == {"verdict": "supported", "downgrade": False, "limitations_stated": 1,
+                            "limitations_shown": 1}
+    assert ok["claims_note"] is None and ok["prior_score"] == 0.0
+    (lim,) = ok["slides"][3]["limits"]
+    assert lim["role"] == "limitation" and lim["text"] == "Only one sample was tested."
+    (cite,) = lim["citations"]                                  # into the limitations-section document
+    assert cite["doc_kind"] == "paper" and cite["doc_title"].endswith("(limitations section)")
+    assert cite["doc_url"] == ok["paper"]["url"] and LIMITS_SECTION[cite["start"]:cite["end"]] == cite["cited_text"]
+    assert ok["slides"][3]["sentences"] and "limits" not in ok["slides"][1] and "limits" not in ok["slides"][2]
+    # overstated, note checked: downgraded, the note shipped in the limits block and as claims_note
+    note = by["note"]
+    assert note["claims"]["verdict"] == "overstated" and note["claims"]["downgrade"]
+    assert "unverified_claim" not in note["claims"]
+    assert note["claims_note"] == "It was tested on one lattice for one week only."
+    assert note["prior_score"] == -world.cfg["claims"]["downgrade_penalty"]
+    assert [x["role"] for x in note["slides"][3]["limits"]] == ["claims_note"]
+    # overstated, note failed its span check: kept, ranked lower, flagged, no note anywhere
+    unv = by["unverified"]
+    assert unv["claims"]["unverified_claim"] is True and unv["claims"]["downgrade"]
+    assert unv["claims_note"] is None and "limits" not in unv["slides"][3]
+    assert unv["prior_score"] == -world.cfg["claims"]["downgrade_penalty"]
+    # ranked lower: the phone orders a group's cards by bundle order first, so downgraded cards go last
+    assert [CASES[c["paper"]["arxiv_id"]] for c in b["cards"]][0] == "pass"
+    assert [c["prior_score"] for c in b["cards"]] == sorted((c["prior_score"] for c in b["cards"]), reverse=True)
+    # the stage's counts: one of each, the failing check retried once (max_retries 1), then held
+    cs = cards_stage(world)["counts"]
+    assert cs["claims:keep"] == 1 and cs["claims:downgrade"] == 2 and cs["claims:drop"] == 1
+    assert cs["claims:held"] == 1 and cs["papers:dropped"] == 1
+    assert world.model.seen["claims"] == 5 + 1                # 5 first asks, the failing one retried once
+    carry = world.s.get_json("job", "cards/carry.json")[0]
+    assert [(CASES[c["paper"]["meta"]["arxiv_id"]], c["reason"]) for c in carry["papers"].values()] == [("fail", "held")]
+    # every claims request went out as a Message Batch, and its spend is booked as card spend
+    claims_reqs = [r for reqs in world.batches.created.values() for r in reqs
+                   if r["params"].get("system", "").startswith("You check one research paper")]
+    assert len(claims_reqs) == 6 and all(r["params"]["model"] == world.cfg["claims"]["model"] for r in claims_reqs)
+    led = world.s.get_json("job", "ledger/2026-12.json")[0]
+    assert sum(v["usd"] for v in led["spend_items"].values() if v["kind"] == "cards") == pytest.approx(cs["usd"], abs=1e-4)
+    # the next night: the check works; the held card ships without being written again
+    world.model.claims_fail = False
+    cards_written = world.batches.card_requests()
+    world.ingest["papers"] = []
+    assert run(world, "submit", 24) == 0
+    assert run(world, "collect", 25) == 0
+    b2 = review_bundle(world, "2026-12-09")
+    assert [CASES[c["paper"]["arxiv_id"]] for c in b2["cards"]] == ["fail"]
+    assert b2["cards"][0]["claims"]["verdict"] == "supported"
+    assert world.batches.card_requests() == cards_written
+    assert world.s.get_json("job", "cards/carry.json")[0]["papers"] == {}
+
+
+def test_a_claims_check_still_unanswered_at_the_deadline_is_held(world):
+    """The claims round is cut by the morning deadline: the card is held for the next night, never
+    shipped unchecked, and its claims batch is collected then."""
+    def on_create(reqs):                                        # the claims round never ends tonight
+        if any(r["params"].get("system", "").startswith("You check one research paper") for r in reqs):
+            world.batches.hold = 10**6
+    world.batches.on_create = on_create
+    assert run(world, "submit", 0) == 0
+    assert run(world, "collect", 1) == 0                        # rounds 1-5 end in-run; claims round sent
+    assert cards_stage(world)["status"] == "submitted" and cards_stage(world)["counts"]["rounds"] == 6
+    assert run(world, "collect", 11) == 0                       # past the deadline: publish
+    assert review_bundle(world)["cards"] == []
+    carry = world.s.get_json("job", "cards/carry.json")[0]
+    assert len(carry["papers"]) == 3 and {c["reason"] for c in carry["papers"].values()} == {"held"}
+    assert len(carry["orphans"]) == 1                           # the claims batch, collected next night
+    # next night: the cancelled claims batch has ended; its answers are used, nothing is re-written
+    world.batches.on_create, world.batches.hold = None, 0
+    cards_written = world.batches.card_requests()
+    world.ingest["papers"] = []
+    assert run(world, "submit", 24) == 0
+    assert run(world, "collect", 25) == 0
+    assert len(review_bundle(world, "2026-12-09")["cards"]) == 3
+    assert world.batches.card_requests() == cards_written
 
 
 # ---- V7 equivalence ------------------------------------------------------------------------
@@ -597,6 +731,23 @@ def test_journal_paper_text_comes_from_jats():
     t = REAL_FETCH(http, {"doi": "10.1/x", "pmcid": "PMC123", "abstract": "abs"}, st)
     assert t.path == "jats" and "$x^2$" in t.key_text and "Hidden" not in t.key_text and t.abstract == "We show a thing."
     assert st == Counter({"extracted:jats": 1})
+
+
+def test_full_text_carries_the_limitations_section_for_the_claims_check(monkeypatch):
+    """#38: the paper's limitations section, when key_sections doesn't pick it, is kept next to the
+    key text (sections paths via extract.limitations_text, pypdf via limitations_from_text)."""
+    body = "Only one sample was tested in one laboratory, so other samples may behave differently. " * 3
+    secs = [("Abstract", "We show a thing."), ("Introduction", "Intro text. " * 20),
+            ("Results", "We measured a thing carefully. " * 20), ("Limitations", body)]
+    t = fulltext._from_sections(secs, "html")
+    assert t.limits_text.startswith("Limitations\nOnly one sample") and "Only one sample" not in t.key_text
+    raw = "1 Introduction\n" + "Intro. " * 50 + "\n2 Results\n" + "We measured it. " * 50 + \
+          "\n5 Limitations\n" + body + "\nReferences\n[1] x"
+    monkeypatch.setattr(fulltext.pdf, "pdf_bytes_text", lambda *a, **k: raw)
+    monkeypatch.setattr(fulltext.pdf, "key_sections", lambda text: ("[RESULTS]\nWe measured it.", "results"))
+    http = FakeHttp({"https://journal.example/p.pdf": b"%PDF-1.7 fake"})
+    t = REAL_FETCH(http, {"doi": "10.1/x", "oa_pdf_url": "https://journal.example/p.pdf", "abstract": "abs"}, Counter())
+    assert t.path == "pypdf" and t.limits_text.startswith("5 Limitations\nOnly one sample")
 
 
 def test_arxiv_falls_back_in_order_and_ends_with_the_abstract():
@@ -1011,3 +1162,9 @@ def test_an_orphan_claim_is_kept_while_young_and_dropped_once_old(world):
     c = Counter()
     cards._orphans(carry, c)
     assert [o["claimed_at"] for o in carry["orphans"]] == [young] and c["round_never_sent"] == 1
+
+
+def test_bundle_order_puts_downgraded_cards_after_the_rest():
+    cards = [{"id": "a", "prior_score": 2.0}, {"id": "b", "prior_score": 3.5}, {"id": "c", "prior_score": 2.0},
+             {"id": "d", "prior_score": 2.5}]
+    assert [c["id"] for c in stage.bundle_order(cards)] == ["b", "d", "a", "c"]     # stable among equals

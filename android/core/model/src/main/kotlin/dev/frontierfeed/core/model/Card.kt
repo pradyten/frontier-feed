@@ -44,7 +44,28 @@ data class Card(
     val topics: List<String>,
     val checks: Checks,
     @SerialName("prompt_version") val promptVersion: String,
+    /** The claims-vs-evidence check (#38); optional in schema 1, on every card built after #38. */
+    val claims: ClaimsCheck? = null,
 )
+
+@Serializable
+data class ClaimsCheck(
+    val verdict: ClaimsVerdict,
+    /** Ranking downgrade; the prior score already has the penalty subtracted. */
+    val downgrade: Boolean,
+    @SerialName("limitations_stated") val limitationsStated: Int,
+    @SerialName("limitations_shown") val limitationsShown: Int,
+    /** Overstated, but the note couldn't be verified: downgraded with no note. Absent otherwise. */
+    @SerialName("unverified_claim") val unverifiedClaim: Boolean? = null,
+)
+
+/** Clearly overstated cards are dropped by the job, so they never arrive. */
+@Serializable
+enum class ClaimsVerdict {
+    @SerialName("supported") SUPPORTED,
+    @SerialName("overstated") OVERSTATED,
+    @SerialName("unclear") UNCLEAR,
+}
 
 @Serializable
 enum class CardType { @SerialName("paper") PAPER, @SerialName("review") REVIEW, @SerialName("classic") CLASSIC }
@@ -95,7 +116,12 @@ data class Sentence(
     val citations: List<Citation>,
     val support: Support,
     val inherited: Boolean? = null,
+    /** Set only in the result slide's limits block (#38). */
+    val role: SentenceRole? = null,
 )
+
+@Serializable
+enum class SentenceRole { @SerialName("claims_note") CLAIMS_NOTE, @SerialName("limitation") LIMITATION }
 
 @Serializable
 enum class Support { @SerialName("supported") SUPPORTED, @SerialName("partial") PARTIAL }
@@ -129,23 +155,28 @@ sealed interface Slide
 @SerialName("hook")
 data class HookSlide(val headline: List<Sentence>, val line: List<Sentence>) : Slide
 
-/** The idea, how and result slides share one shape. */
+/**
+ * The idea, how and result slides share one shape. [limits] is the limits block from the
+ * claims-vs-evidence check (#38): result slide only (CardValidator), shown below the result text
+ * with its own word cap; empty when absent.
+ */
 @Serializable
 sealed interface BodySlide : Slide {
     val sentences: List<Sentence>
+    val limits: List<Sentence>
 }
 
 @Serializable
 @SerialName("idea")
-data class IdeaSlide(override val sentences: List<Sentence>) : BodySlide
+data class IdeaSlide(override val sentences: List<Sentence>, override val limits: List<Sentence> = emptyList()) : BodySlide
 
 @Serializable
 @SerialName("how")
-data class HowSlide(override val sentences: List<Sentence>) : BodySlide
+data class HowSlide(override val sentences: List<Sentence>, override val limits: List<Sentence> = emptyList()) : BodySlide
 
 @Serializable
 @SerialName("result")
-data class ResultSlide(override val sentences: List<Sentence>) : BodySlide
+data class ResultSlide(override val sentences: List<Sentence>, override val limits: List<Sentence> = emptyList()) : BodySlide
 
 @Serializable
 @SerialName("doors")

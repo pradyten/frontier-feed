@@ -48,7 +48,7 @@ One Python package, `backend/frontier_feed/`, one module per pipeline stage (`re
 | 9 Extraction | `cards/extract.py`, `cards/pdf.py`, `cards/fulltext.py` (order; JATS via Europe PMC) | Built in S1/V7; JATS and the night order in #57 |
 | 10 Context | `cards/context.py`, `cards/concept_state.py` | Built in V7 |
 | 11 Cards | `cards/documents.py`, `cards/parse.py`, `pacer.py` (how many); `cards/stage.py`, `cards/pipeline.py`, `cards/rounds.py` (the night) | Built in V7; pacer #56; night stage #57 |
-| 12 Faithfulness and gate | `cards/checks.py`; `cards/claims.py` (#38, through `pipeline.ClaimsCheck`) | Built in V7; hook built in #57; #38 open |
+| 12 Faithfulness and gate | `cards/checks.py`; `cards/claims.py` (#38, wired in through `pipeline.ClaimsCheck`) | Built in V7; hook built in #57; claims check built and wired into the night's rounds in #38 (eval pending) |
 | 13 Classics | `classics.py` (weekly) | M2 |
 | 14 Profile update, run log | `profile.py`, `runlog.py` | M1; run log built in #56 |
 | Output | `bundle.py` (card JSON, section 3), `storage.py` (section 4), `jobstate.py` | M1 |
@@ -225,7 +225,11 @@ logging helper refuses free text from card, profile or gesture objects (tested).
      their paid answers, for up to `carry_max_nights`.
 - **#38 hook:** `pipeline.ClaimsCheck`, run on a card that passed the gate. It returns keep /
   downgrade / drop / retry / held, or `None` while it waits on its own call. A check still
-  unanswered at publish is held, never shipped unchecked. `NoClaims` until #70 lands.
+  unanswered at publish is held, never shipped unchecked. The night's is `claims.Check` (below;
+  `claims.enabled: false` gives `NoClaims`, for tests only).
+- **Bundle order:** prior score, highest first (`stage.bundle_order`). The phone ranks a group's
+  cards by bundle order before prior score, so the claims downgrade and the abstract-only penalty
+  rank a card lower here.
 - **State:** all in the private job bucket:
   - `nights/<night>/cards.json`: papers, inputs, cached answers and the round, claimed before
     sending, adopted like triage's (`night.find_batch`);
@@ -484,7 +488,10 @@ card
   lane                "fresh" | "proven"
   why_picked          {kind: "expert" | "day0_judge" | "proven" | "classic", reason: "Editors' Suggestion"}
   evidence            {level: "preprint" | "peer-reviewed", criticism: null | "caveat" | "contested" | "disputed"}
-  claims_note         null | short text from #38 when claims outrun the evidence
+  claims_note         null | short text from #38 when claims outrun the evidence (also shipped,
+                      cited, in the result slide's limits block with role "claims_note")
+  claims?             {verdict: "supported" | "overstated" | "unclear", downgrade: bool,
+                       limitations_stated, limitations_shown}   (#38; optional, every card after #38)
   abstract_only       bool   (labelled on the card; ranking penalty)
   prior_score         number
   created, expires    dates (expires = created + 90 days)
@@ -495,8 +502,10 @@ card
     order             exactly hook, idea, how, result, doors
     hook only:        headline sentences[≥1], line sentences[≥1]
     idea, how, result: sentences[≥1]
+    result only:      limits?: sentences[≥1]   (#38's limits block, own word cap)
     doors only:       connects[], questions[], source {text, url, expert_coverage[{outlet, url}]}
-  sentence            {text, citations[≥1], support: "supported" | "partial", inherited?: bool}
+  sentence            {text, citations[≥1], support: "supported" | "partial", inherited?: bool,
+                       role?: "claims_note" | "limitation"   (#38, limits block only)}
   citation            {doc_kind: "paper" | "metadata" | "commentary" | "background",
                        doc_title, doc_url, start, end, cited_text}
   concepts[]          {id: "wikipedia:<Title>" | "slug:<name>", name,
@@ -785,11 +794,29 @@ from arXiv and the curated lane only. The first real nights put that lane at ≈
 |---|---|---|
 | Junk-filter triage, active fields only (no AI-and-ML journal lane) | ≈ $3–4 | ≈ $3–4 |
 | Day-0 judge | $0 | ≈ $1–2 if Haiku (below) |
-| Claims vs evidence (#38) | ≈ $1–2 reserved | ≈ $1–2 reserved |
 | Classics (weekly, ~1 in 15) | within the card count | within the card count |
 | **Left for cards** | **≈ $19–21** | **≈ $17–20** |
-| **Cards a day at $0.071 (checks at list price)** | **≈ 8.9–9.9** | **≈ 8.0–9.4** |
-| **Cards a day at $0.059 (checks batched)** | **≈ 10.7–11.9** | **≈ 9.6–11.3** |
+| **Cards a day at $0.071 (checks at list price), before #38** | **≈ 8.9–9.9** | **≈ 8.0–9.4** |
+| **Cards a day at $0.059 (checks batched), before #38** | **≈ 10.7–11.9** | **≈ 9.6–11.3** |
+
+**Claims vs evidence (#38) is a per-card cost, so it lowers the card count.** The model is config
+(`claims.model`); **the default model is chosen after the #38 eval** (it reports both).
+All **estimated**, not yet measured: one Batch request per written card, ≈ 7k input tokens; output
+≈ 1–2k for Haiku, ≈ 3–6k for Sonnet at effort medium (thinking included); plus the added sentences'
+span check (≈ $0.0005).
+
+| Per card, Batch API | Claims check | Card all-in (checks at list / batched) | Monthly at ≈ 300 cards |
+|---|---|---|---|
+| Haiku | ≈ $0.001–0.002 | ≈ $0.073 / $0.061 | ≈ $0.3–0.6 |
+| Sonnet | ≈ $0.022–0.037 | ≈ $0.094–0.11 / $0.082–0.097 | ≈ $7–11 |
+
+| Cards a day with #38, $25 cap | Until S5 (judge off) | After S5 |
+|---|---|---|
+| Haiku, checks at list / batched | ≈ 9.6–10.0 / 11.5–12.0 | ≈ 8.7–9.6 / 10.4–11.5 |
+| Sonnet, checks at list / batched | ≈ 6.4–7.8 / 7.2–8.9 | ≈ 5.8–7.4 / 6.5–8.5 |
+
+(Cards a day = (cap − fixed lines) ÷ 30 ÷ cost per card, with the fixed lines above: $3–4 until S5,
+$4–6 after.)
 
 **Day-0 judge estimate:**
 - k = 3 judgements of 10 short-listed papers in each of the 5 active groups each night is 4,500 a
@@ -982,7 +1009,9 @@ cases.
 - **Prompt changes** carry an eval summary in the PR description, enforced by the hard-rules
   check (#29). Card prompts use the card eval on the dev set; other prompts use the eval named in
   their issue. Evals run on the engineer's machine within the issue's budget, never in CI.
-- **#38** adds its own eval (claims vs evidence on papers with known overclaims). M1c waits on it.
+- **#38** adds its own eval: `eval/claims_eval.py` on `eval/claims_set.yaml` (14 papers whose
+  claims were publicly challenged, each with its sources, and 13 normal papers), reporting
+  agreement, false alarms and stated-limitations coverage per model. M1c waits on it.
 - **Selection evals** (S5): backtests of the watch list against later outcomes, and blind agreement
   of the day-0 judge with expert picks. They use the job state's history.
 - **Live A/B (M3):** the job assigns a prompt version per paper at random and records it in the
@@ -1210,6 +1239,7 @@ plus a note when claims outrun evidence), required before cards reach the phone.
 | `documents.py` | Citations documents: paper key sections + abstract, metadata, commentary, one per background concept; fills the prompt's placeholders |
 | `parse.py` | Labelled lines → fields → sentences with their citations; `EXPLAINS` (concept @ slide) for the concept tracker; the JSON slide shape |
 | `checks.py` | Span check; uncited-sentence rule; quality gate; outcome and rewrite reasons |
+| `claims.py` | #38: claims vs evidence and stated limitations (below) |
 
 ### Choices worth knowing
 - **Model calls are injected** (`ask(system, body, schema)`), so the checks are unit-tested
@@ -1245,6 +1275,72 @@ plus a note when claims outrun evidence), required before cards reach the phone.
     the month.
   - Fixed costs (triage, checks) come out first; the rest decides how many cards are written.
 - **Concept limit:** `cards_eval.py`'s limit check now flags more than 3 concepts (was 2).
+
+### Claims vs evidence and stated limitations (#38)
+- **One request per card** (`prompts/claims_v1.txt`, structured output, Message Batches through
+  `BatchOnlyClient`) in round 4 with the other checks. Input: the card's paper document (abstract +
+  key sections, the same text the writer cited), the paper's limitations section when
+  `key_sections` didn't pick it (`extract.limitations_text` / `limitations_from_text`; the writer's
+  input is unchanged), and the card's result slide. No title or authors.
+- **Output:** per headline claim a gap score 0–3 (0 in proportion, 1 slight stretch, 2 overstated,
+  3 clearly overstated) with quotes; per stated limitation a plain sentence, quotes and whether the
+  card already says it; a one-sentence note when a claim scores ≥ 2.
+- **Citations without the Citations API** (it can't be combined with structured output): every
+  quote is located verbatim in the paper text in code (whitespace and typography normalised) and
+  becomes a char-location citation. Claims, notes and limitations whose quotes aren't found are
+  discarded and counted. A citation into the limitations section points at one extra paper
+  document (`claims.extend_docs`).
+- **Verdict** = the worst located claim's score against `claims.overstated_at` / `claims.drop_at`,
+  with three guards (PR #70 review): a claim is scored only when its own quote is located; if an
+  unlocated claim was scored overstated and no located claim is, the verdict is unclear (never
+  supported); a drop needs at least one located evidence quote, else it's overstated (downgrade).
+  Unclear also when nothing could be scored or the key sections have no results (no call then).
+- **Quote locating:** case-sensitive and verbatim up to NFKC, typographic quotes and dashes,
+  invisible characters (soft hyphens, zero-width), whitespace runs, and words split by a hyphen at
+  a line break. At least 5 words. A quote found more than once is kept only when every occurrence
+  reads the same (a claim repeated in abstract and introduction); the first is cited. Otherwise
+  it's rejected.
+- **The note is per claim** in the answer; the one shown is the worst claim's own.
+- **Limitations-section citations** point at their own document (`PAPER LIMITATIONS SECTION:`,
+  shown as "<title> (limitations section)"), so their offsets are never read against the paper.
+- **The limits block (owner's decision on #38, 2026-12-16):** its own block on the limits slide,
+  below the writer's result text, with its own word cap (`claims.limits_block_words`, ~40). The
+  note comes first, then the stated limitations the card lacks, most important first, while they
+  fit (field `LIMITS`; in the bundle the result slide's `limits` list). The writer's result text
+  keeps its full cap and is never trimmed to make room: the trim only reads the RESULT field, and
+  `check_bundle` checks the block against its own cap, separately from the result. Run after the
+  span check and the uncited rule; then the checker model span-checks each added sentence
+  (`span_check_added`, through the night's replay `ask`); a failing one is deleted.
+- **Decision (`claims.decide`):** clearly overstated → drop; overstated → downgrade (note +
+  `claims_note` + `claims.downgrade_penalty` off the prior score). If the note can't be verified:
+  `on_note_failure: downgrade` (owner's decision) keeps it downgraded with no note and
+  `claims.unverified_claim: true` in the bundle. Supported or unclear → keep. **A failed check**
+  (batch error, truncated or unparsable answer) never ships unchecked: retried in the next round
+  up to `claims.max_retries` (1) a night, then (or at publish) `on_check_failure: hold` (owner's
+  decision) holds the card for the next night (outcome `held`, counted in the run log). Only keep
+  and downgrade are built.
+- **Wiring (`claims.Check`, the night's claims hook):** runs on every pass for a card that passed
+  the gate, through the paper's replay cache (`pipeline.Requests` over `rounds.Calls`), so its
+  requests go out in the night's Message Batches rounds (`BatchOnlyClient`), resume across collect
+  runs like every other card call, and are booked in the ledger as card spend.
+  - The round after the gate: the claims request (model `claims.model`). Abstract-only papers get none (unclear, kept).
+  - One more round, only when something was added: the added sentences' span check (`cards.checker_model`).
+  - A failed answer is forgotten and asked again next round; the retry count is in the paper's
+    state (`claims_memo`), reset when the card is held, so the next night asks afresh.
+  - Added sentences whose span check isn't answered by publish are deleted (an overstated card
+    then ships as an unverified downgrade); a span request that fails is treated the same way.
+  - Each pass rebuilds the limits block from the cached answers (the check is idempotent).
+  - The paper's limitations section comes from full-text fetching (`fulltext.Text.limits_text`:
+    `extract.limitations_text` on sections, `limitations_from_text` on pypdf text), stored with the
+    paper's key text; papers carried from before #38 have none.
+  - Counts per paper (`claims_*`) and per night (`claims:<action>` in the stage counts); no text.
+- **Budget:** the pacer's cold-start cost per kept card is `budget.cost_per_kept_card_usd` plus
+  `claims.est_usd_per_card` for the configured model (estimated: Sonnet $0.037, Haiku $0.002);
+  once measured, the running cost per kept card includes the check. `budget.fixed_per_night_usd`
+  no longer reserves anything for the check (0.2 → 0.15).
+- **Phone:** the result slide shows the limits block as its own muted paragraph below the result
+  text; its sentences open their source on tap like any other. The claims note also stays a tag on
+  the hook. `claims.unverified_claim` is data only (nothing shown).
 
 ## Ingestion, filters, triage and prior score (spike S4, #28)
 

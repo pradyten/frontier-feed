@@ -9,7 +9,8 @@ The same functions, in the same order, as `eval/v7_eval.py` (`prepare`, `check_a
 3. checks: `checks.span_check`, `checks.uncited_rule`;
 4. trim: `checks.trim_slides`;
 5. gate: `checks.gate` (Haiku "understood", Opus hook), `checks.outcome`;
-6. claims: the #38 hook (`ClaimsCheck`; a no-op until #38 ships);
+6. claims: the #38 hook (`ClaimsCheck`; the night uses `claims.Check`: the claims request, then
+   the added sentences' span check, each one more round);
 7. a failing card gets `checks.rewrite_turns` and goes round again, up to `cards.max_rewrites`;
    then it is dropped.
 
@@ -47,40 +48,48 @@ class Requests:
     """What a claims check gets for its model calls: the paper's batch-backed cache.
     `call(params)` -> message dict, {"error": kind}, or None (recorded for the next batch);
     `forget(params)` drops a stored answer so the next pass asks again (its `retry`);
-    `ask(model, effort)` -> a V7-style structured `ask`."""
+    `ask(model, effort)` -> a V7-style structured `ask`; `pending`: a call was recorded this pass;
+    `memo`: a small dict kept in the paper's state across passes, runs and nights (retry counts)."""
 
-    def __init__(self, calls: Calls):
+    def __init__(self, calls: Calls, memo: dict | None = None):
+        self._calls = calls
         self.call, self.forget, self.ask = calls.call, calls.forget, calls.ask
         self.text_of = text_of
+        self.memo = memo if memo is not None else {}
+
+    @property
+    def pending(self) -> bool:
+        return self._calls.pending
 
 
 class ClaimsCheck(Protocol):
-    """The claims-vs-evidence check (#38, draft PR #70) slots in here.
+    """The claims-vs-evidence check (#38; the night's is `claims.Check`).
 
     `check` runs on a card that passed the gate. It returns None while it waits on a call it made
     through `requests` (that call goes into the night's next batch), else a decision:
       {"action": "keep" | "downgrade" | "drop" | "retry" | "held",
        "claims_note": str | None,       # the card's `claims_note`
        "prior_penalty": float,          # subtracted from the card's prior score
-       "card_fields": dict}             # extra card fields (#70's `claims` record), merged in
-    It may change `parsed` (#70 adds the limits block to the result slide) and `kinds`/`doc_urls`
-    (#70's extra document). `retry`: the stage forgets nothing itself; the check calls
-    `requests.forget` for the request it wants sent again and returns "retry" (asked again in the
-    next round). At publish (`at_publish=True`) it must decide: #70's `on_check_failure` turns
+       "card_fields": dict}             # extra card fields (the card's `claims` record), merged in
+    It may change `parsed` (the limits block on the result slide) and `kinds`/`doc_urls` (the
+    limitations-section document). `limits_text`: the paper's limitations section when the key
+    sections don't hold it ("" otherwise, and for papers carried from before #38).
+    `retry`: the stage forgets nothing itself; the check calls `requests.forget` for the request it
+    wants sent again and returns "retry" (asked again in the next round). At publish (`at_publish=True`) it must decide: `claims.on_check_failure` turns
     retry into "held" (the paper is carried to the next night, its paid calls cached) or keep/drop.
     """
 
     name: str
 
     def check(self, requests: Requests, *, parsed: dict, kinds: list, doc_urls: list, paper: dict,
-              key_text: str, stats: Counter, at_publish: bool) -> dict | None: ...
+              key_text: str, stats: Counter, at_publish: bool, limits_text: str = "") -> dict | None: ...
 
 
 class NoClaims:
-    """Until #38 ships: every card that passed the gate is kept, unchanged."""
+    """No claims check (`claims.enabled: false`, and tests): every card that passed the gate is kept."""
     name = "none"
 
-    def check(self, requests, *, parsed, kinds, doc_urls, paper, key_text, stats, at_publish):
+    def check(self, requests, *, parsed, kinds, doc_urls, paper, key_text, stats, at_publish, limits_text=""):
         return {"action": "keep", "claims_note": None, "prior_penalty": 0.0, "card_fields": {}}
 
 
@@ -233,9 +242,10 @@ def check_attempt(calls: Calls, msg: dict, inp: dict, ctx: Ctx) -> dict | None:
 def _claims(paper: dict, ctx: Ctx, calls: Calls, a: dict, rewritten: bool, at_publish: bool) -> None:
     inp, stats = paper["input"], a["stats"]
     parsed, kinds, doc_urls = a["parsed"], list(inp["kinds"]), list(inp["doc_urls"])
-    req = Requests(calls)
+    req = Requests(calls, paper.setdefault("claims_memo", {}))
     kw = dict(parsed=parsed, kinds=kinds, doc_urls=doc_urls, paper=paper["meta"],
-              key_text=paper["text"]["key_text"], stats=stats, at_publish=at_publish)
+              key_text=paper["text"]["key_text"], stats=stats, at_publish=at_publish,
+              limits_text=paper["text"].get("limits_text") or "")
     d = ctx.claims.check(req, **kw)
     if d is not None and d["action"] == "retry" and not calls.pending:
         d = ctx.claims.check(req, **kw)          # the check forgot its failed call: record it again
@@ -249,6 +259,7 @@ def _claims(paper: dict, ctx: Ctx, calls: Calls, a: dict, rewritten: bool, at_pu
         return
     if d["action"] == "held":
         calls.new.clear()
+        paper["claims_memo"] = {}                # the next night's check starts with fresh retries
         paper.update(status=HELD, reason="claims_unchecked")
         return
     card = _build(paper, ctx, parsed, kinds, doc_urls, stats, rewritten, d)

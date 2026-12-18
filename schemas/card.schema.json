@@ -45,7 +45,20 @@
           }
         },
         "claims_note": {"type": ["string", "null"], "maxLength": 600,
-                        "description": "Filled by the claims-vs-evidence check (#38) when the claims outrun the evidence; null otherwise."},
+                        "description": "Filled by the claims-vs-evidence check (#38) when the claims outrun the evidence; null otherwise. The same text ships, cited, in the result slide's limits block with role claims_note."},
+        "claims": {
+          "type": "object", "additionalProperties": false,
+          "required": ["verdict", "downgrade", "limitations_stated", "limitations_shown"],
+          "description": "The claims-vs-evidence check (#38). Optional (added in schema 1 without a bump); every card the job builds after #38 has it.",
+          "properties": {
+            "verdict": {"enum": ["supported", "overstated", "unclear"],
+                        "description": "Clearly overstated cards are dropped, so they never appear."},
+            "downgrade": {"type": "boolean", "description": "Ranking downgrade: the prior score already has the penalty subtracted."},
+            "limitations_stated": {"type": "integer", "minimum": 0, "description": "Limitations the paper itself states (located verbatim)."},
+            "unverified_claim": {"const": true, "description": "Overstated, but the note couldn't be verified against the paper (quotes not found, or its span check failed): downgraded without a note (owner's decision on #38). Absent otherwise."},
+            "limitations_shown": {"type": "integer", "minimum": 0, "description": "Of those, how many the card carries (in the writer's result text or the limits block)."}
+          }
+        },
         "abstract_only": {"type": "boolean", "description": "Written from the abstract only; labelled on the card."},
         "prior_score": {"type": "number"},
         "created": {"type": "string", "format": "date"},
@@ -97,7 +110,9 @@
         "citations": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/citation"},
                       "description": "Every shipped sentence is cited (uncited sentences are attached to their slide's citations or deleted)."},
         "support": {"enum": ["supported", "partial"], "description": "The checks' verdict (span check, or the attach step for inherited citations). Sentences that didn't pass never ship."},
-        "inherited": {"type": "boolean", "description": "Citations taken from its slide by the uncited-sentence rule."}
+        "inherited": {"type": "boolean", "description": "Citations taken from its slide by the uncited-sentence rule."},
+        "role": {"enum": ["claims_note", "limitation"],
+                 "description": "Limits block only (#38): the note when the claims outrun the evidence, or a limitation the paper itself states. Cited and span-checked like every sentence."}
       }
     },
     "citation": {
@@ -129,7 +144,9 @@
       "type": "object", "additionalProperties": false, "required": ["kind", "sentences"],
       "properties": {
         "kind": {"enum": ["idea", "how", "result"]},
-        "sentences": {"$ref": "#/$defs/sentences"}
+        "sentences": {"$ref": "#/$defs/sentences"},
+        "limits": {"$ref": "#/$defs/sentences",
+                   "description": "Result slide only: the limits block from the claims-vs-evidence check (#38), shown below the result text with its own word cap (claims.limits_block_words; checked by check_bundle). The overclaim note (role claims_note) first, then the paper's own stated limitations (role limitation). Absent when there is nothing to add."}
       }
     },
     "doors_slide": {

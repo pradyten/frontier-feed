@@ -231,7 +231,7 @@ def test_night_with_no_cards_alerts_and_logs_counts_only(monkeypatch, tmp_path, 
     assert status["last_night"]["cards"] == 0 and "Last night published no cards" in status["notices"]
     log, _ = s.get_json("job", "runlog/2026-12.json")
     rec = log["runs"][-1]["nights"][0]
-    assert rec["close_reason"] == "complete" and rec["stages"]["cards"]["counts"]["pacer"]["cards"] >= 8
+    assert rec["close_reason"] == "complete" and rec["stages"]["cards"]["counts"]["pacer"]["cards"] >= 5   # cold start, claims check included
     assert rec["stages"]["cards"]["counts"]["card"] == {"headline": "[redacted]", "slides": "[redacted]"}
     out = capsys.readouterr()
     everything = out.out + out.err + json.dumps(log) + json.dumps(status)

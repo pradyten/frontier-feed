@@ -464,9 +464,69 @@ budget:
   # with checks at list price). Tuned by: the running cost in the ledger once #57 runs.
   cost_per_kept_card_usd: 0.071
   # Fixed (non-card) spend set aside per remaining night, until three nights are measured
-  # (pacer.fixed_per_night). Estimated: junk-filter triage ~$4-5/month + claims-check reserve
-  # ~$1-2/month (plan section 7), ~$6/month / 30 nights.
-  fixed_per_night_usd: 0.2
+  # (pacer.fixed_per_night). Estimated: junk-filter triage ~$4-5/month (plan section 7), ~$4.5/month
+  # / 30 nights. The claims check (#38) is a per-card cost, booked as card spend, not here.
+  fixed_per_night_usd: 0.15
+
+# ---- Claims vs evidence and stated limitations (requirements §8 step 12, §11; #38) ---------------
+# One check per card on the paper's key sections (+ its limitations section): are the headline
+# claims in proportion to the results, and does the limits slide carry the paper's own stated
+# limitations? Every note and limitation is cited by verbatim quotes located in the paper text in
+# code, then span-checked by checker_model like every other card sentence.
+claims:
+  # On in the night's card rounds (cards/stage.py -> claims.Check). false: the stage keeps every card
+  # that passed the gate unchecked (tests and local experiments only; real bundles must be checked).
+  enabled: true
+  prompt: claims_v1.txt
+  # Provisional: Sonnet, because judging proportion needs reasoning over the whole results section.
+  # The #38 eval runs Haiku and Sonnet side by side; switch if Haiku agrees as well (about 1/15 the
+  # cost). Tuned by: the #38 eval's agreement and false-alarm rate.
+  model: claude-sonnet-5-5
+  effort: medium
+  max_tokens: 16000         # Sonnet 5.5 thinks by default and thinking counts against this cap
+  # Gap scores per headline claim (prompts/claims_v1.txt): 0 in proportion, 1 slight stretch,
+  # 2 overstated, 3 clearly overstated. The paper's verdict is its worst claim's score.
+  # Reason: 1 is the ordinary optimism of most papers, so flagging it would fire on everything.
+  # Tuned by: the #38 eval (agreement on the challenged set, false alarms on the normal set).
+  overstated_at: 2          # -> a cited note on the limits slide + a ranking downgrade
+  drop_at: 3                # -> the card is dropped
+  # Subtracted from the card's prior score when overstated (same scale as triage.hype_penalty).
+  # Reason: overclaimed papers can still be interesting, so they sink rather than vanish.
+  # Tuned by: M3 ranking, how often downgraded cards are still read through.
+  downgrade_penalty: 1.0
+  # An overstated card whose note can't be cited (quotes not found, or the span check fails):
+  # "downgrade" keeps it with the ranking penalty, no note, and the claims record's
+  # unverified_claim flag set (owner's decision on #38: repair instead of drop); "drop" drops it.
+  # Tuned by: how often notes fail (run log).
+  on_note_failure: downgrade
+  # A card whose check failed (batch error or expiry, truncated or unparsable answer) never ships
+  # unchecked (owner's decision on #38): it is retried in the next round, and if it is still
+  # unchecked after max_retries retries or at publish time, "hold" keeps it back for the next night
+  # (outcome "held", counted; the check is asked afresh there, the card itself isn't rewritten).
+  # Alternatives: "unclear" ships it with verdict unclear; "drop" drops it.
+  on_check_failure: hold
+  # Retries of a failed check per night (each is one more round; a truncated answer is paid for).
+  # Errored or expired requests are first re-sent by the stage itself (cards.night.request_retries).
+  # Reason: a check that fails twice in a row will likely fail again tonight; holding costs a
+  # night, not the card. Tuned by: claims_retried / held in the run log.
+  max_retries: 1
+  # The check's estimated cost per checked card, added to budget.cost_per_kept_card_usd while the
+  # pacer has no measured running cost (cold start). Estimated, not measured (plan section 7: Haiku
+  # ~$0.001-0.002, Sonnet ~$0.022-0.037 a card, Batch API; upper ends here). Once measured, the
+  # running cost per kept card includes the check (its spend is booked as card spend).
+  est_usd_per_card: {claude-haiku-5-5: 0.002, claude-sonnet-5-5: 0.037, default: 0.037}
+  # The limits block: its own block on the limits slide, below the writer's result text, with its
+  # own word cap (owner's decision on #38, 2026-12-16). The writer's result text keeps its full cap
+  # (cards.word_caps.result) and is never trimmed to make room. The note comes first, then the
+  # paper's stated limitations, most important first, while they fit the block.
+  # Reason: limits are part of the result (requirements §5) and shouldn't cost the result words;
+  # ~40 words is about a third of a phone screen. Tuned by: on-phone fit in M1, the eval's coverage.
+  note_max_words: 30
+  limitation_max_words: 20
+  max_limitations: 2
+  limits_block_words: 40
+  # Characters of a paper's limitations section given to the check (beyond the key sections).
+  limitations_max_chars: 3000
 
 # ---- Nightly job (#53; plan sections 1, 2, 9) ----------------------------------------------------
 # Times are relative to the submit run, so no time zone is committed: the cron times live in the
